@@ -10,12 +10,22 @@ export class AccountController {
   constructor(private readonly service: AccountService) {}
 
   readonly requestEmailChange: RequestHandler = async (request, response) => {
-    await this.service.requestEmailChange(getUserId(request), request.body.email);
+    await this.service.requestEmailChange(
+      getUserId(request),
+      request.body.email,
+      request.body.password,
+      isRecentReauth(request),
+    );
     response.status(202).json({ data: { message: 'If the address is available, verification instructions will be sent.' } });
   };
 
   readonly confirmEmailChange: RequestHandler = async (request, response) => {
-    const user = await this.service.confirmEmailChange(getUserId(request), request.body.code);
+    const user = await this.service.confirmEmailChange(
+      getUserId(request),
+      request.body.code,
+      request.body.password,
+      isRecentReauth(request),
+    );
     response.status(200).json({ data: { user } });
   };
 
@@ -37,7 +47,7 @@ export class AccountController {
   };
 
   readonly unlinkGoogle: RequestHandler = async (request, response) => {
-    await this.service.unlinkGoogle(getUserId(request), request.body?.password);
+    await this.service.unlinkGoogle(getUserId(request), request.body.password);
     response.status(204).end();
   };
 }

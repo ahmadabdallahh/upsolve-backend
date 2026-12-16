@@ -7,8 +7,9 @@ import type { AccountService } from './account.service';
 import {
   changePasswordSchema,
   confirmEmailChangeSchema,
-  reauthPasswordSchema,
+  deleteAccountSchema,
   requestEmailChangeSchema,
+  unlinkGoogleSchema,
 } from './account.validation';
 import { UsersController } from './users.controller';
 import type { UsersService } from './users.service';
@@ -54,7 +55,7 @@ export function createUsersRouter(service: UsersService, accountService?: Accoun
       '/me',
       authenticate,
       ...endpointRateLimiters['profile-write'],
-      validateBody(reauthPasswordSchema),
+      validateBody(deleteAccountSchema),
       account.deleteAccount,
     );
     router.get(
@@ -67,7 +68,7 @@ export function createUsersRouter(service: UsersService, accountService?: Accoun
       '/me/oauth-accounts/google',
       authenticate,
       ...endpointRateLimiters['profile-write'],
-      validateBody(reauthPasswordSchema),
+      validateBody(unlinkGoogleSchema),
       account.unlinkGoogle,
     );
   }

@@ -4,11 +4,15 @@ import request from 'supertest';
 import { createCsrfProtection, createCsrfTokenHandler } from '../../middlewares/csrf.middleware';
 import { errorMiddleware } from '../../middlewares/error.middleware';
 import { AccountService } from '../../modules/users/account.service';
-import type { AccountRepository } from '../../modules/users/account.types';
+import type {
+  AccountRepository,
+  EmailChangeRepository,
+} from '../../modules/users/account.types';
 import { createUsersRouter } from '../../modules/users/users.routes';
 import { UsersService } from '../../modules/users/users.service';
 import type { UserRepository } from '../../modules/users/users.types';
 import type { UserAccount } from '../../modules/auth/auth.types';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const FRONTEND_ORIGIN = 'http://localhost:5173';
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
@@ -24,6 +28,7 @@ const user: UserAccount = {
 describe('account routes', () => {
   let app: express.Express;
   let accountRepository: jest.Mocked<AccountRepository>;
+  let emailChanges: jest.Mocked<EmailChangeRepository>;
 
   beforeAll(() => {
     accountRepository = {
@@ -33,12 +38,8 @@ describe('account routes', () => {
         isVerified: true,
         passwordHash: null,
       }),
-      requestEmailChange: jest.fn().mockResolvedValue(true),
-      confirmEmailChange: jest.fn().mockResolvedValue({
-        oldEmail: 'coder@example.com',
-        newEmail: 'new@example.com',
-        user: { ...user, email: 'new@example.com' },
-      }),
+      findUserAccount: jest.fn().mockResolvedValue(user),
+      emailInUse: jest.fn().mockResolvedValue(false),
       updatePassword: jest.fn().mockResolvedValue(true),
       deleteAccount: jest.fn().mockResolvedValue(true),
       listGoogleAccounts: jest.fn().mockResolvedValue([
@@ -46,22 +47,25 @@ describe('account routes', () => {
       ]),
       unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'no_password' }),
     };
+    emailChanges = {
+      issueEmailChange: jest.fn().mockResolvedValue(true),
+      confirmEmailChange: jest.fn().mockResolvedValue({
+        oldEmail: 'coder@example.com',
+        newEmail: 'new@example.com',
+      }),
+    };
     const userRepository: jest.Mocked<UserRepository> = {
       findById: jest.fn().mockResolvedValue(user),
       updateProfile: jest.fn().mockResolvedValue(user),
     };
     const accountService = new AccountService(
       accountRepository,
-      {
-        sendVerification: jest.fn(),
-        sendPasswordReset: jest.fn(),
-        sendEmailChangeVerification: jest.fn(),
-        sendEmailChanged: jest.fn(),
-      },
+      mailDeliveryStub(),
       {
         hash: jest.fn().mockResolvedValue('new-hash'),
         compare: jest.fn().mockResolvedValue(true),
       },
+      emailChanges,
       { hmacSecret: 'integration-hmac-secret-with-32-chars', bcryptRounds: 12 },
     );
     app = express();
@@ -100,7 +104,7 @@ describe('account routes', () => {
       .set(headers)
       .send({ email: 'new@example.com' });
     expect(requested.status).toBe(202);
-    expect(accountRepository.requestEmailChange).toHaveBeenCalledTimes(1);
+    expect(emailChanges.issueEmailChange).toHaveBeenCalledTimes(1);
 
     const deleted = await client.delete('/users/me').set(headers);
     expect(deleted.status).toBe(204);

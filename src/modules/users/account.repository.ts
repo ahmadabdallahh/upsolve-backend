@@ -3,21 +3,15 @@ import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import type { UserAccount } from '../auth/auth.types';
 import { toUserAccount, type UserRow } from '../auth/auth.mapper';
-import { VerificationRepository } from '../auth/verification.repository';
 import type {
   AccountCredentials,
   AccountRepository,
   LinkedOAuthAccount,
-  RequestEmailChangeCommand,
   UnlinkGoogleResult,
 } from './account.types';
 
 export class PostgresAccountRepository implements AccountRepository {
-  private readonly verifications: VerificationRepository;
-
-  constructor(private readonly pool: Pool) {
-    this.verifications = new VerificationRepository(pool);
-  }
+  constructor(private readonly pool: Pool) {}
 
   findAccount(userId: string): Promise<AccountCredentials | null> {
     return withDatabaseError('account_credentials_lookup', async () => {
@@ -38,38 +32,8 @@ export class PostgresAccountRepository implements AccountRepository {
     });
   }
 
-  requestEmailChange(input: RequestEmailChangeCommand): Promise<boolean> {
-    return withDatabaseError('email_change_request', () =>
-      inTransaction(this.pool, async (client) => {
-        const updated = await client.query(
-          `UPDATE users
-           SET pending_email = $2, updated_at = now()
-           WHERE id = $1 AND is_verified = true
-           RETURNING id`,
-          [input.userId, input.newEmail],
-        );
-        if (!updated.rows[0]) return false;
-        await client.query(
-          `UPDATE email_verifications SET consumed_at = now()
-           WHERE user_id = $1 AND purpose = 'email_change' AND consumed_at IS NULL`,
-          [input.userId],
-        );
-        await client.query(
-          `INSERT INTO email_verifications (user_id, code_hash, purpose, expires_at)
-           VALUES ($1, $2, 'email_change', $3)`,
-          [input.userId, input.codeHash, input.expiresAt],
-        );
-        return true;
-      }));
-  }
-
-  async confirmEmailChange(
-    userId: string,
-    codeHash: string,
-  ): Promise<{ oldEmail: string; newEmail: string; user: UserAccount } | null> {
-    const changed = await this.verifications.confirmEmailChange({ userId, codeHash });
-    if (!changed) return null;
-    const user = await withDatabaseError('email_change_user_lookup', async () => {
+  findUserAccount(userId: string): Promise<UserAccount | null> {
+    return withDatabaseError('account_user_lookup', async () => {
       const result = await this.pool.query<UserRow>(
         `SELECT id, username, email, codeforces_handle, is_verified, created_at
          FROM users WHERE id = $1`,
@@ -77,7 +41,16 @@ export class PostgresAccountRepository implements AccountRepository {
       );
       return result.rows[0] ? toUserAccount(result.rows[0]) : null;
     });
-    return user ? { ...changed, user } : null;
+  }
+
+  emailInUse(email: string, excludeUserId: string): Promise<boolean> {
+    return withDatabaseError('account_email_in_use', async () => {
+      const result = await this.pool.query(
+        'SELECT 1 FROM users WHERE email = $1 AND id <> $2 LIMIT 1',
+        [email, excludeUserId],
+      );
+      return result.rowCount === 1;
+    });
   }
 
   updatePassword(userId: string, passwordHash: string): Promise<boolean> {

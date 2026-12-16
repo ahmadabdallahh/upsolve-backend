@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { usernameSchema } from '../../utils/username.schema';
 
 const emailSchema = z.string().trim().email().max(254).transform((email) => email.toLowerCase());
 const passwordSchema = z.string().superRefine((password, context) => {
@@ -14,10 +13,14 @@ const currentPasswordSchema = z.string().min(1).superRefine((password, context) 
   }
 });
 
-export const requestEmailChangeSchema = z.strictObject({ email: emailSchema });
+export const requestEmailChangeSchema = z.strictObject({
+  email: emailSchema,
+  password: currentPasswordSchema.optional(),
+});
 
 export const confirmEmailChangeSchema = z.strictObject({
   code: z.string().regex(/^\d{6}$/),
+  password: currentPasswordSchema.optional(),
 });
 
 export const changePasswordSchema = z.strictObject({
@@ -25,8 +28,10 @@ export const changePasswordSchema = z.strictObject({
   newPassword: passwordSchema,
 });
 
-export const reauthPasswordSchema = z.strictObject({
+export const deleteAccountSchema = z.strictObject({
   password: currentPasswordSchema.optional(),
 }).optional();
 
-export const usernameOnlySchema = z.strictObject({ username: usernameSchema });
+export const unlinkGoogleSchema = z.strictObject({
+  password: currentPasswordSchema,
+});

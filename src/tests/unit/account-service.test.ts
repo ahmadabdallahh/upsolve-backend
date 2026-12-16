@@ -1,7 +1,11 @@
 import { AccountService } from '../../modules/users/account.service';
-import type { AccountCredentials, AccountRepository } from '../../modules/users/account.types';
+import type {
+  AccountCredentials,
+  AccountRepository,
+  EmailChangeRepository,
+} from '../../modules/users/account.types';
 import type { PasswordHasher, UserAccount } from '../../modules/auth/auth.types';
-import type { MailDelivery } from '../../modules/mail/mail.types';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const user: UserAccount = {
@@ -28,60 +32,82 @@ const googleAccount: AccountCredentials = {
 function createService(account: AccountCredentials = localAccount) {
   const repository: jest.Mocked<AccountRepository> = {
     findAccount: jest.fn().mockResolvedValue(account),
-    requestEmailChange: jest.fn().mockResolvedValue(true),
-    confirmEmailChange: jest.fn().mockResolvedValue({
-      oldEmail: 'old@example.com',
-      newEmail: 'new@example.com',
-      user,
-    }),
+    findUserAccount: jest.fn().mockResolvedValue(user),
+    emailInUse: jest.fn().mockResolvedValue(false),
     updatePassword: jest.fn().mockResolvedValue(true),
     deleteAccount: jest.fn().mockResolvedValue(true),
     listGoogleAccounts: jest.fn().mockResolvedValue([]),
     unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'unlinked' }),
   };
-  const mailer: MailDelivery = {
-    sendVerification: jest.fn().mockResolvedValue(undefined),
-    sendPasswordReset: jest.fn().mockResolvedValue(undefined),
-    sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
-    sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+  const emailChanges: jest.Mocked<EmailChangeRepository> = {
+    issueEmailChange: jest.fn().mockResolvedValue(true),
+    confirmEmailChange: jest.fn().mockResolvedValue({
+      oldEmail: 'old@example.com',
+      newEmail: 'new@example.com',
+    }),
   };
+  const mailer = mailDeliveryStub();
   const passwords: PasswordHasher = {
     hash: jest.fn().mockResolvedValue('new-hash'),
     compare: jest.fn().mockImplementation(async (password, hash) =>
       password === 'current password value' && hash === 'stored-hash'),
   };
-  const service = new AccountService(repository, mailer, passwords, {
+  const service = new AccountService(repository, mailer, passwords, emailChanges, {
     hmacSecret: 'test-hmac-secret-with-32-characters-minimum',
     bcryptRounds: 12,
     now: () => new Date('2026-01-03T10:15:00.000Z'),
   });
-  return { service, repository, mailer, passwords };
+  return { service, repository, emailChanges, mailer, passwords };
 }
 
 describe('AccountService', () => {
-  it('issues a pending email change code and keeps old email until confirmed', async () => {
-    const { service, repository, mailer } = createService();
+  it('issues a pending email change code after re-auth and keeps old email until confirmed', async () => {
+    const { service, repository, emailChanges, mailer } = createService();
 
-    await service.requestEmailChange(userId, 'new@example.com');
+    await service.requestEmailChange(userId, 'new@example.com', 'current password value');
 
-    expect(repository.requestEmailChange).toHaveBeenCalledWith(expect.objectContaining({
+    expect(emailChanges.issueEmailChange).toHaveBeenCalledWith(expect.objectContaining({
       userId,
       newEmail: 'new@example.com',
       codeHash: expect.stringMatching(/^[0-9a-f]{64}$/),
     }));
-    await Promise.resolve();
     expect(mailer.sendEmailChangeVerification).toHaveBeenCalledWith(
       'new@example.com',
       expect.stringMatching(/^\d{6}$/),
     );
-    expect(repository.confirmEmailChange).not.toHaveBeenCalled();
+    expect(repository.emailInUse).toHaveBeenCalledWith('new@example.com', userId);
+    expect(emailChanges.confirmEmailChange).not.toHaveBeenCalled();
   });
 
-  it('confirms email change and notifies the old address', async () => {
+  it('respects the email-change cooldown without sending duplicate mail', async () => {
+    const { service, emailChanges, mailer } = createService();
+    emailChanges.issueEmailChange.mockResolvedValue(false);
+
+    await service.requestEmailChange(userId, 'new@example.com', 'current password value');
+
+    expect(mailer.sendEmailChangeVerification).not.toHaveBeenCalled();
+  });
+
+  it('requires re-auth before requesting email change for local accounts', async () => {
+    const { service } = createService();
+
+    await expect(service.requestEmailChange(userId, 'new@example.com'))
+      .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+  });
+
+  it('rejects an email already owned by another account', async () => {
+    const { service, repository } = createService();
+    repository.emailInUse.mockResolvedValue(true);
+
+    await expect(service.requestEmailChange(userId, 'new@example.com', 'current password value'))
+      .rejects.toMatchObject({ status: 409, code: 'EMAIL_IN_USE' });
+  });
+
+  it('confirms email change after re-auth and notifies the old address', async () => {
     const { service, mailer } = createService();
 
-    await expect(service.confirmEmailChange(userId, '123456')).resolves.toEqual(user);
-    await Promise.resolve();
+    await expect(service.confirmEmailChange(userId, '123456', 'current password value'))
+      .resolves.toEqual(user);
     expect(mailer.sendEmailChanged).toHaveBeenCalledWith('old@example.com', 'new@example.com');
   });
 

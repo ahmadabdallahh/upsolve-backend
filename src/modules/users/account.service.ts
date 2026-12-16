@@ -7,6 +7,7 @@ import type { MailDelivery } from '../mail/mail.types';
 import type {
   AccountRepository,
   AccountServiceConfig,
+  EmailChangeRepository,
   LinkedOAuthAccount,
   UserAccount,
 } from './account.types';
@@ -21,35 +22,55 @@ export class AccountService {
     private readonly repository: AccountRepository,
     private readonly mailer: MailDelivery,
     private readonly passwords: PasswordHasher,
+    private readonly emailChanges: EmailChangeRepository,
     private readonly config: AccountServiceConfig,
   ) {
     this.now = config.now ?? (() => new Date());
     this.changeCodeLifetimeMs = config.changeCodeLifetimeMs ?? DEFAULT_CHANGE_CODE_LIFETIME_MS;
   }
 
-  async requestEmailChange(userId: string, newEmail: string): Promise<void> {
+  async requestEmailChange(
+    userId: string,
+    newEmail: string,
+    password?: string,
+    recentReauth = false,
+  ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     if (account.email === newEmail) throw new ConflictError('EMAIL_UNCHANGED', 'That is already your email.');
+    await this.assertReauth(account.passwordHash, password, recentReauth, 'Sign in again before changing email.');
+    if (await this.repository.emailInUse(newEmail, userId)) {
+      throw new ConflictError('EMAIL_IN_USE', 'That email is already in use.');
+    }
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
-    const updated = await this.repository.requestEmailChange({
+    const issued = await this.emailChanges.issueEmailChange({
       userId,
       newEmail,
       codeHash: createProtectedToken(this.config.hmacSecret, 'email_change', userId, code),
       expiresAt: new Date(this.now().getTime() + this.changeCodeLifetimeMs),
     });
-    if (!updated) throw new NotFoundError();
-    this.deliver(() => this.mailer.sendEmailChangeVerification?.(newEmail, code), 'email_change_verification');
+    if (!issued) return;
+    await this.deliver(() => this.mailer.sendEmailChangeVerification(newEmail, code), 'email_change_verification');
   }
 
-  async confirmEmailChange(userId: string, code: string): Promise<UserAccount> {
+  async confirmEmailChange(
+    userId: string,
+    code: string,
+    password?: string,
+    recentReauth = false,
+  ): Promise<UserAccount> {
+    const account = await this.repository.findAccount(userId);
+    if (!account) throw new NotFoundError();
+    await this.assertReauth(account.passwordHash, password, recentReauth, 'Sign in again before confirming email.');
     const codeHash = createProtectedToken(this.config.hmacSecret, 'email_change', userId, code);
-    const changed = await this.repository.confirmEmailChange(userId, codeHash);
+    const changed = await this.emailChanges.confirmEmailChange(userId, codeHash);
     if (!changed) {
       throw new HttpError(422, 'INVALID_VERIFICATION_CODE', 'The verification code is invalid or expired.');
     }
-    this.deliver(() => this.mailer.sendEmailChanged?.(changed.oldEmail, changed.newEmail), 'email_changed');
-    return changed.user;
+    const user = await this.repository.findUserAccount(userId);
+    if (!user) throw new NotFoundError();
+    await this.deliver(() => this.mailer.sendEmailChanged(changed.oldEmail, changed.newEmail), 'email_changed');
+    return user;
   }
 
   async changePassword(
@@ -59,11 +80,12 @@ export class AccountService {
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    if (account.passwordHash !== null) {
-      await this.assertCurrentPassword(input.currentPassword, account.passwordHash);
-    } else if (!recentReauth) {
-      throw new HttpError(403, 'REAUTH_REQUIRED', 'Sign in with Google again before setting a password.');
-    }
+    await this.assertReauth(
+      account.passwordHash,
+      input.currentPassword,
+      recentReauth,
+      'Sign in with Google again before setting a password.',
+    );
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
     if (!await this.repository.updatePassword(userId, passwordHash)) throw new NotFoundError();
   }
@@ -71,11 +93,12 @@ export class AccountService {
   async deleteAccount(userId: string, password?: string, recentReauth = false): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    if (account.passwordHash !== null) {
-      await this.assertCurrentPassword(password, account.passwordHash);
-    } else if (!recentReauth) {
-      throw new HttpError(403, 'REAUTH_REQUIRED', 'Sign in with Google again before deleting the account.');
-    }
+    await this.assertReauth(
+      account.passwordHash,
+      password,
+      recentReauth,
+      'Sign in with Google again before deleting the account.',
+    );
     if (!await this.repository.deleteAccount(userId)) throw new NotFoundError();
   }
 
@@ -97,6 +120,19 @@ export class AccountService {
     }
   }
 
+  private async assertReauth(
+    passwordHash: string | null,
+    password: string | undefined,
+    recentReauth: boolean,
+    googleMessage: string,
+  ): Promise<void> {
+    if (passwordHash !== null) {
+      await this.assertCurrentPassword(password, passwordHash);
+      return;
+    }
+    if (!recentReauth) throw new HttpError(403, 'REAUTH_REQUIRED', googleMessage);
+  }
+
   private async assertCurrentPassword(password: string | undefined, passwordHash: string): Promise<void> {
     if (!password) throw new HttpError(403, 'REAUTH_REQUIRED', 'Current password is required.');
     if (!await this.passwords.compare(password, passwordHash)) {
@@ -104,11 +140,13 @@ export class AccountService {
     }
   }
 
-  private deliver(send: () => Promise<void> | undefined, purpose: string): void {
-    void Promise.resolve().then(send).catch((error: unknown) => {
+  private async deliver(send: () => Promise<void>, purpose: string): Promise<void> {
+    try {
+      await send();
+    } catch (error: unknown) {
       logger.error(`account.${purpose}_email_delivery_failed`, {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       });
-    });
+    }
   }
 }

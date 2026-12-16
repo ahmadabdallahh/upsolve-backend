@@ -13,11 +13,21 @@ export interface AccountCredentials {
   passwordHash: string | null;
 }
 
-export interface RequestEmailChangeCommand {
+export interface IssueEmailChangeInput {
   userId: string;
   newEmail: string;
   codeHash: string;
   expiresAt: Date;
+}
+
+export interface ConfirmedEmailChange {
+  oldEmail: string;
+  newEmail: string;
+}
+
+export interface EmailChangeRepository {
+  issueEmailChange(input: IssueEmailChangeInput): Promise<boolean>;
+  confirmEmailChange(userId: string, codeHash: string): Promise<ConfirmedEmailChange | null>;
 }
 
 export interface UnlinkGoogleResult {
@@ -26,8 +36,8 @@ export interface UnlinkGoogleResult {
 
 export interface AccountRepository {
   findAccount(userId: string): Promise<AccountCredentials | null>;
-  requestEmailChange(input: RequestEmailChangeCommand): Promise<boolean>;
-  confirmEmailChange(userId: string, codeHash: string): Promise<{ oldEmail: string; newEmail: string; user: UserAccount } | null>;
+  findUserAccount(userId: string): Promise<UserAccount | null>;
+  emailInUse(email: string, excludeUserId: string): Promise<boolean>;
   updatePassword(userId: string, passwordHash: string): Promise<boolean>;
   deleteAccount(userId: string): Promise<boolean>;
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]>;
@@ -39,13 +49,6 @@ export interface AccountServiceConfig {
   bcryptRounds: number;
   changeCodeLifetimeMs?: number;
   now?: () => Date;
-}
-
-export interface AccountServiceDependencies {
-  repository: AccountRepository;
-  mailer: MailDelivery;
-  passwords: PasswordHasher;
-  config: AccountServiceConfig;
 }
 
 export type { UserAccount };
