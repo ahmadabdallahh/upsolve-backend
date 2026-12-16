@@ -30,6 +30,7 @@ function repository(overrides: Partial<AnalysisRepository> = {}): AnalysisReposi
     cancelActive: jest.fn(),
     findOwnerEmail: jest.fn(),
     findSavedHandle: jest.fn(),
+    recoverStale: jest.fn(),
     ...overrides,
   };
 }

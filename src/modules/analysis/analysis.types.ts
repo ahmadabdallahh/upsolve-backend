@@ -58,4 +58,5 @@ export interface AnalysisRepository {
   cancelActive(analysisId: string, userId: string): Promise<'cancelled' | 'not_found' | 'conflict'>;
   findOwnerEmail(userId: string): Promise<string | null>;
   findSavedHandle(userId: string): Promise<string | null>;
+  recoverStale(): Promise<AnalysisRecord[]>;
 }

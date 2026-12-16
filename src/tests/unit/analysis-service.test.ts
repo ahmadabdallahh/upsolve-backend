@@ -54,6 +54,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
 
@@ -74,6 +75,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
 
@@ -95,6 +97,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
     const events = { progress: jest.fn(), section: jest.fn(), complete: jest.fn(), error: jest.fn() };
@@ -129,6 +132,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue(profile),
@@ -188,6 +192,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn((_handle, signal) => new Promise((_resolve, reject) => {
@@ -236,6 +241,7 @@ describe('AnalysisService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue(profile),
@@ -269,6 +275,11 @@ describe('AnalysisService', () => {
     expect(repository.markCancelled).toHaveBeenCalledWith(record.id, userId);
     expect(repository.markFailed).not.toHaveBeenCalled();
     expect(events.complete).not.toHaveBeenCalled();
-    expect(events.error).not.toHaveBeenCalled();
+    expect(events.error).toHaveBeenCalledWith({
+      code: 'ANALYSIS_CANCELLED',
+      message: 'Analysis was cancelled.',
+      retryable: false,
+      stage: 'analysis_failed',
+    });
   });
 });

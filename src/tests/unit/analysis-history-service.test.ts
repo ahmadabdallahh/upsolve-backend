@@ -32,6 +32,7 @@ describe('AnalysisHistoryService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const service = new AnalysisHistoryService(repository);
 
@@ -64,6 +65,7 @@ describe('AnalysisHistoryService', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const service = new AnalysisHistoryService(repository);
 

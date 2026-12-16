@@ -39,6 +39,7 @@ describe('analysis history routes', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const analysis = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
     app = express();

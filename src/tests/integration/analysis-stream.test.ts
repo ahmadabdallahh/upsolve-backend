@@ -45,6 +45,7 @@ describe('analysis SSE endpoint', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue({

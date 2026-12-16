@@ -114,6 +114,7 @@ describe('analysis durable jobs', () => {
       cancelActive: jest.fn(),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces = makeClient();
     codeforces.getUserInfo = jest.fn(async () => {
@@ -167,6 +168,7 @@ describe('analysis durable jobs', () => {
       cancelActive: jest.fn().mockResolvedValue('cancelled'),
       findOwnerEmail: jest.fn(),
       findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn((_handle, signal) => new Promise((_resolve, reject) => {
@@ -193,5 +195,6 @@ describe('analysis durable jobs', () => {
     expect(repository.cancelActive).toHaveBeenCalledWith(record.id, userId);
     expect(markCancelled).toHaveBeenCalledWith(record.id, userId);
     expect(response.chunks.join('')).not.toContain('event: complete');
+    expect(response.chunks.join('')).toContain('ANALYSIS_CANCELLED');
   });
 });

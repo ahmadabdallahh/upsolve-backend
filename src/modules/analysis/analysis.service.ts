@@ -129,6 +129,12 @@ export class AnalysisService {
   ): Promise<void> {
     if (signal.aborted) {
       await this.persistCancellation(record, userId, requestId);
+      events.error({
+        code: 'ANALYSIS_CANCELLED',
+        message: 'Analysis was cancelled.',
+        retryable: false,
+        stage: 'analysis_failed',
+      });
       this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
       return;
     }

@@ -42,7 +42,11 @@ export class AnalysisController {
     const record = result.record;
     const { writer, cancellation } = openSseStream(response);
     const ownsController = result.created;
+    const closeReplay = () => {
+      if (!ownsController && !response.writableEnded) cancellation.abort(new Error('Client disconnected.'));
+    };
     if (ownsController) this.service.registerController(record.id, cancellation);
+    else response.once('close', closeReplay);
 
     writer.send({
       event: 'meta',
@@ -64,6 +68,7 @@ export class AnalysisController {
       }
     } finally {
       if (ownsController) this.service.unregisterController(record.id, cancellation);
+      else response.removeListener('close', closeReplay);
       clearInterval(heartbeat);
       writer.close();
     }
