@@ -9,6 +9,7 @@ import type {
   AccountServiceConfig,
   EmailChangeRepository,
   LinkedOAuthAccount,
+  ReauthProof,
   UserAccount,
 } from './account.types';
 
@@ -32,13 +33,15 @@ export class AccountService {
   async requestEmailChange(
     userId: string,
     newEmail: string,
-    password?: string,
-    recentReauth = false,
+    proof: ReauthProof,
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
+    if (!account.isVerified) {
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before changing it.');
+    }
     if (account.email === newEmail) throw new ConflictError('EMAIL_UNCHANGED', 'That is already your email.');
-    await this.assertReauth(account.passwordHash, password, recentReauth, 'Sign in again before changing email.');
+    await this.assertReauth(account.passwordHash, proof, 'Sign in again before changing email.');
     if (await this.repository.emailInUse(newEmail, userId)) {
       throw new ConflictError('EMAIL_IN_USE', 'That email is already in use.');
     }
@@ -53,17 +56,15 @@ export class AccountService {
     await this.deliver(() => this.mailer.sendEmailChangeVerification(newEmail, code), 'email_change_verification');
   }
 
-  async confirmEmailChange(
-    userId: string,
-    code: string,
-    password?: string,
-    recentReauth = false,
-  ): Promise<UserAccount> {
+  async confirmEmailChange(userId: string, code: string, proof: ReauthProof): Promise<UserAccount> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    await this.assertReauth(account.passwordHash, password, recentReauth, 'Sign in again before confirming email.');
+    await this.assertReauth(account.passwordHash, proof, 'Sign in again before confirming email.');
     const codeHash = createProtectedToken(this.config.hmacSecret, 'email_change', userId, code);
     const changed = await this.emailChanges.confirmEmailChange(userId, codeHash);
+    if (changed === 'email_in_use') {
+      throw new ConflictError('EMAIL_IN_USE', 'That email is already in use.');
+    }
     if (!changed) {
       throw new HttpError(422, 'INVALID_VERIFICATION_CODE', 'The verification code is invalid or expired.');
     }
@@ -76,27 +77,25 @@ export class AccountService {
   async changePassword(
     userId: string,
     input: { currentPassword?: string; newPassword: string },
-    recentReauth = false,
+    proof: ReauthProof,
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     await this.assertReauth(
       account.passwordHash,
-      input.currentPassword,
-      recentReauth,
+      { password: input.currentPassword, recentReauth: proof.recentReauth },
       'Sign in with Google again before setting a password.',
     );
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
     if (!await this.repository.updatePassword(userId, passwordHash)) throw new NotFoundError();
   }
 
-  async deleteAccount(userId: string, password?: string, recentReauth = false): Promise<void> {
+  async deleteAccount(userId: string, proof: ReauthProof): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     await this.assertReauth(
       account.passwordHash,
-      password,
-      recentReauth,
+      proof,
       'Sign in with Google again before deleting the account.',
     );
     if (!await this.repository.deleteAccount(userId)) throw new NotFoundError();
@@ -122,15 +121,14 @@ export class AccountService {
 
   private async assertReauth(
     passwordHash: string | null,
-    password: string | undefined,
-    recentReauth: boolean,
+    proof: ReauthProof,
     googleMessage: string,
   ): Promise<void> {
     if (passwordHash !== null) {
-      await this.assertCurrentPassword(password, passwordHash);
+      await this.assertCurrentPassword(proof.password, passwordHash);
       return;
     }
-    if (!recentReauth) throw new HttpError(403, 'REAUTH_REQUIRED', googleMessage);
+    if (!proof.recentReauth) throw new HttpError(403, 'REAUTH_REQUIRED', googleMessage);
   }
 
   private async assertCurrentPassword(password: string | undefined, passwordHash: string): Promise<void> {

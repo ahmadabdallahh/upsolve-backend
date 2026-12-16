@@ -1,15 +1,20 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { isUniqueViolation, withDatabaseError } from '../../database/with-database-error';
-import { ConflictError } from '../../utils/application-error';
 import { safeEqual } from '../../utils/safe-equal';
 import type {
   ConfirmedEmailChange,
   EmailChangeRepository,
   IssueEmailChangeInput,
 } from '../users/account.types';
+import {
+  consumePendingVerifications,
+  consumeVerification,
+  hasRecentVerification,
+  recordVerificationFailure,
+} from './verification.helpers';
 
-interface VerificationRow {
+interface EmailChangeRow {
   id: string;
   code_hash: string;
   expires_at: Date | string;
@@ -27,12 +32,9 @@ export class EmailChangeVerificationRepository implements EmailChangeRepository 
           [input.userId],
         );
         if (!user.rows[0]) return false;
-        if (await hasRecentUnconsumed(client, input.userId)) return false;
-        await client.query(
-          `UPDATE email_verifications SET consumed_at = now()
-           WHERE user_id = $1 AND purpose = 'email_change' AND consumed_at IS NULL`,
-          [input.userId],
-        );
+        // Why: include confirmed rows so immediate re-request also honors cooldown.
+        if (await hasRecentVerification(client, input.userId, 'email_change', true)) return false;
+        await consumePendingVerifications(client, input.userId, 'email_change');
         await client.query(
           'UPDATE users SET pending_email = $2, updated_at = now() WHERE id = $1',
           [input.userId, input.newEmail],
@@ -46,59 +48,57 @@ export class EmailChangeVerificationRepository implements EmailChangeRepository 
       }));
   }
 
-  confirmEmailChange(userId: string, codeHash: string): Promise<ConfirmedEmailChange | null> {
+  confirmEmailChange(
+    userId: string,
+    codeHash: string,
+  ): Promise<ConfirmedEmailChange | 'email_in_use' | null> {
     return withDatabaseError('email_change_confirm', async () => {
       try {
-        return await inTransaction(this.pool, async (client) => {
-          const pending = await client.query<{ pending_email: string | null; email: string }>(
-            'SELECT pending_email, email FROM users WHERE id = $1 FOR UPDATE',
-            [userId],
-          );
-          const row = pending.rows[0];
-          if (!row?.pending_email) return null;
-          const record = await findLatestEmailChange(client, userId, row.pending_email);
-          if (!record || !isUsable(record)) {
-            if (record) await consume(client, record.id);
-            return null;
-          }
-          if (!safeEqual(record.code_hash, codeHash)) {
-            await recordFailure(client, record);
-            return null;
-          }
-          await client.query(
-            `UPDATE users
-             SET email = pending_email, pending_email = NULL, is_verified = true, updated_at = now()
-             WHERE id = $1`,
-            [userId],
-          );
-          await consume(client, record.id);
-          return { oldEmail: row.email, newEmail: row.pending_email };
-        });
+        return await inTransaction(this.pool, (client) => applyEmailChange(client, userId, codeHash));
       } catch (error) {
-        if (isUniqueViolation(error)) throw new ConflictError('EMAIL_IN_USE', 'That email is already in use.');
+        if (isUniqueViolation(error)) return 'email_in_use';
         throw error;
       }
     });
   }
 }
 
-async function hasRecentUnconsumed(client: PoolClient, userId: string): Promise<boolean> {
-  const result = await client.query(
-    `SELECT 1 FROM email_verifications
-     WHERE user_id = $1 AND purpose = 'email_change' AND consumed_at IS NULL
-       AND created_at > now() - interval '60 seconds'
-     LIMIT 1`,
+async function applyEmailChange(
+  client: PoolClient,
+  userId: string,
+  codeHash: string,
+): Promise<ConfirmedEmailChange | null> {
+  const pending = await client.query<{ pending_email: string | null; email: string }>(
+    'SELECT pending_email, email FROM users WHERE id = $1 FOR UPDATE',
     [userId],
   );
-  return Boolean(result.rows[0]);
+  const row = pending.rows[0];
+  if (!row?.pending_email) return null;
+  const record = await findLatestEmailChange(client, userId, row.pending_email);
+  if (!record || !isUsable(record)) {
+    if (record) await consumeVerification(client, record.id);
+    return null;
+  }
+  if (!safeEqual(record.code_hash, codeHash)) {
+    await recordVerificationFailure(client, record);
+    return null;
+  }
+  await client.query(
+    `UPDATE users
+     SET email = pending_email, pending_email = NULL, is_verified = true, updated_at = now()
+     WHERE id = $1`,
+    [userId],
+  );
+  await consumeVerification(client, record.id);
+  return { oldEmail: row.email, newEmail: row.pending_email };
 }
 
 function findLatestEmailChange(
   client: PoolClient,
   userId: string,
   pendingEmail: string,
-): Promise<VerificationRow | null> {
-  return client.query<VerificationRow>(
+): Promise<EmailChangeRow | null> {
+  return client.query<EmailChangeRow>(
     `SELECT ev.id, ev.code_hash, ev.expires_at, ev.attempts
      FROM email_verifications ev
      WHERE ev.user_id = $1 AND ev.purpose = 'email_change'
@@ -111,20 +111,6 @@ function findLatestEmailChange(
   ).then((result) => result.rows[0] ?? null);
 }
 
-function isUsable(record: VerificationRow): boolean {
+function isUsable(record: EmailChangeRow): boolean {
   return record.attempts < 5 && new Date(record.expires_at).getTime() > Date.now();
-}
-
-function consume(client: PoolClient, id: string): Promise<unknown> {
-  return client.query('UPDATE email_verifications SET consumed_at = now() WHERE id = $1', [id]);
-}
-
-function recordFailure(client: PoolClient, record: VerificationRow): Promise<unknown> {
-  return client.query(
-    `UPDATE email_verifications
-     SET attempts = attempts + 1,
-         consumed_at = CASE WHEN attempts + 1 >= 5 THEN now() ELSE consumed_at END
-     WHERE id = $1`,
-    [record.id],
-  );
 }

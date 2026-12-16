@@ -8,6 +8,9 @@ import type { PasswordHasher, UserAccount } from '../../modules/auth/auth.types'
 import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+const localProof = { password: 'current password value', recentReauth: false };
+const googleRecentProof = { recentReauth: true };
+const googleStaleProof = { recentReauth: false };
 const user: UserAccount = {
   id: userId,
   username: 'coder_17',
@@ -64,7 +67,7 @@ describe('AccountService', () => {
   it('issues a pending email change code after re-auth and keeps old email until confirmed', async () => {
     const { service, repository, emailChanges, mailer } = createService();
 
-    await service.requestEmailChange(userId, 'new@example.com', 'current password value');
+    await service.requestEmailChange(userId, 'new@example.com', localProof);
 
     expect(emailChanges.issueEmailChange).toHaveBeenCalledWith(expect.objectContaining({
       userId,
@@ -83,7 +86,7 @@ describe('AccountService', () => {
     const { service, emailChanges, mailer } = createService();
     emailChanges.issueEmailChange.mockResolvedValue(false);
 
-    await service.requestEmailChange(userId, 'new@example.com', 'current password value');
+    await service.requestEmailChange(userId, 'new@example.com', localProof);
 
     expect(mailer.sendEmailChangeVerification).not.toHaveBeenCalled();
   });
@@ -91,7 +94,7 @@ describe('AccountService', () => {
   it('requires re-auth before requesting email change for local accounts', async () => {
     const { service } = createService();
 
-    await expect(service.requestEmailChange(userId, 'new@example.com'))
+    await expect(service.requestEmailChange(userId, 'new@example.com', googleStaleProof))
       .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
   });
 
@@ -99,14 +102,14 @@ describe('AccountService', () => {
     const { service, repository } = createService();
     repository.emailInUse.mockResolvedValue(true);
 
-    await expect(service.requestEmailChange(userId, 'new@example.com', 'current password value'))
+    await expect(service.requestEmailChange(userId, 'new@example.com', localProof))
       .rejects.toMatchObject({ status: 409, code: 'EMAIL_IN_USE' });
   });
 
   it('confirms email change after re-auth and notifies the old address', async () => {
     const { service, mailer } = createService();
 
-    await expect(service.confirmEmailChange(userId, '123456', 'current password value'))
+    await expect(service.confirmEmailChange(userId, '123456', localProof))
       .resolves.toEqual(user);
     expect(mailer.sendEmailChanged).toHaveBeenCalledWith('old@example.com', 'new@example.com');
   });
@@ -114,26 +117,26 @@ describe('AccountService', () => {
   it('requires current password for local password changes and rejects wrong password', async () => {
     const { service, repository } = createService();
 
-    await expect(service.changePassword(userId, { newPassword: 'a new long password' }))
+    await expect(service.changePassword(userId, { newPassword: 'a new long password' }, googleStaleProof))
       .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
     await expect(service.changePassword(userId, {
       currentPassword: 'wrong password value',
       newPassword: 'a new long password',
-    })).rejects.toMatchObject({ status: 403, code: 'INVALID_CURRENT_PASSWORD' });
+    }, googleStaleProof)).rejects.toMatchObject({ status: 403, code: 'INVALID_CURRENT_PASSWORD' });
 
     await service.changePassword(userId, {
       currentPassword: 'current password value',
       newPassword: 'a new long password',
-    });
+    }, googleStaleProof);
     expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash');
   });
 
   it('allows Google-only accounts to set a password only after recent re-auth', async () => {
     const { service, repository } = createService(googleAccount);
 
-    await expect(service.changePassword(userId, { newPassword: 'a new long password' }))
+    await expect(service.changePassword(userId, { newPassword: 'a new long password' }, googleStaleProof))
       .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
-    await service.changePassword(userId, { newPassword: 'a new long password' }, true);
+    await service.changePassword(userId, { newPassword: 'a new long password' }, googleRecentProof);
     expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash');
   });
 

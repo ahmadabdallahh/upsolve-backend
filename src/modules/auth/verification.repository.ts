@@ -4,6 +4,12 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { safeEqual } from '../../utils/safe-equal';
 import type { VerificationPurpose } from './auth-crypto';
 import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand } from './auth.types';
+import {
+  consumePendingVerifications,
+  consumeVerification,
+  hasRecentVerification,
+  recordVerificationFailure,
+} from './verification.helpers';
 
 interface VerificationRow {
   id: string;
@@ -25,9 +31,13 @@ export class VerificationRepository {
           [input.userId, input.email, verified],
         );
         if (!account.rows[0]) return false;
-        if (await this.hasRecentUnconsumed(client, input.userId, input.purpose)) return false;
-        await this.consumeAll(client, input.userId, input.purpose);
-        await this.insert(client, input.userId, input.codeHash, input.purpose, input.expiresAt);
+        if (await hasRecentVerification(client, input.userId, input.purpose, false)) return false;
+        await consumePendingVerifications(client, input.userId, input.purpose);
+        await client.query(
+          `INSERT INTO email_verifications (user_id, code_hash, purpose, expires_at)
+           VALUES ($1, $2, $3, $4)`,
+          [input.userId, input.codeHash, input.purpose, input.expiresAt],
+        );
         return true;
       }));
   }
@@ -58,43 +68,6 @@ export class VerificationRepository {
       }));
   }
 
-  private async hasRecentUnconsumed(
-    client: PoolClient,
-    userId: string,
-    purpose: VerificationPurpose,
-  ): Promise<boolean> {
-    const result = await client.query(
-      `SELECT 1 FROM email_verifications
-       WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL
-         AND created_at > now() - interval '60 seconds'
-       LIMIT 1`,
-      [userId, purpose],
-    );
-    return Boolean(result.rows[0]);
-  }
-
-  private consumeAll(client: PoolClient, userId: string, purpose: VerificationPurpose): Promise<unknown> {
-    return client.query(
-      `UPDATE email_verifications SET consumed_at = now()
-       WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
-      [userId, purpose],
-    );
-  }
-
-  private insert(
-    client: PoolClient,
-    userId: string,
-    codeHash: string,
-    purpose: VerificationPurpose,
-    expiresAt: Date,
-  ): Promise<unknown> {
-    return client.query(
-      `INSERT INTO email_verifications (user_id, code_hash, purpose, expires_at)
-       VALUES ($1, $2, $3, $4)`,
-      [userId, codeHash, purpose, expiresAt],
-    );
-  }
-
   private async verify(
     client: PoolClient,
     email: string,
@@ -105,11 +78,11 @@ export class VerificationRepository {
     const record = await this.findLatest(client, email, userId, purpose);
     if (!record) return null;
     if (!this.isUsable(record)) {
-      await this.consume(client, record.id);
+      await consumeVerification(client, record.id);
       return null;
     }
     if (!safeEqual(record.code_hash, codeHash)) {
-      await this.recordFailure(client, record);
+      await recordVerificationFailure(client, record);
       return null;
     }
     return record;
@@ -138,16 +111,6 @@ export class VerificationRepository {
   }
 
   private consume(client: PoolClient, id: string): Promise<unknown> {
-    return client.query('UPDATE email_verifications SET consumed_at = now() WHERE id = $1', [id]);
-  }
-
-  private recordFailure(client: PoolClient, record: VerificationRow): Promise<unknown> {
-    return client.query(
-      `UPDATE email_verifications
-       SET attempts = attempts + 1,
-           consumed_at = CASE WHEN attempts + 1 >= 5 THEN now() ELSE consumed_at END
-       WHERE id = $1`,
-      [record.id],
-    );
+    return consumeVerification(client, id);
   }
 }

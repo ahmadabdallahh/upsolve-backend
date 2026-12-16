@@ -25,9 +25,14 @@ export interface ConfirmedEmailChange {
   newEmail: string;
 }
 
+export interface ReauthProof {
+  password?: string;
+  recentReauth: boolean;
+}
+
 export interface EmailChangeRepository {
   issueEmailChange(input: IssueEmailChangeInput): Promise<boolean>;
-  confirmEmailChange(userId: string, codeHash: string): Promise<ConfirmedEmailChange | null>;
+  confirmEmailChange(userId: string, codeHash: string): Promise<ConfirmedEmailChange | 'email_in_use' | null>;
 }
 
 export interface UnlinkGoogleResult {

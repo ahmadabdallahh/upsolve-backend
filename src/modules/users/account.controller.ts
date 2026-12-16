@@ -3,6 +3,7 @@ import { getUserId } from '../../utils/request-user';
 import { DEFAULT_SESSION_COOKIE } from '../../middlewares/authenticate.middleware';
 import { destroySession } from '../auth/session.operations';
 import type { AccountService } from './account.service';
+import type { ReauthProof } from './account.types';
 
 const RECENT_REAUTH_MS = 15 * 60_000;
 
@@ -10,32 +11,22 @@ export class AccountController {
   constructor(private readonly service: AccountService) {}
 
   readonly requestEmailChange: RequestHandler = async (request, response) => {
-    await this.service.requestEmailChange(
-      getUserId(request),
-      request.body.email,
-      request.body.password,
-      isRecentReauth(request),
-    );
+    await this.service.requestEmailChange(getUserId(request), request.body.email, proof(request));
     response.status(202).json({ data: { message: 'If the address is available, verification instructions will be sent.' } });
   };
 
   readonly confirmEmailChange: RequestHandler = async (request, response) => {
-    const user = await this.service.confirmEmailChange(
-      getUserId(request),
-      request.body.code,
-      request.body.password,
-      isRecentReauth(request),
-    );
+    const user = await this.service.confirmEmailChange(getUserId(request), request.body.code, proof(request));
     response.status(200).json({ data: { user } });
   };
 
   readonly changePassword: RequestHandler = async (request, response) => {
-    await this.service.changePassword(getUserId(request), request.body, isRecentReauth(request));
+    await this.service.changePassword(getUserId(request), request.body, proof(request));
     response.status(204).end();
   };
 
   readonly deleteAccount: RequestHandler = async (request, response) => {
-    await this.service.deleteAccount(getUserId(request), request.body?.password, isRecentReauth(request));
+    await this.service.deleteAccount(getUserId(request), proof(request));
     await destroySession(request);
     response.clearCookie('cfai.sid', request.app.locals.sessionCookie ?? DEFAULT_SESSION_COOKIE);
     response.status(204).end();
@@ -52,8 +43,11 @@ export class AccountController {
   };
 }
 
-function isRecentReauth(request: Request): boolean {
+function proof(request: Request): ReauthProof {
+  const body = request.body as { password?: string; currentPassword?: string } | undefined;
   const authenticatedAt = request.session.authenticatedAt;
-  return typeof authenticatedAt === 'number'
-    && Date.now() - authenticatedAt <= RECENT_REAUTH_MS;
+  return {
+    password: body?.password ?? body?.currentPassword,
+    recentReauth: typeof authenticatedAt === 'number' && Date.now() - authenticatedAt <= RECENT_REAUTH_MS,
+  };
 }
