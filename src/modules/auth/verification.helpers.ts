@@ -51,3 +51,7 @@ export function recordVerificationFailure(
     [record.id],
   );
 }
+
+export function isVerificationUsable(record: { attempts: number; expires_at: Date | string }): boolean {
+  return record.attempts < 5 && new Date(record.expires_at).getTime() > Date.now();
+}

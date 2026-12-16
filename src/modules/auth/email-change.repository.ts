@@ -11,6 +11,7 @@ import {
   consumePendingVerifications,
   consumeVerification,
   hasRecentVerification,
+  isVerificationUsable,
   recordVerificationFailure,
 } from './verification.helpers';
 
@@ -75,7 +76,7 @@ async function applyEmailChange(
   const row = pending.rows[0];
   if (!row?.pending_email) return null;
   const record = await findLatestEmailChange(client, userId, row.pending_email);
-  if (!record || !isUsable(record)) {
+  if (!record || !isVerificationUsable(record)) {
     if (record) await consumeVerification(client, record.id);
     return null;
   }
@@ -109,8 +110,4 @@ function findLatestEmailChange(
      FOR UPDATE OF ev`,
     [userId, pendingEmail],
   ).then((result) => result.rows[0] ?? null);
-}
-
-function isUsable(record: EmailChangeRow): boolean {
-  return record.attempts < 5 && new Date(record.expires_at).getTime() > Date.now();
 }

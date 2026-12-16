@@ -8,6 +8,7 @@ import {
   consumePendingVerifications,
   consumeVerification,
   hasRecentVerification,
+  isVerificationUsable,
   recordVerificationFailure,
 } from './verification.helpers';
 
@@ -47,7 +48,7 @@ export class VerificationRepository {
       inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'email_verification', input.codeHash);
         if (!record) return false;
-        await this.consume(client, record.id);
+        await consumeVerification(client, record.id);
         await client.query('UPDATE users SET is_verified = true, updated_at = now() WHERE id = $1', [record.user_id]);
         return true;
       }));
@@ -62,7 +63,7 @@ export class VerificationRepository {
           input.passwordHash,
           record.user_id,
         ]);
-        await this.consume(client, record.id);
+        await consumeVerification(client, record.id);
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [record.user_id]);
         return true;
       }));
@@ -77,7 +78,7 @@ export class VerificationRepository {
   ): Promise<VerificationRow | null> {
     const record = await this.findLatest(client, email, userId, purpose);
     if (!record) return null;
-    if (!this.isUsable(record)) {
+    if (!isVerificationUsable(record)) {
       await consumeVerification(client, record.id);
       return null;
     }
@@ -104,13 +105,5 @@ export class VerificationRepository {
        FOR UPDATE OF ev`,
       [email, userId, purpose],
     ).then((result) => result.rows[0] ?? null);
-  }
-
-  private isUsable(record: VerificationRow): boolean {
-    return record.attempts < 5 && new Date(record.expires_at).getTime() > Date.now();
-  }
-
-  private consume(client: PoolClient, id: string): Promise<unknown> {
-    return consumeVerification(client, id);
   }
 }
