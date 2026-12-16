@@ -51,11 +51,11 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | POST | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.create` |
 | DELETE | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.revoke` |
 
-History routes (list, visualizations, get, delete) are registered only when an analysis history service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
+History routes (list, status, export, visualizations, get, delete) are registered only when an analysis history service is configured. Retry and cancel always mount from `AnalysisService`; share routes mount when a share service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
 
 ## Middleware order (src/app.ts)
 
-`requestId` → `helmet` → `cors` → global rate limit → `express.json` (100 KB) → session → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
+`requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
 
 ## Shared — `/api/v1/shared`
 

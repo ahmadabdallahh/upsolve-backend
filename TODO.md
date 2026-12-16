@@ -55,7 +55,7 @@ Feature backlog for the Codeforces AI Analyzer backend. Check an item only after
 - [x] Align timestamp schemas and request-gate spacing after abort
 - [x] Remove repository HTTP error leakage and unsafe casts
 - [x] Rotate local `SESSION_SECRET` and `TOKEN_HMAC_SECRET`
-- [ ] Remove secrets from Git history
+- [x] Remove secrets from Git history (`test.py` and `.env` absent from tracked history)
 - [x] Test live SMTP delivery with configured Gmail relay
 
 ## Operations and production

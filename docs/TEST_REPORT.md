@@ -117,7 +117,7 @@ The following changes were made after the initial audit evidence above:
 
 - Authentication email delivery is dispatched without awaiting SMTP. A unit regression test holds both mail sends pending while signup and recovery return. Delivery failures are logged without including addresses or tokens. This is not a durable outbox; an abrupt process exit can lose a dispatched email, and database-path timing differences still need measurement.
 - Authenticated sessions now carry a login timestamp and expire after seven days absolutely, in addition to the rolling 24-hour idle cookie expiry. Local/Google login initialize the timestamp; account linking does not refresh it. Expired sessions are destroyed when a protected route authenticates the request.
-- HTTP integration tests use Supertest rather than application-owned TCP listeners. SSE disconnect cancellation is tested through the controller's response-close event and real analysis service/repository fakes.
+- HTTP integration tests use Supertest rather than application-owned TCP listeners. SSE durable background processing and explicit cancellation are tested through the controller and real analysis service/repository fakes.
 
 Latest local verification:
 

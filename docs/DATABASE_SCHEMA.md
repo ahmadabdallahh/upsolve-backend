@@ -97,11 +97,11 @@ Use explicit PostgreSQL transactions for multi-step changes: user + verification
 
 ## Migration order and operation
 
-Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
+Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
 
 ## Deletion and retention
 
-Deleting a user cascades verification tokens, OAuth links, analyses, and their shares; `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs daily and removes expired verification rows and session rows older than the cutoff, plus terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days.
+Deleting a user cascades verification tokens, OAuth links, analyses, and their shares; `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs daily and removes already-expired verification rows and session rows (`expires_at`/`expire` before now), plus terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days.
 
 ### Migration 004 additions
 
@@ -110,3 +110,7 @@ Deleting a user cascades verification tokens, OAuth links, analyses, and their s
 - `analyses.retried_from_analysis_id` (`uuid`, nullable FK to `analyses(id)` with `ON DELETE SET NULL`) links a retried analysis to its failed/cancelled original.
 - `analysis_shares(analysis_id uuid PK FK CASCADE, token varchar(64) unique, created_at timestamptz)` stores revocable no-expiry share tokens.
 - `mail_outbox(id uuid PK, recipient, subject, body, status pending|sent|failed, attempts, next_attempt_at, last_error, sent_at, created_at)` with partial pending index `(next_attempt_at) WHERE status = 'pending'`; the processor retries up to 5 attempts with exponential backoff capped at 1 hour.
+
+### Migration 005 additions
+
+- `gemini_daily_usage(day date PK, requests integer not null default 0, updated_at timestamptz)` stores durable per-day Gemini request counts for `GEMINI_DAILY_REQUEST_BUDGET`; the adapter increments/checks before each provider call so restarts and multiple processes share the quota.

@@ -7,7 +7,7 @@ The backend analyzes public Codeforces activity and produces validated, personal
 - Signup, email verification, login/logout, password recovery, Google sign-in/account linking, and profile management.
 - Codeforces profile, submission, and rating-history analysis with normalized, validated source data.
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
-- Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with disconnect cancellation.
+- Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with durable background processing.
 - PostgreSQL transactions, session storage, request validation, CSRF defenses, and endpoint-specific rate limits.
 
 ## Technology
@@ -38,7 +38,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `BCRYPT_ROUNDS` | bcrypt work factor; defaults to 12 |
 | `FRONTEND_URL`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Browser origin, cookie policy, and trusted proxy hop count |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
-| `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL` | Gemini credentials and selected model |
+| `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET` | Gemini credentials, selected model, and daily request quota (default 1000) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
 
 ## Database setup
@@ -51,7 +51,7 @@ npm run db:seed
 npm run dev
 ```
 
-`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:3000/api/v1/auth/google/callback` for local development.
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:3000/api/v1/auth/google/callback` for local development.
 
 ## Development commands
 

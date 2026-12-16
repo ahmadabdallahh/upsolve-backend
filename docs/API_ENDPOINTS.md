@@ -12,7 +12,7 @@
 - Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
 - Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. `Retry-After` is returned for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`.
-- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification resend/forgot issuance enforces a 60-second per-user/purpose cooldown in addition to rate limits.
+- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification issuance (resend, forgot, email change) enforces a 60-second per-user/purpose cooldown in addition to rate limits.
 
 ## Authentication
 
@@ -198,19 +198,19 @@ Changes the authenticated user's username and/or saved Codeforces handle. Authen
 
 ### `POST /api/v1/users/me/email`
 
-Requests an email change. The new address receives a 6-digit code; the old email stays active for login until confirmation. Authentication required. Rate category: `profile-write`.
+Requests an email change after strict re-auth. The new address receives a 6-digit code; the old email stays active for login until confirmation. A 60-second cooldown applies to repeat requests. Authentication required. Rate category: `profile-write`.
 
-**Body schema:** `{email: valid email}`.
+**Body schema:** `{email: valid email, password?: string}`; local accounts require `password`; Google-only accounts require a recent (15 minute) Google login and may omit it.
 **Success:** `202 Accepted`.
-**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_UNCHANGED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_UNCHANGED` or `EMAIL_IN_USE`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/email/confirm`
 
-Confirms the new email with the code and notifies the old address. Authentication required. Rate category: `profile-write`.
+Confirms the new email after strict re-auth with the code and notifies the old address. Authentication required. Rate category: `profile-write`.
 
-**Body schema:** `{code: exactly six decimal digits}`.
+**Body schema:** `{code: exactly six decimal digits, password?: string}`; local accounts require `password`; Google-only accounts require a recent (15 minute) Google login and may omit it.
 **Success:** `200 OK` with the updated `{data:{user}}` profile.
-**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `409 EMAIL_IN_USE`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/password`
 
@@ -315,7 +315,7 @@ Empty source data produces empty series. **Errors:** `401 AUTH_REQUIRED`, `404 N
 
 ### `DELETE /api/v1/analyses/:analysisId`
 
-Deletes an owned analysis and its persisted report. Authentication required. A processing analysis must finish or be cancelled by disconnect before it can be deleted. Rate category: `analysis-write`.
+Deletes an owned analysis and its persisted report. Authentication required. A processing analysis must finish or be explicitly cancelled before it can be deleted. Rate category: `analysis-write`.
 
 **Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
 **Path schema:** `analysisId` is a UUID.
@@ -342,7 +342,7 @@ Explicitly cancels an owned `pending` or `processing` analysis, aborting in-flig
 Starts a new analysis linked to an owned `failed` or `cancelled` analysis; the original row is unchanged. Streams the same SSE events as `POST /api/v1/analyses`. Optional `Idempotency-Key` supported. Authentication required. Rate category: `analysis-write`.
 
 **Success:** `200 OK`, `text/event-stream`.
-**Errors before streaming:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_RETRYABLE` or `IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors before streaming:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_RETRYABLE` or `IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/analyses/:analysisId/export`
 

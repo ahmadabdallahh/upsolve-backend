@@ -49,13 +49,13 @@ HTTP app
 | `ai` | `AnalysisInterpreter` interface plus Gemini adapter, prompt versioning, structured-output parsing and validation |
 | `analysis` | Analysis lifecycle, stream orchestration, report persistence |
 | `analysis/engine` | Deterministic, framework-independent metric calculations and report schemas |
-| `analysis/streaming` | SSE framing, section/progress events, disconnect cancellation |
+| `analysis/streaming` | SSE framing, section/progress events, explicit cancellation events |
 | `database` | PostgreSQL pool, SQL migration runner, transaction/error helpers (repositories live in feature modules) |
 | `utils/logger` | Structured, allowlisted operational/security event logging |
 
 ## Request lifecycle
 
-1. `server.ts` validates configuration, initializes dependencies, checks PostgreSQL connectivity, marks leftover `pending`/`processing` analyses as `cancelled`, and starts Express.
+1. `server.ts` validates configuration, initializes dependencies, checks PostgreSQL connectivity, claims leftover `pending`/`processing` analyses for background resume, and starts Express.
 2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, and PostgreSQL-backed sessions.
 3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation.
 4. Controllers handle HTTP input/output; services coordinate use cases and adapters; repositories live in feature modules and own SQL. See [DEVELOPMENT.md](DEVELOPMENT.md) for layer conventions.
