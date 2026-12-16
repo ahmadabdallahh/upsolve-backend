@@ -1,0 +1,62 @@
+import request from 'supertest';
+import session from 'express-session';
+import { createApp } from '../../app';
+
+const FRONTEND_ORIGIN = 'http://localhost:5173';
+const app = createApp({
+  frontendUrl: FRONTEND_ORIGIN,
+  trustProxyHops: 0,
+  sessionMiddleware: session({
+    secret: 'integration-test-session-secret-with-more-than-32-characters',
+    resave: false,
+    saveUninitialized: false,
+  }),
+});
+
+describe('application HTTP boundary', () => {
+  it('returns a request ID and the documented not-found envelope', async () => {
+    const response = await request(app).get('/missing').set('Origin', FRONTEND_ORIGIN);
+
+    expect(response.status).toBe(404);
+    expect(response.headers['x-request-id']).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(response.headers['access-control-allow-origin']).toBe(FRONTEND_ORIGIN);
+    expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('maps malformed and oversized JSON to safe client errors', async () => {
+    const malformed = await request(app)
+      .post('/')
+      .set('Content-Type', 'application/json')
+      .send('{');
+    expect(malformed.status).toBe(400);
+    expect(malformed.body).toMatchObject({ error: { code: 'BAD_REQUEST' } });
+
+    const oversized = await request(app)
+      .post('/')
+      .send({ value: 'x'.repeat(110_000) });
+    expect(oversized.status).toBe(413);
+    expect(oversized.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
+  });
+
+  it('wires a session-bound CSRF token endpoint and protects API mutations', async () => {
+    const client = request.agent(app);
+    const tokenResponse = await client
+      .get('/api/v1/auth/csrf')
+      .set('Origin', FRONTEND_ORIGIN);
+    const csrfToken = tokenResponse.body.data.csrfToken as string;
+    const rejected = await client
+      .post('/api/v1/missing')
+      .set('Origin', FRONTEND_ORIGIN);
+    const acceptedByCsrf = await client
+      .post('/api/v1/missing')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken);
+
+    expect(tokenResponse.status).toBe(200);
+    expect(tokenResponse.headers['cache-control']).toContain('no-store');
+    expect(rejected.status).toBe(403);
+    expect(acceptedByCsrf.status).toBe(404);
+  });
+});

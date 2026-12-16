@@ -1,0 +1,127 @@
+import express from 'express';
+import session from 'express-session';
+import request from 'supertest';
+import { errorMiddleware } from '../../middlewares/error.middleware';
+import { createCsrfProtection, createCsrfTokenHandler } from '../../middlewares/csrf.middleware';
+import { createEndpointRateLimiters } from '../../middlewares/endpoint-rate-limit.middleware';
+
+const FRONTEND_ORIGIN = 'http://localhost:5173';
+
+describe('CSRF protection', () => {
+  let app: express.Express;
+
+  beforeAll(() => {
+    app = express();
+    app.use(session({
+      secret: 'test-session-secret-that-is-at-least-32-chars',
+      resave: false,
+      saveUninitialized: false,
+    }));
+    app.get('/token', createCsrfTokenHandler(FRONTEND_ORIGIN));
+    app.use(createCsrfProtection(FRONTEND_ORIGIN));
+    app.get('/safe', (_req, res) => res.status(200).end());
+    app.post('/mutate', (_req, res) => res.status(204).end());
+    app.use(errorMiddleware);
+  });
+
+  it('issues a private session token and accepts it only for the configured origin', async () => {
+    const client = request.agent(app);
+    const tokenResponse = await client.get('/token').set('Origin', FRONTEND_ORIGIN);
+    const cookie = tokenResponse.headers['set-cookie']?.[0];
+    const { csrfToken } = tokenResponse.body.data as { csrfToken: string };
+
+    expect(tokenResponse.status).toBe(200);
+    expect(tokenResponse.headers['cache-control']).toContain('no-store');
+    expect(csrfToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(cookie).toBeDefined();
+
+    const response = await client
+      .post('/mutate')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken);
+    expect(response.status).toBe(204);
+  });
+
+  it('rejects unsafe requests with missing, invalid, or cross-origin credentials', async () => {
+    const client = request.agent(app);
+    const tokenResponse = await client.get('/token').set('Origin', FRONTEND_ORIGIN);
+    const { csrfToken } = tokenResponse.body.data as { csrfToken: string };
+    const requests = [
+      () => client.post('/mutate').set('Origin', FRONTEND_ORIGIN),
+      () => client.post('/mutate').set('Origin', FRONTEND_ORIGIN).set('X-CSRF-Token', 'wrong'),
+      () => client.post('/mutate').set('Origin', 'https://attacker.example').set('X-CSRF-Token', csrfToken),
+      () => client.post('/mutate').set('X-CSRF-Token', csrfToken),
+    ];
+
+    for (const sendRequest of requests) {
+      const response = await sendRequest();
+      expect(response.status).toBe(403);
+      expect(response.body).toMatchObject({ error: { code: 'CSRF_INVALID' } });
+    }
+  });
+
+  it('does not require a token on safe methods and refuses token issuance to foreign origins', async () => {
+    const safeResponse = await request(app).get('/safe');
+    const deniedToken = await request(app).get('/token').set('Origin', 'https://attacker.example');
+
+    expect(safeResponse.status).toBe(200);
+    expect(deniedToken.status).toBe(403);
+  });
+});
+
+describe('endpoint rate limits', () => {
+  it('limits authentication requests by IP with the documented error shape', async () => {
+    const app = express();
+    const limiters = createEndpointRateLimiters({
+      auth: { windowMs: 60_000, ipLimit: 2 },
+    });
+    app.use(limiters.auth);
+    app.get('/', (_req, res) => res.status(200).end());
+
+    expect((await request(app).get('/')).status).toBe(200);
+    expect((await request(app).get('/')).status).toBe(200);
+    const limited = await request(app).get('/');
+    expect(limited.status).toBe(429);
+    expect(limited.headers['retry-after']).toBeTruthy();
+    expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+  });
+
+  it('applies normalized account limits independently of IP limits', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    const limiters = createEndpointRateLimiters({
+      verification: { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+    });
+    app.post('/verify', ...limiters.verification, (_req, res) => res.status(200).end());
+
+    for (const ip of ['198.51.100.1', '198.51.100.2']) {
+      expect((await request(app).post('/verify')
+        .set('X-Forwarded-For', ip)
+        .send({ email: '  Coder@Example.com ' })).status).toBe(200);
+    }
+    const limited = await request(app).post('/verify')
+      .set('X-Forwarded-For', '198.51.100.3')
+      .send({ email: 'coder@example.com' });
+    expect(limited.status).toBe(429);
+  });
+
+  it('applies user-specific analysis quotas across separate IP addresses', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use((_request, _response, next) => {
+      _request.auth = { userId: 'user-123' };
+      next();
+    });
+    const limiters = createEndpointRateLimiters({
+      'analysis-create': { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+    });
+    app.post('/analyses', ...limiters['analysis-create'], (_req, res) => res.status(201).end());
+
+    for (const ip of ['198.51.100.11', '198.51.100.12']) {
+      expect((await request(app).post('/analyses').set('X-Forwarded-For', ip)).status).toBe(201);
+    }
+    const limited = await request(app).post('/analyses').set('X-Forwarded-For', '198.51.100.13');
+    expect(limited.status).toBe(429);
+  });
+});

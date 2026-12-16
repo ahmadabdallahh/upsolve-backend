@@ -1,0 +1,58 @@
+import { randomBytes } from 'node:crypto';
+import type { Request, RequestHandler } from 'express';
+import { isAuthenticatedSessionCurrent } from '../modules/auth/session-lifetime';
+import { HttpError } from '../utils/http-error';
+import { safeEqual } from '../utils/safe-equal';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+export function createCsrfTokenHandler(frontendOrigin: string): RequestHandler {
+  return (request, response, next) => {
+    if (!isAllowedOrigin(request, frontendOrigin, true)) {
+      next(csrfError());
+      return;
+    }
+
+    const token = request.session.csrfToken ?? randomBytes(32).toString('base64url');
+    request.session.csrfToken = token;
+    request.session.save((error) => {
+      if (error) {
+        next(error);
+        return;
+      }
+      response.setHeader('Cache-Control', 'no-store, private');
+      response.status(200).json({ data: { csrfToken: token } });
+    });
+  };
+}
+
+export function createCsrfProtection(frontendOrigin: string): RequestHandler {
+  return (request, _response, next) => {
+    if (SAFE_METHODS.has(request.method)) {
+      next();
+      return;
+    }
+
+    if (request.path === '/auth/logout'
+      && (!request.session.userId || !isAuthenticatedSessionCurrent(request.session.authenticatedAt))) {
+      next();
+      return;
+    }
+
+    if (!isAllowedOrigin(request, frontendOrigin, false)
+      || !safeEqual(request.session.csrfToken, request.get('X-CSRF-Token'))) {
+      next(csrfError());
+      return;
+    }
+    next();
+  };
+}
+
+function isAllowedOrigin(request: Request, frontendOrigin: string, allowMissing: boolean): boolean {
+  const origin = request.get('Origin');
+  return origin === undefined && allowMissing || origin === frontendOrigin;
+}
+
+function csrfError(): HttpError {
+  return new HttpError(403, 'CSRF_INVALID', 'The request could not be verified.');
+}

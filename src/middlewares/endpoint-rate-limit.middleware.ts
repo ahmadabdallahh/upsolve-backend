@@ -1,0 +1,120 @@
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import type { Request, RequestHandler } from 'express';
+
+type RateLimitCategory =
+  | 'auth'
+  | 'oauth'
+  | 'verification'
+  | 'recovery'
+  | 'csrf'
+  | 'profile-read'
+  | 'profile-write'
+  | 'analysis-create'
+  | 'analysis-read'
+  | 'analysis-write';
+
+interface RateLimitPolicy {
+  windowMs: number;
+  ipLimit: number;
+  identityLimit?: number;
+  identityKey?: (request: Request) => string;
+}
+
+export interface RateLimitOverride {
+  windowMs?: number;
+  ipLimit?: number;
+  identityLimit?: number;
+}
+
+const policies: Record<RateLimitCategory, RateLimitPolicy> = {
+  auth: { windowMs: 60_000, ipLimit: 10 },
+  oauth: { windowMs: 15 * 60_000, ipLimit: 10 },
+  verification: {
+    windowMs: 15 * 60_000,
+    ipLimit: 5,
+    identityLimit: 5,
+    identityKey: accountKey,
+  },
+  recovery: {
+    windowMs: 15 * 60_000,
+    ipLimit: 5,
+    identityLimit: 5,
+    identityKey: accountKey,
+  },
+  csrf: { windowMs: 60_000, ipLimit: 60 },
+  'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
+  'profile-write': { windowMs: 60_000, ipLimit: 20, identityLimit: 20, identityKey: userKey },
+  'analysis-create': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 3, identityKey: userKey },
+  'analysis-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
+  'analysis-write': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 10, identityKey: userKey },
+};
+
+export function createEndpointRateLimiters(
+  overrides: Partial<Record<RateLimitCategory, RateLimitOverride>> = {},
+): Record<RateLimitCategory, RequestHandler[]> {
+  return {
+    auth: createCategoryLimiters('auth', overrides),
+    oauth: createCategoryLimiters('oauth', overrides),
+    verification: createCategoryLimiters('verification', overrides),
+    recovery: createCategoryLimiters('recovery', overrides),
+    csrf: createCategoryLimiters('csrf', overrides),
+    'profile-read': createCategoryLimiters('profile-read', overrides),
+    'profile-write': createCategoryLimiters('profile-write', overrides),
+    'analysis-create': createCategoryLimiters('analysis-create', overrides),
+    'analysis-read': createCategoryLimiters('analysis-read', overrides),
+    'analysis-write': createCategoryLimiters('analysis-write', overrides),
+  };
+}
+
+function createCategoryLimiters(
+  category: RateLimitCategory,
+  overrides: Partial<Record<RateLimitCategory, RateLimitOverride>>,
+): RequestHandler[] {
+  const policy = { ...policies[category], ...overrides[category] };
+  const limiters = [createLimiter(policy.windowMs, policy.ipLimit)];
+  if (policy.identityLimit !== undefined && policy.identityKey) {
+    limiters.push(createLimiter(policy.windowMs, policy.identityLimit, policy.identityKey));
+  }
+  return limiters;
+}
+
+export const endpointRateLimiters = createEndpointRateLimiters();
+
+function createLimiter(
+  windowMs: number,
+  limit: number,
+  keyGenerator?: (request: Request) => string,
+): RequestHandler {
+  return rateLimit({
+    windowMs,
+    limit,
+    ...(keyGenerator ? { keyGenerator } : {}),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_request, response) => {
+      response.status(429).json({
+        error: {
+          code: 'RATE_LIMITED',
+          message: 'Too many requests. Try again later.',
+        },
+      });
+    },
+  });
+}
+
+function accountKey(request: Request): string {
+  const body = isRecord(request.body) ? request.body : {};
+  const value = typeof body.email === 'string'
+    ? body.email
+    : typeof body.identifier === 'string' ? body.identifier : '';
+  return `account:${value.trim().toLowerCase() || 'missing'}`;
+}
+
+function userKey(request: Request): string {
+  const userId = request.auth?.userId ?? request.session?.userId;
+  return userId ? `user:${userId}` : `anonymous:${ipKeyGenerator(request.ip || 'unknown')}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
