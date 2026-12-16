@@ -21,3 +21,5 @@
 - Never log secrets, tokens, passwords, cookies, or raw prompts.
 - Keep `docs/` and `TODO.md` in sync with behavior changes, as required by `AGENTS.md`.
 - Check off TODO items only after tests and typecheck pass.
+- Keep commits small and atomic: split large work into logical commits (one feature, fix, docs update, or wiring change per commit). Do not bundle unrelated changes into one large commit.
+- Use Conventional Commits (`type(scope): summary`) with a short `Why:` and `Impact:` body when non-obvious.
