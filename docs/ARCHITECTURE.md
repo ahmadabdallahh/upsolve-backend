@@ -1,0 +1,110 @@
+# Architecture
+
+Architecture overview for the Codeforces analysis backend. Related docs: [API endpoints](API_ENDPOINTS.md), [routes](ROUTES.md), [SSE protocol](SSE_PROTOCOL.md), [analysis data contract](ANALYSIS_DATA_CONTRACT.md), [AI prompts and outputs](AI_PROMPTS_AND_OUTPUTS.md), [database schema](DATABASE_SCHEMA.md), [security](SECURITY.md), [development conventions](DEVELOPMENT.md), and [user stories](USER_STORIES.md).
+
+## Problem Statement
+
+Competitive programmers need a structured view of their public Codeforces history: submissions, rating changes, topic and difficulty performance, and consistency. The backend authenticates users, fetches public Codeforces activity, calculates deterministic metrics, and streams validated AI commentary on those metrics in one analysis report.
+
+## Goals & Non-Goals
+
+**Goals**
+
+- Produce reproducible metrics in pure deterministic code; provider errors never coerce metrics.
+- Stream progress and locally validated AI sections to the browser over Server-Sent Events (SSE), then persist one complete report.
+- Keep untrusted inputs (credentials, Codeforces responses, AI output) validated at boundaries.
+- Run as one deployable Node.js process with one PostgreSQL database.
+
+**Non-Goals**
+
+- Microservices, background job queues, Redis, or multi-region orchestration.
+- Real-time rating prediction, social features, or arbitrary third-party accounts.
+- Storing OAuth provider tokens or calling Codeforces on behalf of a user.
+- Multi-replica deployment in the current baseline (see [Risks & Mitigations](#risks--mitigations)).
+
+## Architecture Overview
+
+The backend is a modular monolith: one Node.js process, one deployable application, one PostgreSQL database, and feature modules. Modules call each other through typed service contracts and injected interfaces. The diagram shows module ownership: `auth` and `analysis` command the main flows; `analysis/engine` is pure and owns deterministic calculation; `analysis/streaming` owns SSE framing; `ai` and `codeforces` are external adapters; `database` owns the pool, migration runner, and transaction/error helpers while repositories live inside feature modules.
+
+```text
+HTTP app
+  ├─ auth ─ users ─ mail
+  ├─ analysis (orchestration: create, stream, persist)
+  │    ├─ codeforces (external adapter)
+  │    ├─ analysis/engine (pure metrics)
+  │    ├─ analysis/streaming (SSE framing)
+  │    └─ ai (Gemini adapter via AnalysisInterpreter)
+  └─ database (PostgreSQL pool, migrations, transaction/error helpers)
+       + repositories inside feature modules
+```
+
+## Module responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `auth` | Registration, verification, login/logout, password recovery, Google OAuth login/linking, session identity, CSRF token |
+| `users` | Authenticated account profile and ownership context |
+| `mail` | Email message composition and delivery boundary |
+| `codeforces` | HTTP client, response schemas, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`) |
+| `ai` | `AnalysisInterpreter` interface plus Gemini adapter, prompt versioning, structured-output parsing and validation |
+| `analysis` | Analysis lifecycle, stream orchestration, report persistence |
+| `analysis/engine` | Deterministic, framework-independent metric calculations and report schemas |
+| `analysis/streaming` | SSE framing, section/progress events, disconnect cancellation |
+| `database` | PostgreSQL pool, SQL migration runner, transaction/error helpers (repositories live in feature modules) |
+| `utils/logger` | Structured, allowlisted operational/security event logging |
+
+## Request lifecycle
+
+1. `server.ts` validates configuration, initializes dependencies, checks PostgreSQL connectivity, marks leftover `pending`/`processing` analyses as `cancelled`, and starts Express.
+2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, and PostgreSQL-backed sessions.
+3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation.
+4. Controllers handle HTTP input/output; services coordinate use cases and adapters; repositories live in feature modules and own SQL. See [DEVELOPMENT.md](DEVELOPMENT.md) for layer conventions.
+
+## Dependency injection
+
+Composition happens at the application boundary. Factories receive interfaces such as `Pool`, `Mailer`, `GoogleOAuthProvider`, `CodeforcesClient`, and `AnalysisInterpreter`; repositories and services do not construct global adapters. `createApp(dependencies)` is the composition seam for tests and alternate adapters; `Mailer` isolates SMTP/Nodemailer from auth services.
+
+## Errors
+
+Use typed application errors with stable machine codes. One final error middleware logs unexpected errors with the request ID, returns a generic `INTERNAL_ERROR`, and never emits stack traces or provider secrets. Validation and not-found middleware have explicit responses. Once SSE headers are sent, errors use the SSE `error` event; no second HTTP response is attempted.
+
+## External service boundaries
+
+- **Codeforces:** [`CodeforcesClient`](https://codeforces.com/apiHelp) is the only module that calls `user.info`, `user.rating`, and `user.status`. It applies request timeout, bounded transient retries, a shared minimum request interval, response-size caps, Zod parsing, and explicit unavailable-profile errors. Empty `user.status` is valid only after a successful API response. Responses are untrusted input and parsed before normalization; verdicts, tags, language, and `(contestId,index)` problem identity are normalized once. Exact adapter limits live in code.
+- **Google OAuth:** authorization code + PKCE (Proof Key for Code Exchange) and OIDC (OpenID Connect) ID tokens, with session-bound state/nonce, token signature/audience/issuer/expiry/`email_verified` checks, and a persisted `(provider, subject)` link. OAuth tokens are not stored. Linking an existing local account requires the user to be currently authenticated and hold a matching verified email.
+- **Gemini:** `AnalysisInterpreter` exposes Gemini section interpretation to the `analysis` service. The adapter accepts deterministic, validated statistics and returns section outputs validated by their own Zod schemas. Per-section calls use a timeout and bounded retry for transient/provider-output failures; a required section failure fails the whole analysis. Raw submissions, source code, email, password, and session data are not sent.
+- **Cancellation:** `CodeforcesClient` and Gemini adapter calls honor `AbortSignal`; client disconnect aborts downstream work.
+
+## Database and migrations
+
+Use `pg` with parameterized SQL in a bounded connection pool. The `database` module owns pool management, the ordered SQL migration runner (under an advisory lock, tracked in `schema_migrations`, no separate migration framework yet), and transaction/error helpers; repositories live inside their feature modules. Save a report only after the entire report passes schema validation; a completed analysis has non-null `full_content`, while failed/cancelled analyses have no partial report. Conventions and schema details are in [DEVELOPMENT.md](DEVELOPMENT.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+
+## Risks & Mitigations
+
+| Risk | Impact | Mitigation / current state | Trigger to revisit |
+|---|---|---|---|
+| Single-process rate limit and Codeforces request gate | Multiple replicas exceed Codeforces throttle or apply inconsistent quotas | Current deployment assumes one process; in-memory limiter and process-local request gate | Add replica: shared rate-limit store and shared Codeforces throttle, or trusted edge enforcement |
+| Codeforces outage or throttling | Analysis fails or stalls before metrics | Bounded timeout, retry, request gate; explicit provider error maps to terminal analysis failure | Sustained provider error rate |
+| Gemini timeout/quota/outage or invalid output | Analysis fails after Codeforces work | Per-section timeout and retry budget; invalid/missing section fails whole analysis; sanitized error only | Production usage or spend |
+| SSE disconnect vs persistence race | Client misses terminal event after commit; cancelled run may still incur a completed Gemini call | `complete` sent only after commit; cancelled runs save no partial report; completed report remains retrievable by ID; no exactly-once replay | Client reconnect needs or cost growth |
+| Duplicate analysis POSTs / no dedupe | Duplicate Gemini spend and overlapping runs | Optional `Idempotency-Key` replays existing analysis per user and handle; no dedupe window or per-user concurrency cap yet | Before paid provider scale |
+| DB pool exhaustion / session and verification row growth | Long SSE requests and parallel fetches consume bounded pool; `session` and verification tables grow indefinitely | Bounded pool with idle/connect timeouts; requests avoid holding transactions across network calls | Long-running usage or connection errors |
+| Secret leakage | Session forgery, provider account abuse | Secrets from env/secret manager; allowlisted logs; redact tokens and prompts; never log stack/provider payloads (see [SECURITY.md](SECURITY.md)) | Secret rotation process needed |
+| Proxy, SSE buffering, and observability gaps | Proxy buffers/cuts streams; failures opaque; no health/metrics baseline | `TRUST_PROXY_HOPS` explicit (default 0) so spoofed headers are not trusted; proxy buffering controls and optional heartbeats (every 15s while work active) documented in [SSE_PROTOCOL.md](SSE_PROTOCOL.md) | Before production deployment |
+
+## Alternatives Considered
+
+- **Microservices + queues for analysis:** rejected because one analysis request has a streaming lifecycle and small module count. A queue would add workers, broker operations, and progress fan-out before load requires it; trade-off is a long HTTP/SSE request occupies an app process.
+- **ORM (e.g. Prisma/TypeORM):** rejected for explicit parameterized SQL and JSONB report storage without generated-client or migration abstraction. Trade-off is manual row mapping and SQL migrations.
+- **JWT/bearer or in-memory sessions:** JWT/bearer rejected because logout, password-reset revocation, OAuth linking, and CSRF need server-side state anyway; PostgreSQL-backed session cookies give immediate revocation. In-memory stores rejected because sessions would be lost on restart and inconsistent across replicas; `connect-pg-simple` is used instead. Trade-offs are one database lookup per request, shared session store dependency, and DB expiry cleanup responsibility.
+- **Provider-specific database logic or vendor AI SDK calls in services:** rejected to keep `analysis` independent of Gemini and Codeforces; adapters + Zod contracts allow swapping providers and unit testing. Trade-off is mapping/Normalization code and explicit schema maintenance.
+- **Client-side `EventSource` for streaming:** rejected because analysis creation needs a JSON body, cookies, and a CSRF header; POST + `fetch()` body streaming is used. Trade-off is manual parsing and no automatic resume.
+
+## Decisions and trade-offs
+
+- **Session cookies + bound:** rolling 24-hour idle expiry and seven-day absolute lifetime recorded at login; session rotation preserves the CSRF token, and OAuth account linking preserves the absolute lifetime.
+- **Google-only users:** `password_hash` is nullable only when a verified Google identity is stored; local password login fails generically when no hash exists.
+
+## Not yet decided
+
+Production hosting and topology; shared rate-limit/Codeforces throttle strategy for replicas; durable email outbox and verification-code retry operations; session/verification cleanup schedule; retention and deletion policy beyond FK cascades; final Gemini model, spend cap, and quota policy; deployment-specific cookie `SameSite` value; health check and metrics/observability stack.

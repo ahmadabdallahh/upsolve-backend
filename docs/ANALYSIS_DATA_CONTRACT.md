@@ -1,0 +1,100 @@
+# Analysis data contract
+
+This is the canonical versioned contract for `analyses.full_content` and the response returned by `GET /api/v1/analyses/:analysisId`. Strict Zod schemas for the deterministic report and assembled `AnalysisReportV1` are implemented under `src/modules/analysis/engine/schemas/`. All listed properties are required unless explicitly nullable; arrays may be empty. Numbers are finite, non-negative unless a signed rating change or explicitly signed difference is stated.
+
+## Top-level JSON
+
+```text
+AnalysisReportV1 {
+  schemaVersion: "1.0.0",
+  metadata: ReportMetadata,
+  profile: CodeforcesProfile,
+  activityMetrics: ActivityMetrics,
+  performanceMetrics: PerformanceMetrics,
+  topicStatistics: TopicStatistic[],
+  difficultyStatistics: DifficultyStatistic[],
+  consistencyMetrics: ConsistencyMetrics,
+  languageStatistics: LanguageStatistic[],
+  ratingProgression: RatingPoint[],
+  strengths: EvidenceSignal[],
+  weaknesses: EvidenceSignal[],
+  interpretations: AIInterpretations
+}
+```
+
+Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 3339 UTC strings. Counts are safe integers >= 0. Ratios are finite numbers in `[0, 1]`, or `null` when their denominator is zero.
+
+## Fields
+
+- `metadata`: `analysisId` UUID; `generatedAt` UTC timestamp; `analysisWindow: {startAt: timestamp|null, endAt: timestamp|null}`; `source: {provider:"codeforces", handle:string, submissionsFetched:integer, ratingChangesFetched:integer}`; `metricVersion:"1.0.0"`; `ai:{provider:"google-genai", model:string, promptVersion:"1.0.0"}`.
+- `profile`: `handle`; `rank`, `maxRank` (string|null); `rating`, `maxRating`, `contribution` (finite number|null); `friendOfCount`, `registrationTimeSeconds` (integer|null). Profile values come from the validated Codeforces user-info response.
+- `activityMetrics`: `submissionCount`, `acceptedSubmissionCount`, `failedSubmissionCount`, `unjudgedSubmissionCount`, `nonAcceptedSubmissionCount`, `uniqueProblemsAttempted`, `uniqueProblemsSolved`, `activeDays`, `observedDays` (non-negative integer); `submissionAcceptanceRate`, `uniqueProblemSolveRate` (ratio|null).
+- `performanceMetrics`: `averageAcceptedAttemptsPerSolvedProblem`, `medianAcceptedAttemptsPerSolvedProblem` (finite number|null); `averageSolveDurationSeconds` (finite number|null); `contestCount` (integer).
+- `topicStatistics[]`: `tag`; `submissionCount`, `acceptedSubmissionCount`, `uniqueProblemsAttempted`, `uniqueProblemsSolved` (integer); `solveRate` (ratio|null).
+- `difficultyStatistics[]`: `label`; `minRating` (integer|null); `maxRatingExclusive` (integer|null); `isUnrated` (boolean); `attemptedProblems`, `solvedProblems` (integer); `solveRate` (ratio|null).
+- `consistencyMetrics`: `activeDays`, `observedDays`, `longestActiveStreakDays` (integer); `activeDayRatio`, `averageSubmissionsPerActiveDay`, `medianDaysBetweenActiveDays` (finite number|null).
+- `languageStatistics[]`: `language`; `submissionCount`, `acceptedSubmissionCount`, `uniqueProblemsSolved` (integer); `submissionAcceptanceRate` (ratio|null).
+- `ratingProgression[]`: `contestId` (integer); `contestName`; `date` UTC timestamp; `ratingBefore`, `ratingAfter` (integer); `change` (signed integer).
+- `strengths[]`, `weaknesses[]`: `tag`; `classification` respectively `"relative_strength"` or `"growth_area"`; `evidence:{attemptedProblems:integer, topicSolveRate:ratio, overallSolveRate:ratio|null, differenceFromOverall:number|null}`. No AI-generated numeric score is included.
+
+`interpretations` contains five separately generated, validated sections:
+
+```json
+{
+  "performance":{"summary":"...","observations":[{"metricPath":"activityMetrics.submissionAcceptanceRate","observation":"..."}]},
+  "topics":{"summary":"...","insights":[{"tag":"dp","classification":"strength","explanation":"..."}]},
+  "difficulty":{"summary":"...","insights":[{"bucket":"1400-1599","classification":"growth_area","explanation":"..."}]},
+  "consistency":{"summary":"...","observations":[{"metricPath":"consistencyMetrics.activeDayRatio","observation":"..."}]},
+  "recommendations":{"items":[{"title":"...","action":"...","rationale":"...","priority":"medium","evidenceMetricPaths":["topicStatistics[dp].solveRate"]}]}
+}
+```
+
+The exact per-section constraints and output schemas are in [AI_PROMPTS_AND_OUTPUTS.md](AI_PROMPTS_AND_OUTPUTS.md). AI text is bounded, non-empty, and has no authority to alter deterministic values.
+
+## Metric definitions
+
+### Submission-level versus unique-problem-level
+
+Each valid Codeforces submission is one submission-level observation. Resubmissions, verdicts, and language changes remain separate for submission counts and acceptance rates. A problem identity is the tuple `(contestId, index)`; submissions without both values are excluded from problem-level metrics and counted only where the source row otherwise validates.
+
+- `submissionCount`: all returned submissions with usable IDs/timestamps; includes repeated attempts and all verdicts.
+- `acceptedSubmissionCount`: rows whose verdict is exactly `OK`.
+- `failedSubmissionCount`: rows with a recognized, non-null verdict other than `OK`.
+- `unjudgedSubmissionCount`: rows whose verdict is null (for example, still being judged).
+- `nonAcceptedSubmissionCount = failedSubmissionCount + unjudgedSubmissionCount = submissionCount - acceptedSubmissionCount`.
+- `submissionCount = acceptedSubmissionCount + failedSubmissionCount + unjudgedSubmissionCount`.
+- `submissionAcceptanceRate = acceptedSubmissionCount / submissionCount`; `null` at zero submissions.
+- `uniqueProblemsAttempted`: distinct problem identities among included submissions.
+- `uniqueProblemsSolved`: distinct attempted problem identities with at least one `OK` submission.
+- `uniqueProblemSolveRate = uniqueProblemsSolved / uniqueProblemsAttempted`; `null` at zero attempted problems.
+
+`topicStatistics.submissionCount` counts every submission for a problem tagged with that tag. A multi-tagged problem contributes to every listed tag. `acceptedSubmissionCount` likewise counts accepted submission rows by tag. Problem counts are distinct within each tag; a problem with multiple tags contributes once to each tag. Language counts are submission-level; `uniqueProblemsSolved` is distinct by problem identity within that language.
+
+### Performance
+
+For each solved problem, sort its user's submissions by `(creationTimeSeconds, submissionId)` and count through the first `OK` row inclusive. The average and median of those counts are the accepted-attempt metrics; both are `null` if no problem was solved. `averageSolveDurationSeconds` is the mean of `first OK time - first observed attempt time` per solved problem, in seconds; it can be `0`; it is `null` with no solved problems. `contestCount` is the number of rating-change entries.
+
+### Difficulty
+
+Buckets are fixed 200-point bands: `<800`, `800-999`, `1000-1199`, continuing in 200-point increments through `3400-3599`, plus `3600+`; include only buckets with at least one attempted problem. `unrated` is a separate bucket for attempted problems with no integer problem rating. Labels are stable strings; `minRating` is the inclusive lower bound (null for `<800` and `unrated`), `maxRatingExclusive` is the exclusive upper bound (null for `<800`, `3600+`, and `unrated`), and `isUnrated` is true only for `unrated`. A problem with inconsistent source ratings uses the first valid normalized rating for its identity. Solved/attempted are distinct problem counts; `solveRate = solvedProblems / attemptedProblems`.
+
+### Activity and consistency
+
+All dates use UTC. `metadata.analysisWindow` is the timestamp range of included submissions only; both bounds are null when there are no submissions, even if the account has rating changes. `activeDays` is the number of distinct UTC calendar days with at least one included submission. `observedDays` is the inclusive UTC day span from the earliest to latest included submission; both are zero when there are no submissions. `activeDayRatio = activeDays / observedDays` or `null` when `observedDays` is zero. `longestActiveStreakDays` is the longest run of consecutive active UTC dates. `averageSubmissionsPerActiveDay = submissionCount / activeDays`, or `null` with no active days. `medianDaysBetweenActiveDays` is the median of day gaps between sorted active dates; it is `null` with fewer than two active days.
+
+### Strength and weakness signals
+
+Compute the overall unique-problem solve rate and each tag's unique-problem solve rate. Require at least **5** attempted distinct problems for a tag. A tag is a strength when its rate is at least **0.15** above the non-null overall rate; it is a weakness when at least **0.15** below it. Emit no signal for insufficient samples or when the overall rate is null. Signals are sorted by tag ascending for stable output. These are relative descriptive flags, not population rankings or skill scores.
+
+## Nullability, ordering, and edge cases
+
+- Empty Codeforces history is valid: counts are zero, rates/averages/medians that have no denominator/sample are null, arrays are empty, and analysis-window bounds are null.
+- Duplicate submissions are deduplicated by Codeforces submission ID before counting. Conflicting duplicate IDs invalidate the upstream response rather than selecting arbitrary data. Unknown verdict strings invalidate the upstream response; null verdicts are unjudged, not failed.
+- Sort topic/language/difficulty arrays by stable key ascending; sort rating changes by contest start time then contest ID. Preserve signed rating changes.
+- Reject NaN, infinity, negative counts, ratios outside `[0,1]`, invalid dates, impossible null combinations, and report/profile handle mismatch.
+- `acceptedSubmissionCount + failedSubmissionCount + unjudgedSubmissionCount = submissionCount`; `nonAcceptedSubmissionCount = failedSubmissionCount + unjudgedSubmissionCount`; `solvedProblems <= attemptedProblems`; `activeDays <= observedDays`; progression change must equal `ratingAfter - ratingBefore`.
+- `analysisWindow.startAt <= analysisWindow.endAt` when both are non-null. No partial data is represented as a successful report.
+
+## Zod rules
+
+Use strict objects and explicit schemas for each nested object and enum. Apply `.int().nonnegative()` to counts, `.finite()` to numeric measurements, and `.min(0).max(1)` to rates. Apply `.datetime({offset:true})` to timestamps and UUID validation to `analysisId`. Cross-field invariants listed above must use `superRefine`; TypeScript types should be inferred from the schemas. Schemas validate both assembled reports and data read from persisted JSONB.

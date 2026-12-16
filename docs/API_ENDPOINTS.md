@@ -1,0 +1,279 @@
+# API endpoint contract
+
+**Status:** contract for the implemented API. The routes are mounted by the application; the examples below describe the current behavior.
+
+## Conventions
+
+- Base path: `/api/v1`; JSON field names are camelCase.
+- JSON success envelope: `{"data": ...}`. Error envelope: `{"error":{"code":"...","message":"..."}}`; `details` may appear for safe field-level validation errors.
+- Unless noted, JSON requests use `Content-Type: application/json`, and clients send `Accept: application/json`.
+- Browser requests use `credentials: "include"` and an `Origin` exactly matching `FRONTEND_URL`. All `POST`, `PUT`, `PATCH`, and `DELETE` requests require `X-CSRF-Token` obtained from `GET /auth/csrf`.
+- Authenticated requests send the `cfai.sid` session cookie. Identity always comes from the session, never a request body.
+- Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
+- Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. `Retry-After` is returned for 429.
+- Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`.
+- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP.
+
+## Authentication
+
+### `GET /api/v1/auth/csrf`
+
+Returns or creates an anonymous session-bound CSRF token. No authentication required. Rate category: `csrf`.
+
+**Headers:** `Accept: application/json`; browser `Origin` must be the configured frontend origin.
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"csrfToken":"base64url-session-bound-token"}}
+```
+**Errors:** `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/signup`
+
+Creates an unverified account and initiates verification delivery. The response does not disclose whether an email or username is already registered. No authentication required. Rate category: `auth`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{username: string (3–32; letters, digits, underscore), email: valid email (max 254), password: string (12–72 UTF-8 bytes)}`. Username and email are normalized to lowercase.
+```json
+{"username":"coder_17","email":"coder@example.com","password":"correct horse battery"}
+```
+**Success:** `202 Accepted`.
+```json
+{"data":{"message":"If registration can proceed, verification instructions will be sent."}}
+```
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/email-verifications/confirm`
+
+Consumes a valid email verification code. No authentication required. Rate category: `verification`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{email: valid email, code: exactly six decimal digits}`.
+```json
+{"email":"coder@example.com","code":"038451"}
+```
+**Success:** `200 OK`.
+```json
+{"data":{"message":"Email verified. You can now log in."}}
+```
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR` or `INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/email-verifications/resend`
+
+Requests another verification message without disclosing account existence. No authentication required. Rate category: `verification`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{email: valid email}`.
+```json
+{"email":"coder@example.com"}
+```
+**Success:** `202 Accepted`.
+```json
+{"data":{"message":"If the account needs verification, instructions will be sent."}}
+```
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/login`
+
+Authenticates a verified account, regenerates the session ID, and sets the session cookie. No prior authentication required. Rate category: `auth`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{identifier: username or email, password: string}`.
+```json
+{"identifier":"coder_17","password":"correct horse battery"}
+```
+**Success:** `200 OK`; sets `HttpOnly` cookie `cfai.sid`.
+```json
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+```
+**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/logout`
+
+Destroys the current server-side session and expires its cookie. Authentication required. Rate category: `auth`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Request body:** none.
+**Success:** `204 No Content`; no JSON body.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/password/forgot`
+
+Requests a password-reset message without disclosing whether the email is registered. No authentication required. Rate category: `recovery`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{email: valid email}`.
+```json
+{"email":"coder@example.com"}
+```
+**Success:** `202 Accepted`.
+```json
+{"data":{"message":"If an account matches, password-reset instructions will be sent."}}
+```
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/password/reset`
+
+Consumes a one-time reset token and replaces the password; existing sessions are revoked. No authentication required. Rate category: `recovery`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{email: valid email, token: 43-character base64url token, newPassword: string (12–72 UTF-8 bytes)}`.
+```json
+{"email":"coder@example.com","token":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","newPassword":"a different secure passphrase"}
+```
+**Success:** `204 No Content`; user must log in again.
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR` or `INVALID_RESET_TOKEN`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/auth/google`
+
+Starts Google OpenID Connect authorization-code login with PKCE. No authentication required. Rate category: `oauth`.
+
+**Headers:** browser navigation with `Accept: text/html`; the browser must retain the `cfai.sid` cookie.
+**Query/body:** none. Server creates session-bound state, nonce, and PKCE verifier.
+**Success:** `302 Found` with `Location` set to Google's authorization endpoint; scopes are `openid email profile`.
+```http
+HTTP/1.1 302 Found
+Location: https://accounts.google.com/o/oauth2/v2/auth?...
+```
+**Errors:** `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/auth/google/callback`
+
+Handles Google's OAuth callback, validates state/PKCE/nonce and the verified ID token, then creates the authenticated session for login or completes a previously initiated account link. No prior authentication is required for login callbacks; link callbacks require the initiating authenticated session. Rate category: `oauth`.
+
+**Headers:** browser navigation; `Cookie: cfai.sid=...`.
+**Query schema:** provider supplies either `{code: string, state: string}` or `{error: string, state: string}`. No request body. Other provider query fields are ignored.
+```text
+/api/v1/auth/google/callback?code=authorization-code&state=one-time-state
+```
+**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser.
+```http
+HTTP/1.1 302 Found
+Location: https://frontend.example/auth/callback?status=success
+Set-Cookie: cfai.sid=...; HttpOnly; Path=/; SameSite=Lax
+```
+**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
+
+### `POST /api/v1/auth/google/link`
+
+Starts linking Google to the currently authenticated, verified account. The callback accepts only the same verified email as that account. Authentication required. Rate category: `oauth`.
+
+**Headers:** `Accept: text/html`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Request body:** none.
+**Success:** `302 Found` to Google's authorization endpoint; completion returns to the fixed frontend callback with `status=linked`.
+```http
+HTTP/1.1 302 Found
+Location: https://accounts.google.com/o/oauth2/v2/auth?...
+```
+**Errors:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `409 OAUTH_ACCOUNT_ALREADY_LINKED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. An account that already has a Google identity is rejected before redirecting.
+
+## Users
+
+### `GET /api/v1/users/me`
+
+Returns the authenticated user's public account profile. Authentication required. Rate category: `profile-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `PATCH /api/v1/users/me`
+
+Changes the authenticated user's username only. Authentication required. Rate category: `profile-write`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Body schema:** `{username: string (3–32; letters, digits, underscore)}`; no other fields are accepted.
+```json
+{"username":"new_coder_17"}
+```
+**Success:** `200 OK`.
+```json
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"new_coder_17","email":"coder@example.com","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+## Analysis
+
+### `POST /api/v1/analyses`
+
+Creates an owned analysis and streams progress. Authentication and verified email required. Rate category: `analysis-create`.
+
+**Headers:** `Content-Type: application/json`, `Accept: text/event-stream`, `Cookie: cfai.sid=...`, `X-CSRF-Token`, optional `Idempotency-Key: 1–128 chars matching [A-Za-z0-9._:-]+`.
+**Body schema:** `{codeforcesUsername: string (3–24; letters, digits, underscore, hyphen)}`.
+**Idempotency:** Reusing the same key for the same user and handle replays the existing analysis without recomputing AI sections. If it is still processing, the stream waits and emits terminal events once it finishes. Reusing a key with a different handle returns `409 IDEMPOTENCY_CONFLICT`.
+```json
+{"codeforcesUsername":"tourist"}
+```
+**Success:** `200 OK`, `Content-Type: text/event-stream; charset=utf-8`; not a JSON response. The exact framing, event payloads, ordering, and disconnect behavior are defined in [SSE_PROTOCOL.md](SSE_PROTOCOL.md).
+```text
+event: meta
+data: {"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","status":"processing","createdAt":"2026-01-03T10:15:00.000Z"}
+
+event: progress
+data: {"stage":"fetching_codeforces","progress":5,"message":"Fetching Codeforces activity"}
+
+event: complete
+data: {"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","status":"completed","completedAt":"2026-01-03T10:16:00.000Z","reportUrl":"/api/v1/analyses/c4721c7d-5b90-4743-8db9-7ab3dfd95754"}
+```
+**Errors before streaming:** `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Upstream or processing errors after the stream opens use the `error` event; no partial report is persisted.
+
+### `GET /api/v1/analyses`
+
+Lists only the authenticated user's analyses, newest first. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Query schema:** optional `limit` integer 1–50 (default 20), optional opaque `cursor`.
+```text
+/api/v1/analyses?limit=20&cursor=eyJjcmVhdGVkQXQiOi...
+```
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"analyses":[{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"completed","startedAt":"2026-01-03T10:15:01.000Z","completedAt":"2026-01-03T10:16:00.000Z","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":null}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/analyses/:analysisId`
+
+Retrieves one owned analysis, including its validated full report when complete. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Path schema:** `analysisId` is a UUID.
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"analysis":{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"processing","errorCode":null,"startedAt":"2026-01-03T10:15:01.000Z","completedAt":null,"createdAt":"2026-01-03T10:15:00.000Z","fullContent":null}}}
+```
+When `status` is `completed`, `fullContent` is the complete report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md); it is never partial.
+**Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (also used for another user's ID), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/analyses/:analysisId/visualizations`
+
+Returns chart-ready series derived from an owned completed report. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Path schema:** `analysisId` is a UUID.
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","ratingProgression":[{"contestId":1234,"contestName":"Codeforces Round #1234","date":"2026-01-01T00:00:00.000Z","ratingBefore":1500,"ratingAfter":1580,"change":80}],"topicSolveRates":[{"tag":"dp","attemptedProblems":12,"solvedProblems":8,"solveRate":0.6667}],"difficultySolveRates":[{"label":"1400-1599","attemptedProblems":10,"solvedProblems":6,"solveRate":0.6}]}}
+```
+Empty source data produces empty series. **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (also for another user's ID), `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/analyses/:analysisId`
+
+Deletes an owned analysis and its persisted report. Authentication required. A processing analysis must finish or be cancelled by disconnect before it can be deleted. Rate category: `analysis-write`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Path schema:** `analysisId` is a UUID.
+**Request body:** none.
+**Success:** `204 No Content`; no JSON body.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (also for another user's ID), `409 ANALYSIS_IN_PROGRESS`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+## Error behavior
+
+All JSON errors use `{"error":{"code":"MACHINE_CODE","message":"Safe description","details":{}}}`; `details` is omitted when it could expose secrets or account existence. Invalid JSON is `400 BAD_REQUEST`. An error after SSE headers are sent is an SSE `error` event followed by stream closure; status cannot then be changed. Provider details, tokens, passwords, SQL, and stack traces are never returned.

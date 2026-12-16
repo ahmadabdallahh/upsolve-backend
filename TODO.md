@@ -1,0 +1,70 @@
+# TODO
+
+Feature backlog for the Codeforces AI Analyzer backend. Check an item only after code, tests, and docs are updated.
+
+## Accounts
+
+- [ ] Change email with re-verification flow
+- [ ] Change password while logged in (current password required)
+- [ ] Delete account and revoke user sessions
+- [ ] List linked Google accounts
+- [ ] Unlink Google account (with local-password guard)
+- [ ] Set password for Google-only accounts
+- [ ] Resend verification cooldown
+
+## Analysis and history
+
+- [ ] Durable async analysis jobs (worker/queue)
+- [ ] Progress polling endpoint and explicit cancel endpoint
+- [ ] Retry failed analysis
+- [ ] Save default Codeforces handle on profile
+- [ ] Quick re-analyze saved handle
+- [ ] Cache Codeforces profile/submissions/rating data
+- [ ] Compare two analyses over time
+- [ ] Filter history by status and handle
+- [ ] Analysis time-window or contest-subset selection
+- [ ] Handle `>50k` submissions without failing full analysis
+- [ ] Bulk delete analyses
+
+## Sharing and output
+
+- [ ] Public read-only share link for completed report
+- [ ] Export report as PDF, Markdown, and CSV
+- [ ] Email notification when analysis completes or fails
+
+## Audit fixes
+
+- [x] Recover stale `pending`/`processing` analyses on server startup
+- [x] Enforce absolute session expiry on Google account-link callback
+- [x] Preserve CSRF token across login and Google-login session rotation
+- [x] Clear expired session cookie on failed authentication
+- [x] Preserve domain errors through database error wrapper
+- [x] Remove `.env` from Git tracking and ignore it locally
+- [x] Add analysis idempotency key to prevent duplicate runs on retry
+- [x] Fix disconnect vs report-persistence race
+- [x] Make Codeforces request-gate queue abortable
+- [x] Return `AUTH_REQUIRED` for repeated logout without a session before CSRF check
+- [x] Allow password-reset tokens for unverified accounts
+- [x] Fix analysis history cursor precision by comparing millisecond-truncated timestamps
+- [x] Reject recommendations when deterministic evidence is unsupported
+- [x] Remove Google SDK mapping from pure engine dependency graph
+- [x] Use validated query/params locals in controllers
+- [x] Match expired-session cookie clearing attributes to session cookie config
+- [x] End expired-session logout and Google link callback session cleanup
+- [x] Map AI timeout failures to `AI_PROVIDER_TIMEOUT`
+- [x] Align timestamp schemas and request-gate spacing after abort
+- [x] Remove repository HTTP error leakage and unsafe casts
+- [x] Rotate local `SESSION_SECRET` and `TOKEN_HMAC_SECRET`
+- [ ] Remove secrets from Git history and rotate exposed external keys
+- [x] Test live SMTP delivery with configured Gmail relay
+
+## Operations and production
+
+- [ ] `GET /healthz` and `GET /readyz`
+- [ ] OpenAPI/Swagger specification
+- [ ] Shared rate-limit store (Redis) for multiple instances
+- [ ] Durable mail outbox with retry
+- [ ] Cleanup job for expired verifications, sessions, and old analyses
+- [ ] Gemini spend/quota budget controls
+- [ ] Metrics and tracing
+- [ ] Remove and rotate hardcoded API key in `test.py`

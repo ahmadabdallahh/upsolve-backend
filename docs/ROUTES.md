@@ -1,0 +1,48 @@
+# Routes
+
+Base path: `/api/v1`. All routes require `Accept` and use the `{"data": ...}` / `{"error": {...}}` envelopes described in [API_ENDPOINTS.md](API_ENDPOINTS.md). `A` = session cookie required, `V` = verified email required, `CSRF` = `X-CSRF-Token` required on write routes.
+
+The CSRF token endpoint is mounted directly on the app before the CSRF-protected `/api/v1` router (see `src/app.ts`).
+
+## Auth — `/api/v1/auth`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/auth/csrf` | – | – | `csrf` | `createCsrfTokenHandler` (app.ts) |
+| POST | `/auth/signup` | – | yes | `auth` | `AuthController.signup` |
+| POST | `/auth/email-verifications/confirm` | – | yes | `verification` | `AuthController.confirmEmail` |
+| POST | `/auth/email-verifications/resend` | – | yes | `verification` | `AuthController.resendVerification` |
+| POST | `/auth/login` | – | yes | `auth` | `AuthController.login` |
+| POST | `/auth/logout` | A | yes | `auth` | `AuthController.logout` |
+| POST | `/auth/password/forgot` | – | yes | `recovery` | `AuthController.forgotPassword` |
+| POST | `/auth/password/reset` | – | yes | `recovery` | `AuthController.resetPassword` |
+| GET | `/auth/google` | – | – | `oauth` | `GoogleOAuthController.startLogin` |
+| GET | `/auth/google/callback` | – | – | `oauth` | `GoogleOAuthController.callback` |
+| POST | `/auth/google/link` | A | yes | `oauth` | `GoogleOAuthController.startLink` |
+
+Google routes are registered only when a Google OAuth service and frontend URL are configured (`src/modules/auth/auth.routes.ts`).
+
+## Users — `/api/v1/users`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/users/me` | A | – | `profile-read` | `UsersController.getProfile` |
+| PATCH | `/users/me` | A | yes | `profile-write` | `UsersController.updateProfile` |
+
+## Analysis — `/api/v1/analyses`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| POST | `/analyses` | A + V | yes | `analysis-create` | `AnalysisController.create` (SSE stream) |
+| GET | `/analyses` | A | – | `analysis-read` | `AnalysisHistoryController.list` |
+| GET | `/analyses/:analysisId/visualizations` | A | – | `analysis-read` | `AnalysisHistoryController.visualizations` |
+| GET | `/analyses/:analysisId` | A | – | `analysis-read` | `AnalysisHistoryController.get` |
+| DELETE | `/analyses/:analysisId` | A | yes | `analysis-write` | `AnalysisHistoryController.delete` |
+
+History routes (list, visualizations, get, delete) are registered only when an analysis history service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
+
+## Middleware order (src/app.ts)
+
+`requestId` → `helmet` → `cors` → global rate limit → `express.json` (100 KB) → session → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
+
+Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`.

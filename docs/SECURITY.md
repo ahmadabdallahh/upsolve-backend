@@ -1,0 +1,53 @@
+# Security
+
+This document records the runtime controls and the remaining production hardening decisions.
+
+## Passwords and verification
+
+- Hash passwords with bcrypt using configurable `BCRYPT_ROUNDS`, default 12. Benchmark on deployment hardware and enforce a bounded supported range. Do not truncate passwords; cap UTF-8 encoded length at bcrypt's 72-byte limit.
+- Generate six-digit email codes with `crypto.randomInt`, with a short documented lifetime and a maximum of five failed attempts. Because six-digit values have low entropy, store only an HMAC-SHA-256 of `purpose:userId:code`, keyed with `TOKEN_HMAC_SECRET`; compare fixed-length digests with `timingSafeEqual`. Never use plain SHA-256 for numeric codes.
+- Reset tokens contain 32 random bytes encoded base64url. Store only a domain-separated HMAC digest, set a bounded expiry, consume atomically once, and never log or return the token outside the one-time email.
+- Verification rows are purpose-bound, single-use, expired/replaced on resend, attempt-limited, and updated transactionally. Email verification codes expire after **15 minutes**; password-reset tokens expire after **30 minutes**. Password reset revokes the user's existing sessions.
+
+## Google OAuth
+
+- Use Google authorization-code flow with PKCE S256, random single-use session-bound `state`, and OIDC `nonce`.
+- Validate the ID token signature, audience, issuer, expiration, `sub`, nonce, and `email_verified=true`; request only `openid email profile`.
+- Do not persist Google access/refresh tokens. Store only provider + subject and the verified email on the user.
+- Never auto-link by matching email. A logged-in user can link only a Google identity with the same verified email; duplicate Google subjects are rejected.
+- OAuth callback routes are GET redirects, not API bearer-token endpoints. The server regenerates the session on login and redirects to a fixed path on configured `FRONTEND_URL`; never redirect to a user-provided URL.
+- Keep OAuth state, nonce, and PKCE verifier in the session for one callback, expiring after 10 minutes; consume them before token exchange to prevent replay.
+
+## Sessions and CSRF
+
+- Store `express-session` state in PostgreSQL through `connect-pg-simple`, never the default in-memory store.
+- Use a cryptographically random `SESSION_SECRET` of at least 32 characters. Rotate it deliberately; rotation invalidates existing cookies.
+- Session cookie name `cfai.sid`; `HttpOnly`, `Path=/`, no `Domain`, `Secure` in production, configurable `SameSite` (`lax` by default; `none` is permitted only with HTTPS). `strict` is not supported because the top-level Google OAuth callback must receive the session cookie.
+- Regenerate the session ID after local or Google login and clear server-side session state on logout. The current cookie has a rolling 24-hour idle expiry and authenticated sessions have a seven-day absolute lifetime; the absolute timestamp is preserved during Google account linking. Expired authenticated sessions destroy their server session and clear the `cfai.sid` cookie. Google link callbacks also require a current authenticated session.
+- All unsafe browser requests require an unpredictable synchronizer CSRF token stored in the session and sent as `X-CSRF-Token`; validate exact `Origin` against `FRONTEND_URL`. CORS allows only that origin and credentials. Do not treat CORS as CSRF protection.
+- Cookie `SameSite` must match the deployed frontend origin topology. For truly cross-site frontend/API domains use `SameSite=None; Secure` and retain CSRF + origin checks.
+
+## Rate limits and enumeration
+
+Apply the global and route-specific quotas in `API_ENDPOINTS.md`. Authentication, verification, recovery, profile-write, and analysis creation need tighter categories. The initial in-memory limiter is per process; multi-replica production needs a shared store or trusted edge enforcement before relying on aggregate quotas.
+
+Signup, verification resend, and forgot-password responses do not reveal account existence. SMTP delivery is dispatched without awaiting provider completion so response latency does not track delivery latency; delivery failures are logged without sensitive values. This dispatch is not a durable outbox: process termination can lose a queued email, and database-path timing still needs controlled HTTP measurement before production. Incorrect login credentials use a generic invalid-credentials response; a correct password for an unverified account receives the documented verification-required response.
+
+## Validation and authorization
+
+- Validate environment, HTTP bodies/params/query, and third-party Codeforces/Gemini response structures with Zod at boundaries.
+- Reject unknown keys in security-sensitive request bodies. Bound strings, JSON size, arrays, and upstream response sizes/timeouts.
+- Derive user identity from the authenticated session; repositories scope every user-owned query by session user ID. Return not-found for both absent and non-owned analysis IDs.
+- Use parameterized SQL only. Never return hashes, raw tokens, stack traces, SQL, provider errors, or secrets.
+
+## Gemini input safety
+
+Send only aggregate, validated metrics and a normalized Codeforces handle when needed. Do not send raw submission text/source code, email, password, session data, or verification/reset material. Treat handles and any external strings as untrusted data, never prompt instructions. Use fixed versioned prompts and validate every structured response before persistence.
+
+## Secrets and transport
+
+Provide secrets through the deployment secret manager or local untracked `.env`. `.env.example` contains placeholders only. Required secrets include `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, SMTP credentials, and `GOOGLE_GENAI_API_KEY`; never print them during startup or include them in logs. Require HTTPS in production and protect PostgreSQL/SMTP/provider credentials with least privilege.
+
+## Operational decisions still required
+
+Choose the resend cooldown, production `SameSite` policy, trusted proxy hop count, rate-limit coordination strategy, durable mail delivery/outbox policy, report retention period, and secret rotation process before production deployment.

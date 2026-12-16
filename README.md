@@ -1,0 +1,102 @@
+# Codeforces AI Analyzer — Backend
+
+The backend analyzes public Codeforces activity and produces validated, personalized performance reports. It includes local and Google OAuth authentication, PostgreSQL-backed sessions and analysis persistence, a deterministic analysis engine, Gemini interpretations, and a POST + fetch SSE workflow.
+
+## Features
+
+- Signup, email verification, login/logout, password recovery, Google sign-in/account linking, and profile management.
+- Codeforces profile, submission, and rating-history analysis with normalized, validated source data.
+- Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
+- Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with disconnect cancellation.
+- PostgreSQL transactions, session storage, request validation, CSRF defenses, and endpoint-specific rate limits.
+
+## Technology
+
+Node.js, Express, TypeScript, PostgreSQL (`pg`), Zod, `express-session`, `connect-pg-simple`, bcrypt, Node.js crypto, Nodemailer, `google-auth-library`, `@google/genai`, dotenv, Jest, Supertest, fast-check, and StrykerJS.
+
+## Prerequisites
+
+- Node.js 22 LTS or later and npm.
+- PostgreSQL 15 or later and the `psql` client.
+- SMTP credentials, Google OAuth credentials, and a Google GenAI API key for the complete application.
+
+## Installation
+
+```sh
+npm install
+cp .env.example .env
+# Set the local secrets and service credentials in .env.
+```
+
+Do not commit `.env`. Environment variables are validated when the server starts.
+
+| Variable | Purpose |
+|---|---|
+| `NODE_ENV`, `PORT` | Runtime environment and HTTP port |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `SESSION_SECRET`, `TOKEN_HMAC_SECRET` | Session signing and keyed verification/reset token protection |
+| `BCRYPT_ROUNDS` | bcrypt work factor; defaults to 12 |
+| `FRONTEND_URL`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Browser origin, cookie policy, and trusted proxy hop count |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
+| `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL` | Gemini credentials and selected model |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
+
+## Database setup
+
+Create a PostgreSQL database and set `DATABASE_URL` in `.env`, then apply all numbered migrations:
+
+```sh
+createdb codeforces_ai_analyzer # only if the database does not already exist
+npm run db:seed
+npm run dev
+```
+
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:3000/api/v1/auth/google/callback` for local development.
+
+## Development commands
+
+```sh
+npm run dev       # Start the TypeScript server with reload
+npm run db:seed   # Apply pending PostgreSQL migrations
+npm run typecheck # Type-check without emitting files
+npm run build     # Compile to dist/
+npm start         # Run the compiled server
+npm test          # Run Jest
+npm run test:unit # Run unit tests without HTTP server binding
+npm run test:mutation # Run the configured StrykerJS mutation suite
+```
+
+See [API_ENDPOINTS.md](docs/API_ENDPOINTS.md) and [SSE_PROTOCOL.md](docs/SSE_PROTOCOL.md) for the implemented HTTP and streaming contracts. See [TODO.md](TODO.md) for the planned feature checklist.
+
+## Project structure
+
+```text
+src/
+  app.ts, server.ts
+  config/           Environment and external-client configuration
+  database/         SQL migrations
+  middlewares/      HTTP boundary and security middleware
+  modules/          Auth, users, mail, Codeforces, AI, analysis
+  types/            Express/session augmentation and shared types
+  utils/            Small shared utilities
+  tests/            Focused Jest unit and HTTP integration tests
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [User stories](docs/USER_STORIES.md)
+- [API contracts](docs/API_ENDPOINTS.md)
+- [Route summary](docs/ROUTES.md)
+- [Database schema](docs/DATABASE_SCHEMA.md)
+- [Analysis data contract](docs/ANALYSIS_DATA_CONTRACT.md)
+- [AI prompts and outputs](docs/AI_PROMPTS_AND_OUTPUTS.md)
+- [SSE protocol](docs/SSE_PROTOCOL.md)
+- [Security](docs/SECURITY.md)
+- [Development conventions](docs/DEVELOPMENT.md)
+- [Test report](docs/TEST_REPORT.md)
+- [Feature checklist](TODO.md)
+
+## Initial decisions and unresolved items
+
+The project uses a modular monolith, PostgreSQL-backed sessions, cookie sessions, versioned JSON endpoints, and one POST-based SSE endpoint. Authenticated sessions expire after seven days absolutely, in addition to the rolling 24-hour idle expiry. Production still requires deployment-specific shared rate-limit storage for multiple instances, a durable email outbox, report retention policy, SMTP delivery operations, and a final model/spend policy. The dedicated aggressive testing phase is separate; `npm test` is not a production-readiness certification. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](docs/SECURITY.md).
