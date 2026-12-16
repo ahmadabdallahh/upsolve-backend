@@ -13,7 +13,7 @@ const googleRedirectSchema = z.string().url().refine((value) => {
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(8000),
   DATABASE_URL: z.string().url().refine(
     (value) => ['postgres:', 'postgresql:'].includes(new URL(value).protocol),
     'Must be a PostgreSQL connection URL',
