@@ -22,6 +22,7 @@ describe('application HTTP boundary', () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
     );
     expect(response.headers['access-control-allow-origin']).toBe(FRONTEND_ORIGIN);
+    expect(response.headers['access-control-expose-headers']).toContain('Retry-After');
     expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 

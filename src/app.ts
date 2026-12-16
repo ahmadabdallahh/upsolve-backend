@@ -38,7 +38,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Accept', 'Content-Type', 'Idempotency-Key', 'X-CSRF-Token'],
-    exposedHeaders: ['X-Request-Id'],
+    exposedHeaders: ['X-Request-Id', 'Retry-After'],
   }));
   app.use(globalRateLimit);
   app.get('/healthz', (_request, response) => {

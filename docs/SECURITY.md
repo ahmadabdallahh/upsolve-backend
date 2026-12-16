@@ -25,7 +25,7 @@ This document records the runtime controls and the remaining production hardenin
 - Use a cryptographically random `SESSION_SECRET` of at least 32 characters. Rotate it deliberately; rotation invalidates existing cookies.
 - Session cookie name `cfai.sid`; `HttpOnly`, `Path=/`, no `Domain`, `Secure` in production, configurable `SameSite` (`lax` by default; `none` is permitted only with HTTPS). `strict` is not supported because the top-level Google OAuth callback must receive the session cookie.
 - Regenerate the session ID after local or Google login and clear server-side session state on logout. The current cookie has a rolling 24-hour idle expiry and authenticated sessions have a seven-day absolute lifetime; the absolute timestamp is preserved during Google account linking. Expired authenticated sessions destroy their server session and clear the `cfai.sid` cookie. Google link callbacks also require a current authenticated session.
-- All unsafe browser requests require an unpredictable synchronizer CSRF token stored in the session and sent as `X-CSRF-Token`; validate exact `Origin` against `FRONTEND_URL`. CORS allows only that origin and credentials. Do not treat CORS as CSRF protection.
+- All unsafe browser requests require an unpredictable synchronizer CSRF token stored in the session and sent as `X-CSRF-Token`; validate exact `Origin` against `FRONTEND_URL`. CORS allows only that origin, credentials, and exposes `X-Request-Id` and `Retry-After`. Do not treat CORS as CSRF protection.
 - Cookie `SameSite` must match the deployed frontend origin topology. For truly cross-site frontend/API domains use `SameSite=None; Secure` and retain CSRF + origin checks.
 
 ## Rate limits and enumeration
