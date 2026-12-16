@@ -113,4 +113,4 @@ Deleting a user cascades verification tokens, OAuth links, analyses, and their s
 
 ### Migration 005 additions
 
-- `gemini_daily_usage(day date PK, requests integer not null default 0, updated_at timestamptz)` stores durable per-day Gemini request counts for `GEMINI_DAILY_REQUEST_BUDGET`; the adapter increments/checks before each provider call so restarts and multiple processes share the quota.
+- `gemini_daily_usage(day date PK, requests integer not null default 0, updated_at timestamptz)` stores durable per-day Gemini request counts for `GEMINI_DAILY_REQUEST_BUDGET`; the adapter increments/checks atomically before each provider call so restarts and multiple processes share the quota. Cleanup also deletes rows whose `updated_at` is older than the 30-day retention cutoff.

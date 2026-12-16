@@ -332,7 +332,7 @@ Lightweight polling view for an owned analysis; clients can disconnect from SSE 
 
 ### `POST /api/v1/analyses/:analysisId/cancel`
 
-Explicitly cancels an owned `pending` or `processing` analysis, aborting in-flight pipeline work and persisting `cancelled`. Terminal analyses return `409`. Authentication required. Rate category: `analysis-write`.
+Explicitly cancels an owned `pending` or `processing` analysis, aborting in-flight pipeline work and persisting `cancelled`; completion/failure email notification is sent with code `ANALYSIS_CANCELLED`. Terminal analyses return `409`. Authentication required. Rate category: `analysis-write`.
 
 **Success:** `202 Accepted` with `{data:{analysisId,status:"cancelled"}}`.
 **Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_ACTIVE`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.

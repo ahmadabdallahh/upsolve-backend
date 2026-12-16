@@ -107,4 +107,4 @@ Use `pg` with parameterized SQL in a bounded connection pool. The `database` mod
 
 ## Not yet decided
 
-Production hosting and topology; shared rate-limit/Codeforces throttle strategy for replicas; durable email outbox and verification-code retry operations; session/verification cleanup schedule; retention and deletion policy beyond FK cascades; final Gemini model, spend cap, and quota policy; deployment-specific cookie `SameSite` value; health check and metrics/observability stack.
+Production hosting and topology; shared rate-limit/Codeforces throttle strategy for replicas; distributed tracing; external key rotation process; deployment-specific cookie `SameSite` value.

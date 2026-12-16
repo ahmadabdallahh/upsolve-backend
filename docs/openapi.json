@@ -482,7 +482,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Request email change; verifies new address, keeps old login active",
+        "summary": "Request email change after strict re-auth; verifies new address, keeps old login active",
         "security": [
           {
             "sessionCookie": []
@@ -493,12 +493,30 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": {"type": "string", "format": "email"},
+                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
-            "description": "accepted"
+            "description": "accepted (60-second email-change cooldown applies)"
+          },
+          "403": {
+            "description": "reauth required or wrong password"
           },
           "409": {
-            "description": "unchanged"
+            "description": "EMAIL_UNCHANGED or EMAIL_IN_USE"
           }
         }
       }
@@ -508,7 +526,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Confirm new email and notify old address",
+        "summary": "Confirm new email after strict re-auth and notify old address",
         "security": [
           {
             "sessionCookie": []
@@ -519,9 +537,30 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["code"],
+                "properties": {
+                  "code": {"type": "string", "pattern": "^\\d{6}$"},
+                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "changed"
+          },
+          "403": {
+            "description": "reauth required or wrong password"
+          },
+          "409": {
+            "description": "EMAIL_IN_USE"
           },
           "422": {
             "description": "invalid code"
@@ -589,6 +628,20 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["password"],
+                "properties": {
+                  "password": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "unlinked"
