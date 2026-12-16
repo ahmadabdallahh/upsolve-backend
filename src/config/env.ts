@@ -34,6 +34,7 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_ID: z.string().min(1),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().min(1),
   GOOGLE_OAUTH_REDIRECT_URL: googleRedirectSchema,
+  GEMINI_DAILY_REQUEST_BUDGET: z.coerce.number().int().positive().default(1_000),
 }).superRefine((config, context) => {
   if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
     context.addIssue({

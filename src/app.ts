@@ -9,6 +9,7 @@ import { endpointRateLimiters } from './middlewares/endpoint-rate-limit.middlewa
 import { createCsrfProtection, createCsrfTokenHandler } from './middlewares/csrf.middleware';
 import { notFoundMiddleware } from './middlewares/not-found.middleware';
 import { requestIdMiddleware } from './middlewares/request-id.middleware';
+import { metricsMiddleware, renderMetrics } from './modules/ops/metrics';
 import { DEFAULT_SESSION_COOKIE } from './middlewares/authenticate.middleware';
 import type { SessionCookieConfig } from './middlewares/authenticate.middleware';
 
@@ -17,9 +18,11 @@ interface AppDependencies {
   trustProxyHops: number;
   sessionMiddleware: RequestHandler;
   sessionCookie?: SessionCookieConfig;
+  readinessCheck?: () => Promise<void>;
   authRouter?: Router;
   usersRouter?: Router;
   analysisRouter?: Router;
+  sharedAnalysisRouter?: Router;
 }
 
 export function createApp(dependencies: AppDependencies): express.Express {
@@ -28,6 +31,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.set('trust proxy', dependencies.trustProxyHops);
   app.disable('x-powered-by');
   app.use(requestIdMiddleware);
+  app.use(metricsMiddleware);
   app.use(helmet());
   app.use(cors({
     origin: dependencies.frontendUrl,
@@ -37,6 +41,20 @@ export function createApp(dependencies: AppDependencies): express.Express {
     exposedHeaders: ['X-Request-Id'],
   }));
   app.use(globalRateLimit);
+  app.get('/healthz', (_request, response) => {
+    response.status(200).json({ status: 'ok' });
+  });
+  app.get('/readyz', async (_request, response) => {
+    try {
+      await dependencies.readinessCheck?.();
+      response.status(200).json({ status: 'ready' });
+    } catch {
+      response.status(503).json({ status: 'not_ready' });
+    }
+  });
+  app.get('/metrics', (_request, response) => {
+    response.status(200).set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(renderMetrics());
+  });
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
   app.get(
@@ -48,6 +66,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
+  if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
