@@ -2,7 +2,7 @@
 
 ## Provider boundary
 
-The analysis service depends on an `AnalysisInterpreter` interface, not the Google SDK. The Gemini adapter in `modules/ai` receives only a versioned input DTO of validated deterministic statistics and returns parsed section outputs. It never writes to the database or modifies metrics. The `@google/genai` SDK is configured centrally; the selected model comes from `GOOGLE_GENAI_MODEL`.
+The analysis service depends on an `AnalysisInterpreter` interface, not the Google SDK. The Gemini adapter in `modules/ai` receives only a versioned input DTO of validated deterministic statistics and returns parsed section outputs. It never writes to the database or modifies metrics. The `@google/genai` SDK is configured centrally; the selected model comes from `GOOGLE_GENAI_MODEL` (default local example: `gemini-3.5-flash-lite`, a current free-plan model).
 
 ## Structured output and section contracts
 

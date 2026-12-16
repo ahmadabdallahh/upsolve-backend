@@ -399,7 +399,7 @@ All routes require an authenticated session; writes require `X-CSRF-Token`. Rate
 
 ### `GET /api/v1/ai/settings`
 
-Returns the curated provider/model catalog (with `capabilities`, `tiers`, and category tags such as `fast`, `reasoning`, `coding`), masked saved credentials, and the saved default `{provider, model} | null`.
+Returns the curated provider/model catalog (with `capabilities`, `tiers`, and category tags such as `fast`, `reasoning`, `coding`; Gemini free-plan presets currently use `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, `gemini-flash-latest`, and `gemini-3-flash-preview`), masked saved credentials, and the saved default `{provider, model} | null`.
 Success: `200 OK {"data":{"catalog":{...},"credentials":[...],"preference":...}}`.
 
 ### `PUT /api/v1/ai/keys/:provider`

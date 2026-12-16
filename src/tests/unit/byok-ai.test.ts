@@ -26,6 +26,15 @@ describe('BYOK helpers', () => {
     expect(providerReportName('deepseek')).toBe('deepseek');
   });
 
+  it('lists current free-plan Gemini models and omits retired 2.5 presets', () => {
+    const gemini = AI_CATALOG.providers.find((provider) => provider.id === 'gemini');
+    expect(gemini?.models.some((model) => model.id === 'gemini-3.5-flash-lite' && model.tier === 'free')).toBe(true);
+    expect(gemini?.models.some((model) => model.id.startsWith('gemini-2.5'))).toBe(false);
+    for (const model of gemini?.models ?? []) {
+      expect(model.capabilities.length).toBeGreaterThan(0);
+    }
+  });
+
   it('normalizes custom base URLs and rejects invalid shapes', async () => {
     await expect(normalizeBaseUrl('http://localhost:9000/v1/')).resolves.toBe('http://localhost:9000/v1');
     await expect(normalizeBaseUrl('ftp://example.com/v1')).rejects.toMatchObject({ code: 'AI_BASE_URL_INVALID' });

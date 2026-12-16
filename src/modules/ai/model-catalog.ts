@@ -46,9 +46,12 @@ export const AI_CATALOG: {
       kind: 'gemini',
       baseUrl: null,
       models: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', tier: 'free', capabilities: ['fast', 'coding'] },
-        { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', tier: 'free', capabilities: ['fast'] },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', tier: 'paid', capabilities: ['reasoning', 'coding'] },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', tier: 'free', capabilities: ['fast'] },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', tier: 'free', capabilities: ['fast'] },
+        { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Latest', tier: 'free', capabilities: ['fast'] },
+        { id: 'gemini-flash-latest', label: 'Gemini Flash Latest', tier: 'free', capabilities: ['fast', 'coding'] },
+        { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', tier: 'free', capabilities: ['fast', 'coding'] },
+        { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview', tier: 'paid', capabilities: ['reasoning', 'coding'] },
       ],
     },
     {
