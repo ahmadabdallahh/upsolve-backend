@@ -12,3 +12,10 @@ export interface AnalysisEvents {
   complete(event: { analysisId: string; completedAt: string; reportUrl: string }): void;
   error(payload: AnalysisFailurePayload): void;
 }
+
+export const NOOP_ANALYSIS_EVENTS: AnalysisEvents = {
+  progress: () => {},
+  section: () => {},
+  complete: () => {},
+  error: () => {},
+};

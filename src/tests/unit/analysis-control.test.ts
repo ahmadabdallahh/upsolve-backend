@@ -2,6 +2,7 @@ import { AnalysisService } from '../../modules/analysis/analysis.service';
 import type { AnalysisRecord, AnalysisRepository } from '../../modules/analysis/analysis.types';
 import { AnalysisShareService } from '../../modules/analysis/analysis-share.service';
 import { AnalysisHistoryService } from '../../modules/analysis/analysis-history.service';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const record: AnalysisRecord = {
@@ -25,6 +26,10 @@ function repository(overrides: Partial<AnalysisRepository> = {}): AnalysisReposi
     listOwned: jest.fn(),
     findOwned: jest.fn(),
     deleteOwned: jest.fn(),
+    createRetry: jest.fn(),
+    cancelActive: jest.fn(),
+    findOwnerEmail: jest.fn(),
+    findSavedHandle: jest.fn(),
     ...overrides,
   };
 }
@@ -38,7 +43,7 @@ describe('AnalysisService control flows', () => {
         created: true,
       }),
     });
-    const service = new AnalysisService(repo, { run: jest.fn() });
+    const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
 
     await service.create(userId);
     expect(repo.createAndStart).toHaveBeenCalledWith(userId, 'saved_user', undefined);
@@ -46,7 +51,7 @@ describe('AnalysisService control flows', () => {
 
   it('rejects create when no handle is supplied and none is saved', async () => {
     const repo = repository({ findSavedHandle: jest.fn().mockResolvedValue(null) });
-    const service = new AnalysisService(repo, { run: jest.fn() });
+    const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
 
     await expect(service.create(userId)).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
   });
@@ -57,7 +62,7 @@ describe('AnalysisService control flows', () => {
       findOwned: jest.fn().mockResolvedValue(record),
       createRetry: jest.fn().mockResolvedValue({ record: retried, created: true }),
     });
-    const service = new AnalysisService(repo, { run: jest.fn() });
+    const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
 
     await expect(service.retry(userId, record.id, 'retry-key')).resolves.toMatchObject({ record: retried });
     expect(repo.createRetry).toHaveBeenCalledWith(userId, record, 'retry-key');
@@ -72,7 +77,7 @@ describe('AnalysisService control flows', () => {
       findOwned: jest.fn().mockResolvedValue({ ...record, status: 'processing' }),
       cancelActive: jest.fn().mockResolvedValue('cancelled'),
     });
-    const service = new AnalysisService(repo, { run: jest.fn() });
+    const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
     const controller = new AbortController();
     service.registerController(record.id, controller);
 

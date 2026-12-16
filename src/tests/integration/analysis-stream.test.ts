@@ -13,6 +13,7 @@ import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analy
 import type { AnalysisInterpreter, AnalysisSections } from '../../modules/ai/ai.types';
 import type { CodeforcesClient } from '../../modules/codeforces/codeforces.client';
 import type { AnalysisRecord } from '../../modules/analysis/analysis.types';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const FRONTEND_ORIGIN = 'http://localhost:5173';
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
@@ -40,6 +41,10 @@ describe('analysis SSE endpoint', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue({
@@ -77,7 +82,7 @@ describe('analysis SSE endpoint', () => {
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner(interpreter),
       () => new Date('2026-01-03T10:16:00.000Z'),
-    ));
+    ), mailDeliveryStub());
     app = express();
     app.use(requestIdMiddleware);
     app.use(express.json());

@@ -6,6 +6,7 @@ import { AnalysisHistoryService } from '../../modules/analysis/analysis-history.
 import { AnalysisService } from '../../modules/analysis/analysis.service';
 import type { AnalysisRecord, AnalysisRepository } from '../../modules/analysis/analysis.types';
 import { createAnalysisRouter } from '../../modules/analysis/analysis.routes';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const analysisId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
@@ -34,8 +35,12 @@ describe('analysis history routes', () => {
       listOwned: jest.fn().mockResolvedValue({ entries: [record], hasMore: false }),
       findOwned: jest.fn().mockResolvedValue(record),
       deleteOwned: jest.fn().mockResolvedValue('processing'),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
-    const analysis = new AnalysisService(repository, { run: jest.fn() });
+    const analysis = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
     app = express();
     app.use(session({
       name: 'cfai.sid',

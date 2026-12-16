@@ -30,6 +30,20 @@ export function createAnalysisRouter(
     validateBody(createAnalysisSchema),
     controller.create,
   );
+  router.post(
+    '/:analysisId/retry',
+    authenticate,
+    ...endpointRateLimiters['analysis-write'],
+    validateParams(analysisIdParamsSchema),
+    controller.retry,
+  );
+  router.post(
+    '/:analysisId/cancel',
+    authenticate,
+    ...endpointRateLimiters['analysis-write'],
+    validateParams(analysisIdParamsSchema),
+    controller.cancel,
+  );
   if (historyService) {
     const history = new AnalysisHistoryController(historyService);
     router.get(
@@ -61,20 +75,6 @@ export function createAnalysisRouter(
       validateParams(analysisIdParamsSchema),
       history.visualizations,
     );
-    router.post(
-      '/:analysisId/retry',
-      authenticate,
-      ...endpointRateLimiters['analysis-write'],
-      validateParams(analysisIdParamsSchema),
-      controller.retry,
-    );
-    router.post(
-      '/:analysisId/cancel',
-      authenticate,
-      ...endpointRateLimiters['analysis-write'],
-      validateParams(analysisIdParamsSchema),
-      controller.cancel,
-    );
     router.get(
       '/:analysisId',
       authenticate,
@@ -89,23 +89,23 @@ export function createAnalysisRouter(
       validateParams(analysisIdParamsSchema),
       history.delete,
     );
-    if (shareService) {
-      const share = new AnalysisShareController(shareService);
-      router.post(
-        '/:analysisId/share',
-        authenticate,
-        ...endpointRateLimiters['analysis-write'],
-        validateParams(analysisIdParamsSchema),
-        share.create,
-      );
-      router.delete(
-        '/:analysisId/share',
-        authenticate,
-        ...endpointRateLimiters['analysis-write'],
-        validateParams(analysisIdParamsSchema),
-        share.revoke,
-      );
-    }
+  }
+  if (shareService) {
+    const share = new AnalysisShareController(shareService);
+    router.post(
+      '/:analysisId/share',
+      authenticate,
+      ...endpointRateLimiters['analysis-write'],
+      validateParams(analysisIdParamsSchema),
+      share.create,
+    );
+    router.delete(
+      '/:analysisId/share',
+      authenticate,
+      ...endpointRateLimiters['analysis-write'],
+      validateParams(analysisIdParamsSchema),
+      share.revoke,
+    );
   }
   return router;
 }

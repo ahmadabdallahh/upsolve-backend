@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
 
 export const createAnalysisSchema = z.strictObject({
-  codeforcesUsername: z.string().trim().min(3).max(24).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  codeforcesUsername: codeforcesHandleSchema.optional(),
 });
 
 export const idempotencyKeySchema = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);

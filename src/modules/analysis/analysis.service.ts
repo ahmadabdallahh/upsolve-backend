@@ -1,20 +1,15 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import {
-  AIProviderError,
-  AnalysisError,
-  CodeforcesError,
-  ConflictError,
-  HttpError,
-  NotFoundError,
-} from '../../utils/application-error';
+import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import type { MailDelivery } from '../mail/mail.types';
 import type { AnalysisEvents } from './analysis.events';
+import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
 import type { AnalysisPipelinePort } from './analysis.pipeline';
 import type { CreateAnalysisResult, AnalysisRecord, AnalysisRepository } from './analysis.types';
-import { FailurePersistenceError } from './streaming/analysis-failure';
-import type { AnalysisFailurePayload } from './streaming/sse.types';
+import { FailurePersistenceError, toAnalysisFailure } from './streaming/analysis-failure';
+
+const NOOP_EVENTS = NOOP_ANALYSIS_EVENTS;
 
 export class AnalysisService {
   private readonly controllers = new Map<string, AbortController>();
@@ -22,7 +17,7 @@ export class AnalysisService {
   constructor(
     private readonly repository: AnalysisRepository,
     private readonly pipeline: AnalysisPipelinePort,
-    private readonly mailer?: MailDelivery,
+    private readonly mailer: MailDelivery,
   ) {}
 
   async create(
@@ -41,17 +36,13 @@ export class AnalysisService {
     return result;
   }
 
-  async retry(
-    userId: string,
-    analysisId: string,
-    idempotencyKey?: string,
-  ): Promise<CreateAnalysisResult> {
+  async retry(userId: string, analysisId: string, idempotencyKey?: string): Promise<CreateAnalysisResult> {
     const original = await this.repository.findOwned(analysisId, userId);
     if (!original) throw new NotFoundError();
     if (original.status !== 'failed' && original.status !== 'cancelled') {
       throw new ConflictError('ANALYSIS_NOT_RETRYABLE', 'Only failed or cancelled analyses can be retried.');
     }
-    const result = await this.repository.createRetry?.(userId, original, idempotencyKey);
+    const result = await this.repository.createRetry(userId, original, idempotencyKey);
     if (!result) throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
     if (result.record.codeforcesUsername !== original.codeforcesUsername) {
       throw new ConflictError('IDEMPOTENCY_CONFLICT', 'That Idempotency-Key was used for a different request.');
@@ -65,7 +56,7 @@ export class AnalysisService {
     if (record.status !== 'pending' && record.status !== 'processing') {
       throw new ConflictError('ANALYSIS_NOT_ACTIVE', 'Only pending or processing analyses can be cancelled.');
     }
-    const result = await this.repository.cancelActive?.(analysisId, userId);
+    const result = await this.repository.cancelActive(analysisId, userId);
     if (result === 'not_found') throw new NotFoundError();
     if (result === 'conflict') {
       throw new ConflictError('ANALYSIS_NOT_ACTIVE', 'Only pending or processing analyses can be cancelled.');
@@ -81,12 +72,17 @@ export class AnalysisService {
     if (this.controllers.get(analysisId) === controller) this.controllers.delete(analysisId);
   }
 
-  async replay(
-    record: AnalysisRecord,
-    userId: string,
-    signal: AbortSignal,
-    events: AnalysisEvents,
-  ): Promise<void> {
+  async resume(record: AnalysisRecord): Promise<void> {
+    const controller = new AbortController();
+    this.registerController(record.id, controller);
+    try {
+      await this.process(record, record.userId, controller.signal, NOOP_EVENTS, 'server_recovery');
+    } finally {
+      this.unregisterController(record.id, controller);
+    }
+  }
+
+  async replay(record: AnalysisRecord, userId: string, signal: AbortSignal, events: AnalysisEvents): Promise<void> {
     let current = record;
     while (!signal.aborted) {
       if (current.status === 'completed') {
@@ -99,7 +95,7 @@ export class AnalysisService {
       }
       if (current.status === 'failed' || current.status === 'cancelled') {
         events.error({
-          code: current.status === 'cancelled' ? 'ANALYSIS_FAILED' : current.errorCode ?? 'ANALYSIS_FAILED',
+          code: current.status === 'cancelled' ? 'ANALYSIS_CANCELLED' : current.errorCode ?? 'ANALYSIS_FAILED',
           message: 'Analysis could not be completed.',
           retryable: false,
           stage: 'analysis_failed',
@@ -145,13 +141,14 @@ export class AnalysisService {
         completedAt,
         reportUrl: `/api/v1/analyses/${record.id}`,
       });
-      this.notify((email) => this.mailer?.sendAnalysisCompleted?.(email, record.id), userId);
+      this.notify((email) => this.mailer.sendAnalysisCompleted(email, record.id), userId);
     } catch (error) {
       if (signal.aborted) {
         await this.persistCancellation(record, userId, requestId);
+        this.notify((email) => this.mailer.sendAnalysisFailed(email, record.id, 'ANALYSIS_CANCELLED'), userId);
         return;
       }
-      const failure = createFailure(error, activeSection);
+      const failure = toAnalysisFailure(error, activeSection);
       try {
         await this.repository.markFailed(record.id, userId, failure.code);
       } catch (persistenceError) {
@@ -163,22 +160,22 @@ export class AnalysisService {
         throw new FailurePersistenceError();
       }
       events.error(failure);
-      this.notify((email) => this.mailer?.sendAnalysisFailed?.(email, record.id, failure.code), userId);
+      this.notify((email) => this.mailer.sendAnalysisFailed(email, record.id, failure.code), userId);
     }
   }
 
   private async resolveHandle(userId: string, codeforcesUsername?: string): Promise<string> {
     if (codeforcesUsername) return codeforcesUsername;
-    const saved = await this.repository.findSavedHandle?.(userId);
+    const saved = await this.repository.findSavedHandle(userId);
     if (!saved) {
       throw new HttpError(422, 'VALIDATION_ERROR', 'A Codeforces username is required.');
     }
     return saved;
   }
 
-  private notify(send: (email: string) => Promise<void> | undefined, userId: string): void {
+  private notify(send: (email: string) => Promise<void>, userId: string): void {
     void Promise.resolve().then(async () => {
-      const email = await this.repository.findOwnerEmail?.(userId);
+      const email = await this.repository.findOwnerEmail(userId);
       if (email) await send(email);
     }).catch((error: unknown) => {
       logger.error('analysis.notification_failed', {
@@ -198,16 +195,4 @@ export class AnalysisService {
       });
     }
   }
-}
-
-function createFailure(error: unknown, section?: AnalysisSectionName): AnalysisFailurePayload {
-  const isAiError = error instanceof AIProviderError;
-  const isCodeforcesError = error instanceof CodeforcesError;
-  return {
-    code: isAiError || isCodeforcesError ? error.code : 'ANALYSIS_FAILED',
-    message: 'Analysis could not be completed.',
-    retryable: isAiError ? error.retryable : isCodeforcesError ? error.status >= 500 : false,
-    stage: section ? 'ai_section_failed' : 'analysis_failed',
-    ...(section ? { section } : {}),
-  };
 }

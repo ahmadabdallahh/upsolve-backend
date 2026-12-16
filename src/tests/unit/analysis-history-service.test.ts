@@ -28,6 +28,10 @@ describe('AnalysisHistoryService', () => {
       }),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const service = new AnalysisHistoryService(repository);
 
@@ -56,6 +60,10 @@ describe('AnalysisHistoryService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn().mockResolvedValue(null),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const service = new AnalysisHistoryService(repository);
 

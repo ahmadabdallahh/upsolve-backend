@@ -3,13 +3,9 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { toAnalysisRecord, type AnalysisRecordRow } from './analysis.mapper';
 import type { AnalysisRecord } from './analysis.types';
 
-export interface AnalysisShareRecord {
-  analysisId: string;
-  token: string;
-  createdAt: string;
-}
+import type { AnalysisShareRecord, AnalysisShareRepository } from './analysis-share.service';
 
-export class PostgresAnalysisShareRepository {
+export class PostgresAnalysisShareRepository implements AnalysisShareRepository {
   constructor(private readonly pool: Pool) {}
 
   async createOrGet(analysisId: string, token: string): Promise<AnalysisShareRecord> {
@@ -48,7 +44,7 @@ export class PostgresAnalysisShareRepository {
           a.started_at, a.completed_at, a.created_at
          FROM analysis_shares s
          JOIN analyses a ON a.id = s.analysis_id
-         WHERE s.token = $1`,
+         WHERE s.token = $1 AND a.status = 'completed'`,
         [token],
       );
       return result.rows[0] ? toAnalysisRecord(result.rows[0]) : null;

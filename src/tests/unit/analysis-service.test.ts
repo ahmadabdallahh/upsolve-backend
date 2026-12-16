@@ -6,6 +6,7 @@ import type { CodeforcesClient } from '../../modules/codeforces/codeforces.clien
 import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
 import type { AnalysisRecord, AnalysisRepository } from '../../modules/analysis/analysis.types';
 import { analysisReportV1Schema } from '../../modules/analysis/engine/schemas/analysis-report.schema';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const record: AnalysisRecord = {
@@ -49,8 +50,12 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
-    const service = new AnalysisService(repository, { run: jest.fn() });
+    const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
 
     await expect(service.create(userId, 'tourist'))
       .rejects.toMatchObject({ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' });
@@ -65,8 +70,12 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
-    const service = new AnalysisService(repository, { run: jest.fn() });
+    const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
 
     await expect(service.create(userId, 'tourist'))
       .resolves.toEqual({ record, created: true });
@@ -82,8 +91,12 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn().mockResolvedValue({ ...record, status: 'completed', completedAt: '2026-01-03T10:16:00.000Z' }),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
-    const service = new AnalysisService(repository, { run: jest.fn() });
+    const service = new AnalysisService(repository, { run: jest.fn() }, mailDeliveryStub());
     const events = { progress: jest.fn(), section: jest.fn(), complete: jest.fn(), error: jest.fn() };
 
     await expect(service.create(userId, 'tourist', 'key-1')).resolves.toEqual({ record, created: false });
@@ -112,6 +125,10 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue(profile),
@@ -133,7 +150,7 @@ describe('AnalysisService', () => {
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner(interpreter),
       () => new Date('2026-01-03T10:16:00.000Z'),
-    ));
+    ), mailDeliveryStub());
     const events = {
       progress: jest.fn((data) => order.push(`progress:${data.progress}`)),
       section: jest.fn((section) => order.push(`section:${section}`)),
@@ -167,6 +184,10 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn((_handle, signal) => new Promise((_resolve, reject) => {
@@ -183,7 +204,7 @@ describe('AnalysisService', () => {
       codeforces,
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner(interpreter),
-    ));
+    ), mailDeliveryStub());
     const events = {
       progress: jest.fn(),
       section: jest.fn(),
@@ -211,6 +232,10 @@ describe('AnalysisService', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn().mockResolvedValue(profile),
@@ -231,7 +256,7 @@ describe('AnalysisService', () => {
       codeforces,
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner(interpreter),
-    ));
+    ), mailDeliveryStub());
     const events = {
       progress: jest.fn(),
       section: jest.fn(),

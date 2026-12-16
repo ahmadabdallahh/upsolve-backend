@@ -8,6 +8,7 @@ import { AnalysisSectionRunner } from '../../modules/analysis/analysis.section-r
 import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
 import type { AnalysisInterpreter, AnalysisSections } from '../../modules/ai/ai.types';
 import type { CodeforcesClient } from '../../modules/codeforces/codeforces.client';
+import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const record: AnalysisRecord = {
@@ -109,6 +110,10 @@ describe('analysis durable jobs', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn(),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces = makeClient();
     codeforces.getUserInfo = jest.fn(async () => {
@@ -129,7 +134,7 @@ describe('analysis durable jobs', () => {
       codeforces,
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner(makeInterpreter()),
-    ));
+    ), mailDeliveryStub());
     const controller = new AnalysisController(service);
     const response = new TestResponse();
     const completion = controller.create(createRequest(), response as unknown as Response, jest.fn());
@@ -158,7 +163,10 @@ describe('analysis durable jobs', () => {
       listOwned: jest.fn(),
       findOwned: jest.fn().mockResolvedValue(record),
       deleteOwned: jest.fn(),
+      createRetry: jest.fn(),
       cancelActive: jest.fn().mockResolvedValue('cancelled'),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn((_handle, signal) => new Promise((_resolve, reject) => {
@@ -172,7 +180,7 @@ describe('analysis durable jobs', () => {
       codeforces,
       new DeterministicAnalysisEngine(),
       new AnalysisSectionRunner({ generateSection: jest.fn() }),
-    ));
+    ), mailDeliveryStub());
     const controller = new AnalysisController(service);
     const response = new TestResponse();
     const completion = controller.create(createRequest(), response as unknown as Response, jest.fn());
