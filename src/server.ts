@@ -126,11 +126,8 @@ function registerBackgroundJobs(): void {
   outbox.unref();
   const cleanup = setInterval(() => {
     void runCleanup(pool).then((counts) => {
-      if (counts.verifications + counts.sessions + counts.analyses > 0) {
-        logger.info('ops.cleanup_completed', {
-          count: counts.verifications + counts.sessions + counts.analyses,
-        });
-      }
+      const total = counts.verifications + counts.sessions + counts.analyses + counts.geminiUsage;
+      if (total > 0) logger.info('ops.cleanup_completed', { count: total });
     }).catch((error: unknown) => {
       logger.error('ops.cleanup_failed', {
         errorName: error instanceof Error ? error.name : 'UnknownError',
