@@ -72,6 +72,23 @@ describe('AnalysisService control flows', () => {
       .rejects.toMatchObject({ status: 409, code: 'ANALYSIS_NOT_RETRYABLE' });
   });
 
+  it('resumes a stale processing analysis through the pipeline', async () => {
+    const complete = jest.fn().mockResolvedValue('2026-01-03T10:16:00.000Z');
+    const repo = repository({
+      complete,
+      findOwnerEmail: jest.fn().mockResolvedValue('coder@example.com'),
+    });
+    const pipeline = {
+      run: jest.fn().mockResolvedValue({ schemaVersion: '1.0.0' }),
+    };
+    const service = new AnalysisService(repo, pipeline, mailDeliveryStub());
+
+    await service.resume({ ...record, status: 'processing', errorCode: null });
+
+    expect(pipeline.run).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels active analyses and rejects terminal analyses', async () => {
     const repo = repository({
       findOwned: jest.fn().mockResolvedValue({ ...record, status: 'processing' }),

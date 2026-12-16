@@ -1,20 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictError, NotFoundError } from '../../utils/application-error';
-import type { AnalysisRepository } from './analysis.types';
-import type { AnalysisRecord } from './analysis.types';
+import type { AnalysisRecord, AnalysisRepository, AnalysisShareRepository } from './analysis.types';
 import { parseStoredReport, toAnalysisView, type AnalysisView } from './analysis-history.service';
-
-export interface AnalysisShareRecord {
-  analysisId: string;
-  token: string;
-  createdAt: string;
-}
-
-export interface AnalysisShareRepository {
-  createOrGet(analysisId: string, token: string): Promise<AnalysisShareRecord>;
-  revoke(analysisId: string): Promise<void>;
-  findByToken(token: string): Promise<AnalysisRecord | null>;
-}
 
 export class AnalysisShareService {
   constructor(

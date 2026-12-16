@@ -41,7 +41,8 @@ export class AnalysisController {
   ): Promise<void> {
     const record = result.record;
     const { writer, cancellation } = openSseStream(response);
-    this.service.registerController(record.id, cancellation);
+    const ownsController = result.created;
+    if (ownsController) this.service.registerController(record.id, cancellation);
 
     writer.send({
       event: 'meta',
@@ -62,7 +63,7 @@ export class AnalysisController {
         sendFailureEvent(writer, record, request.requestId, error);
       }
     } finally {
-      this.service.unregisterController(record.id, cancellation);
+      if (ownsController) this.service.unregisterController(record.id, cancellation);
       clearInterval(heartbeat);
       writer.close();
     }

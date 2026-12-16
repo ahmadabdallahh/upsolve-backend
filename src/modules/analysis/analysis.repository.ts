@@ -73,17 +73,6 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     });
   }
 
-  async cancelStale(): Promise<number> {
-    return withDatabaseError('analysis_stale_cancel', async () => {
-      const result = await this.pool.query(
-        `UPDATE analyses
-         SET status = 'cancelled', started_at = COALESCE(started_at, NOW())
-         WHERE status IN ('pending', 'processing')`,
-      );
-      return result.rowCount ?? 0;
-    });
-  }
-
   async markFailed(analysisId: string, userId: string, errorCode: string): Promise<void> {
     await withDatabaseError('analysis_fail', async () => {
       await this.pool.query(
@@ -157,6 +146,3 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     return this.jobs.recoverStale();
   }
 }
-
-export type { AnalysisRecordRow };
-export { RECORD_COLUMNS };

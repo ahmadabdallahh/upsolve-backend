@@ -1,9 +1,7 @@
 import type { Pool } from 'pg';
 import { withDatabaseError } from '../../database/with-database-error';
 import { toAnalysisRecord, type AnalysisRecordRow } from './analysis.mapper';
-import type { AnalysisRecord } from './analysis.types';
-
-import type { AnalysisShareRecord, AnalysisShareRepository } from './analysis-share.service';
+import type { AnalysisRecord, AnalysisShareRecord, AnalysisShareRepository } from './analysis.types';
 
 export class PostgresAnalysisShareRepository implements AnalysisShareRepository {
   constructor(private readonly pool: Pool) {}

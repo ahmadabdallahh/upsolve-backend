@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { AnalysisSectionName } from '../ai/section-schemas';
@@ -7,24 +6,25 @@ import type { AnalysisEvents } from './analysis.events';
 import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
 import type { AnalysisPipelinePort } from './analysis.pipeline';
 import type { CreateAnalysisResult, AnalysisRecord, AnalysisRepository } from './analysis.types';
-import { FailurePersistenceError, toAnalysisFailure } from './streaming/analysis-failure';
-
-const NOOP_EVENTS = NOOP_ANALYSIS_EVENTS;
+import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import { replayAnalysis } from './analysis.replay';
+import { toAnalysisFailure } from './analysis.failure';
+import { AnalysisNotifier } from './analysis.notifications';
+import { FailurePersistenceError } from './streaming/analysis-failure';
 
 export class AnalysisService {
   private readonly controllers = new Map<string, AbortController>();
+  private readonly notifier: AnalysisNotifier;
 
   constructor(
     private readonly repository: AnalysisRepository,
     private readonly pipeline: AnalysisPipelinePort,
-    private readonly mailer: MailDelivery,
-  ) {}
+    mailer: MailDelivery,
+  ) {
+    this.notifier = new AnalysisNotifier(repository, mailer);
+  }
 
-  async create(
-    userId: string,
-    codeforcesUsername?: string,
-    idempotencyKey?: string,
-  ): Promise<CreateAnalysisResult> {
+  async create(userId: string, codeforcesUsername?: string, idempotencyKey?: string): Promise<CreateAnalysisResult> {
     const handle = await this.resolveHandle(userId, codeforcesUsername);
     const result = await this.repository.createAndStart(userId, handle, idempotencyKey);
     if (!result) {
@@ -76,49 +76,14 @@ export class AnalysisService {
     const controller = new AbortController();
     this.registerController(record.id, controller);
     try {
-      await this.process(record, record.userId, controller.signal, NOOP_EVENTS, 'server_recovery');
+      await this.process(record, record.userId, controller.signal, NOOP_ANALYSIS_EVENTS, 'server_recovery');
     } finally {
       this.unregisterController(record.id, controller);
     }
   }
 
-  async replay(record: AnalysisRecord, userId: string, signal: AbortSignal, events: AnalysisEvents): Promise<void> {
-    let current = record;
-    while (!signal.aborted) {
-      if (current.status === 'completed') {
-        events.complete({
-          analysisId: current.id,
-          completedAt: current.completedAt ?? current.createdAt,
-          reportUrl: `/api/v1/analyses/${current.id}`,
-        });
-        return;
-      }
-      if (current.status === 'failed' || current.status === 'cancelled') {
-        events.error({
-          code: current.status === 'cancelled' ? 'ANALYSIS_CANCELLED' : current.errorCode ?? 'ANALYSIS_FAILED',
-          message: 'Analysis could not be completed.',
-          retryable: false,
-          stage: 'analysis_failed',
-        });
-        return;
-      }
-      try {
-        await sleep(1_000, undefined, { signal });
-      } catch {
-        return;
-      }
-      const latest = await this.repository.findOwned(current.id, userId);
-      if (!latest) {
-        events.error({
-          code: 'ANALYSIS_FAILED',
-          message: 'Analysis could not be completed.',
-          retryable: false,
-          stage: 'analysis_failed',
-        });
-        return;
-      }
-      current = latest;
-    }
+  replay(record: AnalysisRecord, userId: string, signal: AbortSignal, events: AnalysisEvents): Promise<void> {
+    return replayAnalysis(record, userId, signal, events, this.repository);
   }
 
   async process(
@@ -134,34 +99,52 @@ export class AnalysisService {
         activeSection = section;
       });
       if (signal.aborted) throw signal.reason;
-      events.progress({ stage: 'persisting', progress: 97, message: 'Saving the completed report' });
-      const completedAt = await this.repository.complete(record.id, userId, report, signal);
-      events.complete({
-        analysisId: record.id,
-        completedAt,
-        reportUrl: `/api/v1/analyses/${record.id}`,
-      });
-      this.notify((email) => this.mailer.sendAnalysisCompleted(email, record.id), userId);
+      await this.persistCompletion(record, userId, signal, events, report);
     } catch (error) {
-      if (signal.aborted) {
-        await this.persistCancellation(record, userId, requestId);
-        this.notify((email) => this.mailer.sendAnalysisFailed(email, record.id, 'ANALYSIS_CANCELLED'), userId);
-        return;
-      }
-      const failure = toAnalysisFailure(error, activeSection);
-      try {
-        await this.repository.markFailed(record.id, userId, failure.code);
-      } catch (persistenceError) {
-        logger.error('analysis.failure_persistence_failed', {
-          analysisId: record.id,
-          requestId,
-          errorName: persistenceError instanceof Error ? persistenceError.name : 'UnknownError',
-        });
-        throw new FailurePersistenceError();
-      }
-      events.error(failure);
-      this.notify((email) => this.mailer.sendAnalysisFailed(email, record.id, failure.code), userId);
+      await this.handleFailure(record, userId, signal, events, requestId, error, activeSection);
     }
+  }
+
+  private async persistCompletion(
+    record: AnalysisRecord,
+    userId: string,
+    signal: AbortSignal,
+    events: AnalysisEvents,
+    report: AnalysisReportV1,
+  ): Promise<void> {
+    events.progress({ stage: 'persisting', progress: 97, message: 'Saving the completed report' });
+    const completedAt = await this.repository.complete(record.id, userId, report, signal);
+    events.complete({ analysisId: record.id, completedAt, reportUrl: `/api/v1/analyses/${record.id}` });
+    this.notifier.completed(record.id, userId);
+  }
+
+  private async handleFailure(
+    record: AnalysisRecord,
+    userId: string,
+    signal: AbortSignal,
+    events: AnalysisEvents,
+    requestId: string,
+    error: unknown,
+    activeSection?: AnalysisSectionName,
+  ): Promise<void> {
+    if (signal.aborted) {
+      await this.persistCancellation(record, userId, requestId);
+      this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
+      return;
+    }
+    const failure = toAnalysisFailure(error, activeSection);
+    try {
+      await this.repository.markFailed(record.id, userId, failure.code);
+    } catch (persistenceError) {
+      logger.error('analysis.failure_persistence_failed', {
+        analysisId: record.id,
+        requestId,
+        errorName: persistenceError instanceof Error ? persistenceError.name : 'UnknownError',
+      });
+      throw new FailurePersistenceError();
+    }
+    events.error(failure);
+    this.notifier.failed(record.id, userId, failure.code);
   }
 
   private async resolveHandle(userId: string, codeforcesUsername?: string): Promise<string> {
@@ -171,17 +154,6 @@ export class AnalysisService {
       throw new HttpError(422, 'VALIDATION_ERROR', 'A Codeforces username is required.');
     }
     return saved;
-  }
-
-  private notify(send: (email: string) => Promise<void>, userId: string): void {
-    void Promise.resolve().then(async () => {
-      const email = await this.repository.findOwnerEmail(userId);
-      if (email) await send(email);
-    }).catch((error: unknown) => {
-      logger.error('analysis.notification_failed', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-    });
   }
 
   private async persistCancellation(record: AnalysisRecord, userId: string, requestId: string): Promise<void> {

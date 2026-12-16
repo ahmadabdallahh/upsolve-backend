@@ -26,6 +26,18 @@ export interface CreateAnalysisResult {
   created: boolean;
 }
 
+export interface AnalysisShareRecord {
+  analysisId: string;
+  token: string;
+  createdAt: string;
+}
+
+export interface AnalysisShareRepository {
+  createOrGet(analysisId: string, token: string): Promise<AnalysisShareRecord>;
+  revoke(analysisId: string): Promise<void>;
+  findByToken(token: string): Promise<AnalysisRecord | null>;
+}
+
 export interface AnalysisRepository {
   createAndStart(
     userId: string,
