@@ -202,7 +202,7 @@ Requests an email change after strict re-auth. The new address receives a 6-digi
 
 **Body schema:** `{email: valid email, password?: string}`; local accounts require `password`; Google-only accounts require a recent (15 minute) Google login and may omit it.
 **Success:** `202 Accepted`.
-**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_UNCHANGED` or `EMAIL_IN_USE`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_UNCHANGED` or `EMAIL_IN_USE`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/email/confirm`
 
@@ -210,7 +210,7 @@ Confirms the new email after strict re-auth with the code and notifies the old a
 
 **Body schema:** `{code: exactly six decimal digits, password?: string}`; local accounts require `password`; Google-only accounts require a recent (15 minute) Google login and may omit it.
 **Success:** `200 OK` with the updated `{data:{user}}` profile.
-**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `409 EMAIL_IN_USE`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_IN_USE`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/password`
 

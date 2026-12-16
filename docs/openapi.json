@@ -467,6 +467,19 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent Google login."}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "deleted"
@@ -513,7 +526,10 @@
             "description": "accepted (60-second email-change cooldown applies)"
           },
           "403": {
-            "description": "reauth required or wrong password"
+            "description": "EMAIL_VERIFICATION_REQUIRED, REAUTH_REQUIRED, or INVALID_CURRENT_PASSWORD"
+          },
+          "404": {
+            "description": "NOT_FOUND"
           },
           "409": {
             "description": "EMAIL_UNCHANGED or EMAIL_IN_USE"
@@ -557,13 +573,16 @@
             "description": "changed"
           },
           "403": {
-            "description": "reauth required or wrong password"
+            "description": "REAUTH_REQUIRED or INVALID_CURRENT_PASSWORD"
+          },
+          "404": {
+            "description": "NOT_FOUND"
           },
           "409": {
             "description": "EMAIL_IN_USE"
           },
           "422": {
-            "description": "invalid code"
+            "description": "INVALID_VERIFICATION_CODE"
           }
         }
       }
@@ -584,6 +603,21 @@
             "$ref": "#/components/parameters/csrf"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["newPassword"],
+                "properties": {
+                  "currentPassword": {"type": "string", "description": "Required for local accounts."},
+                  "newPassword": {"type": "string", "minLength": 12, "maxLength": 72}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "changed"

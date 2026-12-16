@@ -123,7 +123,7 @@ Latest local verification:
 
 | Command | Result |
 |---|---|
-| `npm test -- --runInBand` | **Pass:** 26 suites, 70 tests, including HTTP/SSE suites via Supertest. |
+| `npm test -- --runInBand` | **Pass:** 35 suites, 114 tests, including HTTP/SSE suites via Supertest. |
 | `npm run typecheck` | **Pass.** |
 | `npm run build` | **Pass.** |
 | `npm run test:mutation` | **Completed:** 44.97% mutation score; 487 mutants killed, 380 survived, 216 had no coverage, and 71 errored. This is a signal for more focused assertions, not a passing mutation-quality gate. |
