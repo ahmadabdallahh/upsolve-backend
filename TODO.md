@@ -1,6 +1,6 @@
 # TODO
 
-Feature backlog for the Codeforces AI Analyzer backend. Check an item only after code, tests, and docs are updated.
+Feature backlog for the UpSolve AI Analyzer backend. Check an item only after code, tests, and docs are updated.
 
 ## Accounts
 
@@ -70,3 +70,10 @@ Feature backlog for the Codeforces AI Analyzer backend. Check an item only after
 - [ ] Distributed tracing
 - [x] Remove hardcoded API key from tracked code (`test.py` no longer present)
 - [ ] Rotate exposed external keys
+
+## Bring-your-own AI providers
+
+- [x] Encrypted per-user provider keys (Gemini presets, OpenAI-compatible presets, custom endpoint)
+- [x] Curated model catalog with capability and tier tags
+- [x] Key validation on save and server-key fallback at runtime
+- [x] Saved default model and one-off per-analysis override

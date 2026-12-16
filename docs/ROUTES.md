@@ -72,3 +72,14 @@ History routes (list, status, export, visualizations, get, delete) are registere
 | GET | `/metrics` | – | – | `app.ts` (Prometheus text) |
 
 Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`.
+
+## AI settings — `/api/v1/ai`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/ai/settings` | A | – | `profile-read` | `AiSettingsController.getSettings` |
+| PUT | `/ai/keys/:provider` | A | yes | `profile-write` | `AiSettingsController.saveKey` |
+| DELETE | `/ai/keys/:provider` | A | yes | `profile-write` | `AiSettingsController.deleteKey` |
+| PUT | `/ai/preference` | A | yes | `profile-write` | `AiSettingsController.setPreference` |
+
+`POST /analyses` and `POST /analyses/:analysisId/retry` accept optional `aiProvider` + `aiModel` for one-run AI selection; omitted values resolve from saved preference then server Gemini.

@@ -114,3 +114,8 @@ Deleting a user cascades verification tokens, OAuth links, analyses, and their s
 ### Migration 005 additions
 
 - `gemini_daily_usage(day date PK, requests integer not null default 0, updated_at timestamptz)` stores durable per-day Gemini request counts for `GEMINI_DAILY_REQUEST_BUDGET`; the adapter increments/checks atomically before each provider call so restarts and multiple processes share the quota. Cleanup also deletes rows whose `updated_at` is older than the 30-day retention cutoff.
+
+### Migration 006 additions
+
+- `user_ai_credentials(user_id uuid FK CASCADE, provider text, encrypted_key text, key_version smallint, key_last4 varchar(4), base_url text, custom_name varchar(80), custom_models jsonb, status valid|invalid, last_validated_at timestamptz, created_at, updated_at, PRIMARY KEY (user_id, provider))` stores per-user BYOK credentials. Keys are AES-256-GCM encrypted at rest with a per-row random nonce and `BYOK_ENCRYPTION_KEY`; only `key_last4` and optional custom fields are returned to clients. Unique `(user_id, provider)` allows one key per provider, including one custom OpenAI-compatible endpoint.
+- `users.ai_provider` and `users.ai_model` store the optional saved default model; deleting the matching active credential resets both to null (server Gemini fallback).

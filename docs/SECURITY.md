@@ -52,3 +52,7 @@ Provide secrets through the deployment secret manager or local untracked `.env`.
 ## Operational settings selected
 
 Resend/email-change cooldown is 60 seconds; cleanup deletes expired verifications/sessions and terminal analyses older than 30 days; mail uses the durable PostgreSQL outbox with 5 attempts and single-instance overlap guard; Gemini daily request budget is configured by `GEMINI_DAILY_REQUEST_BUDGET` (default 1000), persisted in `gemini_daily_usage`, and returns `AI_BUDGET_EXCEEDED` when exceeded; `/metrics` exposes Prometheus text metrics. Still choose production `SameSite`, trusted proxy hops, shared rate-limit coordination (Redis) when moving beyond one instance, and external key rotation process before production deployment.
+
+## BYOK AI provider keys
+
+User provider keys live encrypted in `user_ai_credentials` using AES-256-GCM with a per-row random nonce and the base64 32-byte `BYOK_ENCRYPTION_KEY` from environment secrets; `key_version` is stored for future rotation. Only masked `keyLast4`, provider status, custom base URL, and custom model metadata are returned after save. Keys are validated before storage through the provider's model-list endpoint (no generation tokens). Custom base URLs are normalized; production requires HTTPS and blocks loopback/private/link-local DNS addresses (SSRF guard), while development allows local/HTTP endpoints. Runtime provider failures fall back to the server Gemini key; only server-key calls consume the daily Gemini budget.

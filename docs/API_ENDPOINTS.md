@@ -392,3 +392,31 @@ Prometheus text exposition format (`text/plain; version=0.0.4`). Includes `cfai_
 ## Error behavior
 
 All JSON errors use `{"error":{"code":"MACHINE_CODE","message":"Safe description","details":{}}}`; `details` is omitted when it could expose secrets or account existence. Invalid JSON is `400 BAD_REQUEST`. An error after SSE headers are sent is an SSE `error` event followed by stream closure; status cannot then be changed. Provider details, tokens, passwords, SQL, and stack traces are never returned.
+
+## AI settings (bring your own keys)
+
+All routes require an authenticated session; writes require `X-CSRF-Token`. Rate category: `profile-read` for GET, `profile-write` for writes. Full API keys are write-only; responses return only `keyLast4`.
+
+### `GET /api/v1/ai/settings`
+
+Returns the curated provider/model catalog (with `capabilities`, `tiers`, and category tags such as `fast`, `reasoning`, `coding`), masked saved credentials, and the saved default `{provider, model} | null`.
+Success: `200 OK {"data":{"catalog":{...},"credentials":[...],"preference":...}}`.
+
+### `PUT /api/v1/ai/keys/:provider`
+
+`provider` is one of `gemini`, `xai`, `deepseek`, `opencode`, `custom`.
+Body: `{apiKey: string, baseUrl?: string, customName?: string, customModels?: Array<{id,label?,tier?,capabilities?}>}`. `baseUrl` is required for `custom`; production requires a public HTTPS URL. The backend validates the key through the provider's free model-list endpoint (`GET /models`; Gemini REST models list) before saving. Invalid keys preserve the previous saved key.
+Success: `200 OK` with masked credential `{provider,keyLast4,status,lastValidatedAt,baseUrl,customName,customModels}`.
+Errors: `422 AI_KEY_INVALID`, `422 AI_BASE_URL_REQUIRED`, `422 AI_BASE_URL_INVALID`, `502 AI_PROVIDER_UNAVAILABLE`, `422 VALIDATION_ERROR`.
+
+### `DELETE /api/v1/ai/keys/:provider`
+
+Deletes the saved provider key; if it was the active default, resets the user's default to the server Gemini fallback. Success: `200 OK {"data":{"provider":"..."}}`.
+
+### `PUT /api/v1/ai/preference`
+
+Body: `{provider, model}`. The provider must have a saved credential and the model must exist in the catalog or the custom provider's model list. Success: `200 OK` with the saved preference.
+
+### Analysis requests
+
+`POST /api/v1/analyses` and `POST /api/v1/analyses/:analysisId/retry` accept optional `aiProvider` + `aiModel` (provided together) for a one-off per-run override. Without them, the saved default is used, falling back to server Gemini (`GOOGLE_GENAI_API_KEY`/`GOOGLE_GENAI_MODEL`). User-key provider failures fall back to server Gemini for that run; only server-key calls count against `GEMINI_DAILY_REQUEST_BUDGET`. Reports record the actual `metadata.ai.provider` (`google-genai`, `xai`, `deepseek`, `opencode`, `custom`) and `model`.

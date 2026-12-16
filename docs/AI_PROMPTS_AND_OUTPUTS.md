@@ -60,3 +60,7 @@ Persist `provider`, actual model identifier, and `promptVersion` in report metad
 ## Malformed or empty outputs
 
 Empty content, non-JSON, truncated JSON, wrong shape, extra fields, invalid references, unavailable required sections, or inconsistent model identifiers between sections are failures. Record a sanitized failure code and do not save `full_content`. Do not substitute empty sections or a success-shaped fallback. Provider response text and raw prompts must not be logged if they can contain sensitive data.
+
+## Provider adapters
+
+All providers keep the same fixed section prompts, Zod validation, and report output shape. `metadata.ai.provider` may be `google-genai`, `xai`, `deepseek`, `opencode`, or `custom`; the adapter records the actual provider/model used, including after a fallback to server Gemini. OpenAI-compatible providers receive the system instruction, JSON schema, and `response_format: json_object`; invalid outputs are retried then fall back when a user key was used.
