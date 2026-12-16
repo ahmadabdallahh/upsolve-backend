@@ -11,6 +11,7 @@ import { bcryptPasswordHasher } from './modules/auth/bcrypt-password-hasher';
 import { createGoogleOAuthClient } from './modules/auth/google-oauth.client';
 import { PostgresGoogleOAuthRepository } from './modules/auth/google-oauth.repository';
 import { GoogleOAuthService } from './modules/auth/google-oauth.service';
+import { EmailChangeVerificationRepository } from './modules/auth/email-change.repository';
 import { PostgresAccountRepository } from './modules/users/account.repository';
 import { AccountService } from './modules/users/account.service';
 import { PostgresUserRepository } from './modules/users/users.repository';
@@ -29,6 +30,7 @@ import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/anal
 import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
+import { PostgresGeminiBudget } from './modules/ai/gemini-budget';
 import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail.service';
 import { runCleanup } from './modules/ops/cleanup';
 import { logger } from './utils/logger';
@@ -58,14 +60,18 @@ const accountService = new AccountService(
   new PostgresAccountRepository(pool),
   outboxMailer,
   bcryptPasswordHasher,
+  new EmailChangeVerificationRepository(pool),
   { hmacSecret: env.TOKEN_HMAC_SECRET, bcryptRounds: env.BCRYPT_ROUNDS },
-);
-const analysisRepository = new PostgresAnalysisRepository(pool);
+);const analysisRepository = new PostgresAnalysisRepository(pool);
 const analysisPipeline = new AnalysisPipeline(
   new CodeforcesHttpClient(),
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
-    new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, env.GEMINI_DAILY_REQUEST_BUDGET),
+    new GeminiJsonGeneratorAdapter(
+      genai,
+      env.GOOGLE_GENAI_MODEL,
+      new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET),
+    ),
   )),
 );
 const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer);
@@ -135,9 +141,17 @@ function registerBackgroundJobs(): void {
 
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
-  const staleCount = await analysisRepository.cancelStale();
-  if (staleCount > 0) logger.warn('analysis.stale_cancelled', { count: staleCount });
+  const stale = await analysisRepository.recoverStale();
+  if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
   const server = await listen();
+  for (const record of stale) {
+    void analysisService.resume(record).catch((error: unknown) => {
+      logger.error('analysis.resume_failed', {
+        analysisId: record.id,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }
   registerBackgroundJobs();
   logger.info('server.started', { port: env.PORT });
   registerServerLifecycle(server);
