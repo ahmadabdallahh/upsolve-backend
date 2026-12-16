@@ -35,6 +35,10 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().min(1),
   GOOGLE_OAUTH_REDIRECT_URL: googleRedirectSchema,
   GEMINI_DAILY_REQUEST_BUDGET: z.coerce.number().int().positive().default(1_000),
+  BYOK_ENCRYPTION_KEY: z.string().refine(
+    (value) => Buffer.from(value, 'base64').length === 32,
+    'Must be a base64-encoded 32-byte key',
+  ),
 }).superRefine((config, context) => {
   if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
     context.addIssue({
