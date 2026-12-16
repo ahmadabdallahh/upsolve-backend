@@ -8,12 +8,7 @@ export interface MailDelivery {
 }
 
 export interface MailTransport {
-  sendMail(message: {
-    from: string;
-    to: string;
-    subject: string;
-    text: string;
-  }): Promise<unknown>;
+  sendMail(message: MailMessage & { from: string }): Promise<unknown>;
 }
 
 export interface MailMessage {
