@@ -62,7 +62,8 @@ const accountService = new AccountService(
   bcryptPasswordHasher,
   new EmailChangeVerificationRepository(pool),
   { hmacSecret: env.TOKEN_HMAC_SECRET, bcryptRounds: env.BCRYPT_ROUNDS },
-);const analysisRepository = new PostgresAnalysisRepository(pool);
+);
+const analysisRepository = new PostgresAnalysisRepository(pool);
 const analysisPipeline = new AnalysisPipeline(
   new CodeforcesHttpClient(),
   new DeterministicAnalysisEngine(),
