@@ -33,6 +33,10 @@ function createService(
   const mailer: MailDelivery = {
     sendVerification: jest.fn().mockResolvedValue(undefined),
     sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
+    sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+    sendAnalysisCompleted: jest.fn().mockResolvedValue(undefined),
+    sendAnalysisFailed: jest.fn().mockResolvedValue(undefined),
     ...mailerOverrides,
   };
   const passwords: PasswordHasher = {

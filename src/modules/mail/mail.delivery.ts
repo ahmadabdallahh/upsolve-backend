@@ -1,0 +1,37 @@
+import {
+  analysisCompletedMessage,
+  analysisFailedMessage,
+  emailChangeVerificationMessage,
+  emailChangedMessage,
+  passwordResetMessage,
+  verificationMessage,
+} from './mail.messages';
+import type { MailDelivery, MailMessage } from './mail.types';
+
+export abstract class MessageMailDelivery implements MailDelivery {
+  sendVerification(email: string, code: string): Promise<void> {
+    return this.deliver(verificationMessage(email, code));
+  }
+
+  sendPasswordReset(email: string, token: string): Promise<void> {
+    return this.deliver(passwordResetMessage(email, token));
+  }
+
+  sendEmailChangeVerification(email: string, code: string): Promise<void> {
+    return this.deliver(emailChangeVerificationMessage(email, code));
+  }
+
+  sendEmailChanged(oldEmail: string, newEmail: string): Promise<void> {
+    return this.deliver(emailChangedMessage(oldEmail, newEmail));
+  }
+
+  sendAnalysisCompleted(email: string, analysisId: string): Promise<void> {
+    return this.deliver(analysisCompletedMessage(email, analysisId));
+  }
+
+  sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void> {
+    return this.deliver(analysisFailedMessage(email, analysisId, errorCode));
+  }
+
+  protected abstract deliver(message: MailMessage): Promise<void>;
+}

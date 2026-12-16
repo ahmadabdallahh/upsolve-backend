@@ -35,6 +35,10 @@ describe('authentication routes', () => {
     const mailer: MailDelivery = {
       sendVerification: jest.fn().mockResolvedValue(undefined),
       sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+      sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
+      sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+      sendAnalysisCompleted: jest.fn().mockResolvedValue(undefined),
+      sendAnalysisFailed: jest.fn().mockResolvedValue(undefined),
     };
     const passwords: PasswordHasher = {
       hash: jest.fn().mockResolvedValue('new-hash'),
