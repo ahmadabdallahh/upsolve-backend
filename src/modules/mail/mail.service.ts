@@ -1,7 +1,12 @@
+import {
+  analysisCompletedMessage,
+  analysisFailedMessage,
+  emailChangeVerificationMessage,
+  emailChangedMessage,
+  passwordResetMessage,
+  verificationMessage,
+} from './mail.messages';
 import type { MailDelivery, MailTransport } from './mail.types';
-
-const VERIFICATION_LIFETIME_MINUTES = 15;
-const RESET_LIFETIME_MINUTES = 30;
 
 export class MailService implements MailDelivery {
   constructor(
@@ -10,20 +15,30 @@ export class MailService implements MailDelivery {
   ) {}
 
   async sendVerification(email: string, code: string): Promise<void> {
-    await this.transport.sendMail({
-      from: this.from,
-      to: email,
-      subject: 'Verify your Codeforces AI Analyzer account',
-      text: `Your email verification code is ${code}. It expires in ${VERIFICATION_LIFETIME_MINUTES} minutes.`,
-    });
+    await this.deliver(verificationMessage(email, code));
   }
 
   async sendPasswordReset(email: string, token: string): Promise<void> {
-    await this.transport.sendMail({
-      from: this.from,
-      to: email,
-      subject: 'Reset your Codeforces AI Analyzer password',
-      text: `Use this one-time reset token in the password reset form: ${token}. It expires in ${RESET_LIFETIME_MINUTES} minutes.`,
-    });
+    await this.deliver(passwordResetMessage(email, token));
+  }
+
+  async sendEmailChangeVerification(email: string, code: string): Promise<void> {
+    await this.deliver(emailChangeVerificationMessage(email, code));
+  }
+
+  async sendEmailChanged(oldEmail: string, newEmail: string): Promise<void> {
+    await this.deliver(emailChangedMessage(oldEmail, newEmail));
+  }
+
+  async sendAnalysisCompleted(email: string, analysisId: string): Promise<void> {
+    await this.deliver(analysisCompletedMessage(email, analysisId));
+  }
+
+  async sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void> {
+    await this.deliver(analysisFailedMessage(email, analysisId, errorCode));
+  }
+
+  private async deliver(message: { to: string; subject: string; text: string }): Promise<void> {
+    await this.transport.sendMail({ from: this.from, ...message });
   }
 }
