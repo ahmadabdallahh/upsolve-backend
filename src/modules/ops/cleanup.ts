@@ -5,6 +5,7 @@ export interface CleanupCounts {
   verifications: number;
   sessions: number;
   analyses: number;
+  geminiUsage: number;
 }
 
 export async function runCleanup(
@@ -25,10 +26,15 @@ export async function runCleanup(
        WHERE status IN ('completed', 'failed', 'cancelled') AND created_at < $1`,
       [analysisCutoff],
     );
+    const geminiUsage = await client.query(
+      'DELETE FROM gemini_daily_usage WHERE updated_at < $1',
+      [analysisCutoff],
+    );
     return {
       verifications: verifications.rowCount ?? 0,
       sessions: sessions.rowCount ?? 0,
       analyses: analyses.rowCount ?? 0,
+      geminiUsage: geminiUsage.rowCount ?? 0,
     };
   });
 }

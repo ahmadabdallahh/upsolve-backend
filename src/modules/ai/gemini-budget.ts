@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { withDatabaseError } from '../../database/with-database-error';
 
 export interface GeminiBudget {
   consume(): Promise<boolean>;
@@ -32,15 +33,19 @@ export class PostgresGeminiBudget implements GeminiBudget {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async consume(): Promise<boolean> {
-    const day = this.now().toISOString().slice(0, 10);
-    const result = await this.pool.query<{ requests: number }>(
-      `INSERT INTO gemini_daily_usage (day, requests)
-       VALUES ($1, 1)
-       ON CONFLICT (day) DO UPDATE SET requests = gemini_daily_usage.requests + 1, updated_at = now()
-       RETURNING requests`,
-      [day],
-    );
-    return (result.rows[0]?.requests ?? 0) <= this.limit;
+  consume(): Promise<boolean> {
+    return withDatabaseError('gemini_budget_consume', async () => {
+      const day = this.now().toISOString().slice(0, 10);
+      const result = await this.pool.query<{ requests: number }>(
+        `INSERT INTO gemini_daily_usage (day, requests)
+         VALUES ($1, 1)
+         ON CONFLICT (day) DO UPDATE
+           SET requests = gemini_daily_usage.requests + 1, updated_at = now()
+           WHERE gemini_daily_usage.requests < $2
+         RETURNING requests`,
+        [day, this.limit],
+      );
+      return result.rows.length > 0;
+    });
   }
 }

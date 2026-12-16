@@ -1,22 +1,15 @@
 import type { GoogleGenAI, Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
 import type { GeminiJsonGenerator } from './ai.types';
-import { InMemoryGeminiBudget, type GeminiBudget } from './gemini-budget';
+import type { GeminiBudget } from './gemini-budget';
 import { ANALYSIS_SYSTEM_INSTRUCTION } from './section-prompts';
 
 export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
-  private readonly budget: GeminiBudget;
-
   constructor(
     private readonly client: Pick<GoogleGenAI, 'models'>,
     private readonly configuredModel: string,
-    dailyRequestBudget: number | GeminiBudget = Number.POSITIVE_INFINITY,
-    now: () => Date = () => new Date(),
-  ) {
-    this.budget = typeof dailyRequestBudget === 'number'
-      ? new InMemoryGeminiBudget(dailyRequestBudget, now)
-      : dailyRequestBudget;
-  }
+    private readonly budget: GeminiBudget,
+  ) {}
 
   async generateJson(
     prompt: string,
