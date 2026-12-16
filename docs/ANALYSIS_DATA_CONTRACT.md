@@ -26,7 +26,7 @@ Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 333
 
 ## Fields
 
-- `metadata`: `analysisId` UUID; `generatedAt` UTC timestamp; `analysisWindow: {startAt: timestamp|null, endAt: timestamp|null}`; `source: {provider:"codeforces", handle:string, submissionsFetched:integer, ratingChangesFetched:integer}`; `metricVersion:"1.0.0"`; `ai:{provider:"google-genai", model:string, promptVersion:"1.0.0"}`.
+- `metadata`: `analysisId` UUID; `generatedAt` UTC timestamp; `analysisWindow: {startAt: timestamp|null, endAt: timestamp|null}`; `source: {provider:"codeforces", handle:string, submissionsFetched:integer, ratingChangesFetched:integer}`; `metricVersion:"1.0.0"`; `ai:{provider:"google-genai", model:string, promptVersion:"1.1.0"}`.
 - `profile`: `handle`; `rank`, `maxRank` (string|null); `rating`, `maxRating`, `contribution` (finite number|null); `friendOfCount`, `registrationTimeSeconds` (integer|null). Profile values come from the validated Codeforces user-info response.
 - `activityMetrics`: `submissionCount`, `acceptedSubmissionCount`, `failedSubmissionCount`, `unjudgedSubmissionCount`, `nonAcceptedSubmissionCount`, `uniqueProblemsAttempted`, `uniqueProblemsSolved`, `activeDays`, `observedDays` (non-negative integer); `submissionAcceptanceRate`, `uniqueProblemSolveRate` (ratio|null).
 - `performanceMetrics`: `averageAcceptedAttemptsPerSolvedProblem`, `medianAcceptedAttemptsPerSolvedProblem` (finite number|null); `averageSolveDurationSeconds` (finite number|null); `contestCount` (integer).

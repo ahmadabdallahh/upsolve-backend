@@ -101,7 +101,7 @@ function buildReport(
     interpretations: import('../ai/ai.types').AnalysisSections;
     provider: import('../ai/model-catalog').AiReportProvider;
     model: string;
-    promptVersion: '1.0.0';
+    promptVersion: '1.1.0';
   },
   generatedAt: Date,
 ) {

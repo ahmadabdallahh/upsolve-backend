@@ -31,7 +31,7 @@ const report = {
       ratingChangesFetched: 0,
     },
     metricVersion: '1.0.0',
-    ai: { provider: 'google-genai', model: 'gemini-test', promptVersion: '1.0.0' },
+    ai: { provider: 'google-genai', model: 'gemini-test', promptVersion: '1.1.0' },
   },
   interpretations: {
     performance: { summary: 'There is not enough activity to assess performance.', observations: [] },

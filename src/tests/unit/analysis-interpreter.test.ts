@@ -57,7 +57,7 @@ describe('GeminiAnalysisInterpreter', () => {
         },
         provider: 'google-genai',
         model: 'gemini-test-v2',
-        promptVersion: '1.0.0',
+        promptVersion: '1.1.0',
       });
     expect(generator.generateJson).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledWith(125, expect.any(AbortSignal));

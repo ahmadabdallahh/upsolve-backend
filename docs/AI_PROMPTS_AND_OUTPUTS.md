@@ -55,6 +55,8 @@ Use a bounded maximum of **2 attempts per section** (one initial request and one
 
 ## Model and prompt versioning
 
+Prompt version `1.1.0` adds exact allowed reference paths, supplied tags/buckets, and recommendation priority thresholds to each section prompt.
+
 Persist `provider`, actual model identifier, and `promptVersion` in report metadata. Increment the prompt version when prompt meaning/output changes; increment the report `schemaVersion` for breaking report-shape changes and the metric version when formulas change. Keep prompts in source-controlled module files; do not construct prompts from untrusted input.
 
 ## Malformed or empty outputs

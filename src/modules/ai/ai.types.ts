@@ -26,7 +26,7 @@ export interface GeneratedSection<K extends AnalysisSectionName> {
   content: SectionOutput<K>;
   provider: AiReportProvider;
   model: string;
-  promptVersion: '1.0.0';
+  promptVersion: '1.1.0';
 }
 
 export interface AnalysisInterpreter {

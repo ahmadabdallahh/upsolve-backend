@@ -24,7 +24,7 @@ const metadataSchema = z.strictObject({
   ai: z.strictObject({
     provider: z.enum(AI_REPORT_PROVIDERS),
     model: z.string().trim().min(1),
-    promptVersion: z.literal('1.0.0'),
+    promptVersion: z.literal('1.1.0'),
   }),
 });
 

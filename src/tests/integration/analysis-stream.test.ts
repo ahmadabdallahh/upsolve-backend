@@ -74,7 +74,7 @@ describe('analysis SSE endpoint', () => {
           content: outputs[section],
           provider: 'google-genai',
           model: 'gemini-test',
-          promptVersion: '1.0.0',
+          promptVersion: '1.1.0',
         };
       },
     };

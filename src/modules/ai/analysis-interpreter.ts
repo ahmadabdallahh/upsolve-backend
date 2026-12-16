@@ -13,7 +13,7 @@ import { buildSectionPrompt } from './section-prompts';
 import { areSectionReferencesValid } from './section-reference.validator';
 
 const MAX_ATTEMPTS = 2;
-const PROMPT_VERSION = '1.0.0' as const;
+const PROMPT_VERSION = '1.1.0' as const;
 
 export interface AnalysisInterpreterConfig {
   timeoutMs?: number;

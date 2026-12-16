@@ -24,7 +24,7 @@ export interface SectionRunResult {
   interpretations: AnalysisSections;
   provider: AiReportProvider;
   model: string;
-  promptVersion: '1.0.0';
+  promptVersion: '1.1.0';
 }
 
 export class AnalysisSectionRunner {
@@ -96,7 +96,7 @@ export class AnalysisSectionRunner {
       },
       provider,
       model,
-      promptVersion: '1.0.0',
+      promptVersion: '1.1.0',
     };
   }
 }
