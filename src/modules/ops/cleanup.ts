@@ -12,17 +12,18 @@ export async function runCleanup(
   retentionDays = 30,
   now: () => Date = () => new Date(),
 ): Promise<CleanupCounts> {
-  const cutoff = new Date(now().getTime() - retentionDays * 24 * 60 * 60 * 1_000);
+  const current = now();
+  const analysisCutoff = new Date(current.getTime() - retentionDays * 24 * 60 * 60 * 1_000);
   return inTransaction(pool, async (client) => {
     const verifications = await client.query(
       'DELETE FROM email_verifications WHERE expires_at < $1',
-      [cutoff],
+      [current],
     );
-    const sessions = await client.query('DELETE FROM session WHERE expire < $1', [cutoff]);
+    const sessions = await client.query('DELETE FROM session WHERE expire < $1', [current]);
     const analyses = await client.query(
       `DELETE FROM analyses
        WHERE status IN ('completed', 'failed', 'cancelled') AND created_at < $1`,
-      [cutoff],
+      [analysisCutoff],
     );
     return {
       verifications: verifications.rowCount ?? 0,

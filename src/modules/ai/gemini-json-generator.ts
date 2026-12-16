@@ -1,25 +1,29 @@
 import type { GoogleGenAI, Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
 import type { GeminiJsonGenerator } from './ai.types';
+import { InMemoryGeminiBudget, type GeminiBudget } from './gemini-budget';
 import { ANALYSIS_SYSTEM_INSTRUCTION } from './section-prompts';
 
 export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
-  private budgetDay = '';
-  private budgetUsed = 0;
+  private readonly budget: GeminiBudget;
 
   constructor(
     private readonly client: Pick<GoogleGenAI, 'models'>,
     private readonly configuredModel: string,
-    private readonly dailyRequestBudget = Number.POSITIVE_INFINITY,
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+    dailyRequestBudget: number | GeminiBudget = Number.POSITIVE_INFINITY,
+    now: () => Date = () => new Date(),
+  ) {
+    this.budget = typeof dailyRequestBudget === 'number'
+      ? new InMemoryGeminiBudget(dailyRequestBudget, now)
+      : dailyRequestBudget;
+  }
 
   async generateJson(
     prompt: string,
     schema: Schema,
     signal: AbortSignal,
   ): Promise<{ text: string | undefined; model: string }> {
-    this.assertBudget();
+    await this.assertBudget();
     try {
       const response = await this.client.models.generateContent({
         model: this.configuredModel,
@@ -51,16 +55,10 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
     }
   }
 
-  private assertBudget(): void {
-    const day = this.now().toISOString().slice(0, 10);
-    if (day !== this.budgetDay) {
-      this.budgetDay = day;
-      this.budgetUsed = 0;
-    }
-    if (this.budgetUsed >= this.dailyRequestBudget) {
+  private async assertBudget(): Promise<void> {
+    if (!await this.budget.consume()) {
       throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
     }
-    this.budgetUsed += 1;
   }
 }
 
