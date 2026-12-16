@@ -21,6 +21,7 @@ interface AppDependencies {
   readinessCheck?: () => Promise<void>;
   authRouter?: Router;
   usersRouter?: Router;
+  aiSettingsRouter?: Router;
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
 }
@@ -36,7 +37,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(cors({
     origin: dependencies.frontendUrl,
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Accept', 'Content-Type', 'Idempotency-Key', 'X-CSRF-Token'],
     exposedHeaders: ['X-Request-Id', 'Retry-After'],
   }));
@@ -65,6 +66,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use('/api/v1', createCsrfProtection(dependencies.frontendUrl));
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
+  if (dependencies.aiSettingsRouter) app.use('/api/v1/ai', dependencies.aiSettingsRouter);
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   app.use(notFoundMiddleware);
