@@ -1,0 +1,72 @@
+import { Router } from 'express';
+import { authenticate } from '../../middlewares/authenticate.middleware';
+import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.middleware';
+import { validateBody, validateQuery } from '../../middlewares/validate.middleware';
+import type { AuthService } from './auth.service';
+import { AuthController } from './auth.controller';
+import type { AuthControllerConfig } from './auth.controller';
+import { GoogleOAuthController } from './google-oauth.controller';
+import type { GoogleOAuthService } from './google-oauth.service';
+import {
+  emailSchemaBody,
+  emailVerificationSchema,
+  googleCallbackQuerySchema,
+  loginSchema,
+  resetPasswordSchema,
+  signupSchema,
+} from './auth.validation';
+
+export function createAuthRouter(
+  service: AuthService,
+  config: AuthControllerConfig,
+  googleOAuthService?: GoogleOAuthService,
+  frontendUrl?: string,
+): Router {
+  const router = Router();
+  const controller = new AuthController(service, config);
+
+  router.post('/signup', ...endpointRateLimiters.auth, validateBody(signupSchema), controller.signup);
+  router.post(
+    '/email-verifications/confirm',
+    ...endpointRateLimiters.verification,
+    validateBody(emailVerificationSchema),
+    controller.confirmEmail,
+  );
+  router.post(
+    '/email-verifications/resend',
+    ...endpointRateLimiters.verification,
+    validateBody(emailSchemaBody),
+    controller.resendVerification,
+  );
+  router.post('/login', ...endpointRateLimiters.auth, validateBody(loginSchema), controller.login);
+  router.post('/logout', ...endpointRateLimiters.auth, authenticate, controller.logout);
+  router.post(
+    '/password/forgot',
+    ...endpointRateLimiters.recovery,
+    validateBody(emailSchemaBody),
+    controller.forgotPassword,
+  );
+  router.post(
+    '/password/reset',
+    ...endpointRateLimiters.recovery,
+    validateBody(resetPasswordSchema),
+    controller.resetPassword,
+  );
+  if (googleOAuthService && frontendUrl) {
+    const google = new GoogleOAuthController(googleOAuthService, frontendUrl);
+    router.get('/google', ...endpointRateLimiters.oauth, google.startLogin);
+    router.get(
+      '/google/callback',
+      ...endpointRateLimiters.oauth,
+      validateQuery(googleCallbackQuerySchema, { status: 400, code: 'BAD_REQUEST' }),
+      google.callback,
+    );
+    router.post(
+      '/google/link',
+      ...endpointRateLimiters.oauth,
+      authenticate,
+      google.startLink,
+    );
+  }
+  return router;
+}

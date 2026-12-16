@@ -1,0 +1,150 @@
+import { AuthService } from '../../modules/auth/auth.service';
+import type {
+  AuthRepository,
+  PasswordHasher,
+  UserAccount,
+} from '../../modules/auth/auth.types';
+import type { MailDelivery } from '../../modules/mail/mail.types';
+import { createProtectedToken } from '../../modules/auth/auth-crypto';
+
+const SECRET = 'a-test-hmac-secret-that-is-long-enough-123';
+const user: UserAccount = {
+  id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac',
+  username: 'coder_17',
+  email: 'coder@example.com',
+  isVerified: true,
+  createdAt: '2026-01-03T10:15:00.000Z',
+};
+
+function createService(
+  repositoryOverrides: Partial<AuthRepository> = {},
+  mailerOverrides: Partial<MailDelivery> = {},
+) {
+  const repository: AuthRepository = {
+    createLocalAccount: jest.fn().mockResolvedValue(user),
+    findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
+    findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
+    issueVerification: jest.fn().mockResolvedValue(true),
+    confirmEmail: jest.fn().mockResolvedValue(true),
+    resetPassword: jest.fn().mockResolvedValue(true),
+    ...repositoryOverrides,
+  };
+  const mailer: MailDelivery = {
+    sendVerification: jest.fn().mockResolvedValue(undefined),
+    sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+    ...mailerOverrides,
+  };
+  const passwords: PasswordHasher = {
+    hash: jest.fn().mockResolvedValue('new-hash'),
+    compare: jest.fn().mockResolvedValue(true),
+  };
+  return {
+    service: new AuthService(repository, mailer, passwords, {
+      hmacSecret: SECRET,
+      bcryptRounds: 12,
+    }),
+    repository,
+    mailer,
+    passwords,
+  };
+}
+
+describe('AuthService', () => {
+  it('creates an account and emails only a HMAC-protected verification code', async () => {
+    const { service, repository, mailer } = createService();
+    await service.signup({
+      username: 'coder_17',
+      email: 'coder@example.com',
+      password: 'a secure passphrase',
+    });
+
+    const createInput = (repository.createLocalAccount as jest.Mock).mock.calls[0]![0];
+    const sentCode = (mailer.sendVerification as jest.Mock).mock.calls[0]![1] as string;
+    expect(createInput.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(createInput.verificationHash).toBe(
+      createProtectedToken(SECRET, 'email_verification', createInput.id, sentCode),
+    );
+    expect(createInput.verificationHash).not.toBe(sentCode);
+  });
+
+  it('returns the same successful signup outcome for an existing account without sending mail', async () => {
+    const { service, mailer } = createService({
+      createLocalAccount: jest.fn().mockResolvedValue(null),
+    });
+    await expect(service.signup({
+      username: 'coder_17',
+      email: 'coder@example.com',
+      password: 'a secure passphrase',
+    })).resolves.toBeUndefined();
+    expect(mailer.sendVerification).not.toHaveBeenCalled();
+  });
+
+  it('does not wait for SMTP delivery before acknowledging signup or recovery', async () => {
+    let finishDelivery!: () => void;
+    const pendingDelivery = new Promise<void>((resolve) => { finishDelivery = resolve; });
+    const { service, mailer } = createService({}, {
+      sendVerification: jest.fn().mockReturnValue(pendingDelivery),
+      sendPasswordReset: jest.fn().mockReturnValue(pendingDelivery),
+    });
+
+    await service.signup({
+      username: 'coder_17',
+      email: 'coder@example.com',
+      password: 'a secure passphrase',
+    });
+    await service.forgotPassword('coder@example.com');
+
+    expect(mailer.sendVerification).toHaveBeenCalled();
+    expect(mailer.sendPasswordReset).toHaveBeenCalled();
+    finishDelivery();
+  });
+
+  it('requires valid credentials and verified email before returning the public user', async () => {
+    const { service, passwords } = createService();
+    await expect(service.login({ identifier: 'coder_17', password: 'correct password' }))
+      .resolves.toEqual(user);
+    expect(passwords.compare).toHaveBeenCalledWith('correct password', 'stored-hash');
+
+    const unverifiedService = createService({
+      findByIdentifier: jest.fn().mockResolvedValue({ ...user, isVerified: false, passwordHash: 'stored-hash' }),
+    }).service;
+    await expect(unverifiedService.login({ identifier: 'coder_17', password: 'correct password' }))
+      .rejects.toMatchObject({ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' });
+  });
+
+  it('uses the same credential error for missing accounts and performs comparable password work', async () => {
+    const { service, passwords } = createService({
+      findByIdentifier: jest.fn().mockResolvedValue(null),
+    });
+
+    await expect(service.login({ identifier: 'missing_user', password: 'correct password' }))
+      .rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' });
+    expect(passwords.hash).toHaveBeenCalledWith('correct password', 12);
+  });
+
+  it('protects reset tokens and uses a bounded bcrypt work factor', async () => {
+    const { service, repository, mailer, passwords } = createService();
+    await service.forgotPassword('coder@example.com');
+    const resetInput = (repository.issueVerification as jest.Mock).mock.calls[0]![0];
+    const sentToken = (mailer.sendPasswordReset as jest.Mock).mock.calls[0]![1] as string;
+    expect(resetInput.codeHash).toBe(
+      createProtectedToken(SECRET, 'password_reset', user.id, sentToken),
+    );
+
+    await service.resetPassword({
+      email: user.email,
+      token: sentToken,
+      newPassword: 'a different secure passphrase',
+    });
+    expect(passwords.hash).toHaveBeenCalledWith('a different secure passphrase', 12);
+  });
+
+  it('issues password reset tokens for existing unverified accounts', async () => {
+    const { service, repository, mailer } = createService({
+      findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: false }),
+    });
+    await service.forgotPassword('coder@example.com');
+    expect(repository.issueVerification).toHaveBeenCalled();
+    expect(mailer.sendPasswordReset).toHaveBeenCalled();
+  });
+});

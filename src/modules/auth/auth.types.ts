@@ -1,0 +1,71 @@
+import type { LoginInput, ResetPasswordInput as ResetPasswordRequestSchema, SignupInput } from './auth.validation';
+import type { VerificationPurpose } from './auth-crypto';
+import type { MailDelivery } from '../mail/mail.types';
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  email: string;
+  isVerified: boolean;
+  createdAt: string;
+}
+
+export interface AuthAccount extends UserAccount {
+  passwordHash: string | null;
+}
+
+export interface CreateLocalAccountInput {
+  id: string;
+  username: string;
+  email: string;
+  passwordHash: string;
+  verificationHash: string;
+  expiresAt: Date;
+}
+
+export interface IssueVerificationInput {
+  email: string;
+  userId: string;
+  purpose: VerificationPurpose;
+  codeHash: string;
+  expiresAt: Date;
+}
+
+export interface ConfirmEmailInput {
+  email: string;
+  userId: string;
+  codeHash: string;
+}
+
+export interface ResetPasswordCommand {
+  email: string;
+  userId: string;
+  codeHash: string;
+  passwordHash: string;
+}
+
+export interface AuthRepository {
+  createLocalAccount(input: CreateLocalAccountInput): Promise<UserAccount | null>;
+  findByIdentifier(identifier: string): Promise<AuthAccount | null>;
+  findByEmail(email: string): Promise<{ id: string; isVerified: boolean } | null>;
+  issueVerification(input: IssueVerificationInput): Promise<boolean>;
+  confirmEmail(input: ConfirmEmailInput): Promise<boolean>;
+  resetPassword(input: ResetPasswordCommand): Promise<boolean>;
+}
+
+export interface PasswordHasher {
+  hash(password: string, rounds: number): Promise<string>;
+  compare(password: string, passwordHash: string): Promise<boolean>;
+}
+
+export interface AuthServiceConfig {
+  hmacSecret: string;
+  bcryptRounds: number;
+  verificationLifetimeMs?: number;
+  resetLifetimeMs?: number;
+  now?: () => Date;
+}
+
+export type SignupRequest = SignupInput;
+export type LoginRequest = LoginInput;
+export type ResetPasswordRequest = ResetPasswordRequestSchema;

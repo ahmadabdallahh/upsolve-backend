@@ -2,15 +2,61 @@ import { createApp } from './app';
 import { env } from './config/env';
 import { pool } from './config/database';
 import { createSessionMiddleware } from './config/session';
+import { mailer, mailFrom } from './config/mailer';
+import { AuthService } from './modules/auth/auth.service';
+import { createAuthRouter } from './modules/auth/auth.routes';
+import { PostgresAuthRepository } from './modules/auth/auth.repository';
+import { bcryptPasswordHasher } from './modules/auth/bcrypt-password-hasher';
+import { createGoogleOAuthClient } from './modules/auth/google-oauth.client';
+import { PostgresGoogleOAuthRepository } from './modules/auth/google-oauth.repository';
+import { GoogleOAuthService } from './modules/auth/google-oauth.service';
+import { PostgresUserRepository } from './modules/users/users.repository';
+import { UsersService } from './modules/users/users.service';
+import { createUsersRouter } from './modules/users/users.routes';
+import { MailService } from './modules/mail/mail.service';
 import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
 
+const authService = new AuthService(
+  new PostgresAuthRepository(pool),
+  new MailService(mailer, mailFrom),
+  bcryptPasswordHasher,
+  {
+    hmacSecret: env.TOKEN_HMAC_SECRET,
+    bcryptRounds: env.BCRYPT_ROUNDS,
+  },
+);
+const googleOAuthService = new GoogleOAuthService(
+  new PostgresGoogleOAuthRepository(pool),
+  createGoogleOAuthClient(
+    env.GOOGLE_OAUTH_CLIENT_ID,
+    env.GOOGLE_OAUTH_CLIENT_SECRET,
+    env.GOOGLE_OAUTH_REDIRECT_URL,
+  ),
+  { clientId: env.GOOGLE_OAUTH_CLIENT_ID },
+);
+const usersService = new UsersService(new PostgresUserRepository(pool));
+
 async function start(): Promise<void> {
   await pool.query('SELECT 1');
+  const sessionCookie = {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: env.SESSION_COOKIE_SAME_SITE,
+    path: '/',
+  } as const;
   const app = createApp({
     frontendUrl: env.FRONTEND_URL,
     trustProxyHops: env.TRUST_PROXY_HOPS,
     sessionMiddleware: createSessionMiddleware(pool, env),
+    sessionCookie,
+    authRouter: createAuthRouter(
+      authService,
+      { cookieSecure: sessionCookie.secure, cookieSameSite: sessionCookie.sameSite },
+      googleOAuthService,
+      env.FRONTEND_URL,
+    ),
+    usersRouter: createUsersRouter(usersService),
   });
   const server = app.listen(env.PORT, () => logger.info('server.started', { port: env.PORT }));
   registerServerLifecycle(server);

@@ -1,3 +1,4 @@
+import type { GoogleSessionState } from '../modules/auth/google-oauth.types';
 import type { SessionCookieConfig } from '../middlewares/authenticate.middleware';
 
 declare global {
@@ -22,7 +23,7 @@ declare module 'express-session' {
     userId?: string;
     authenticatedAt?: number;
     csrfToken?: string;
-    oauthState?: unknown;
+    oauthState?: GoogleSessionState;
   }
 }
 
