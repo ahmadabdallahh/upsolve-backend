@@ -1,0 +1,34 @@
+import type { AnalysisRecord } from './analysis.types';
+
+export interface AnalysisRecordRow {
+  id: string;
+  user_id: string;
+  codeforces_username: string;
+  status: AnalysisRecord['status'];
+  full_content: unknown | null;
+  error_code: string | null;
+  started_at: Date | string | null;
+  completed_at: Date | string | null;
+  created_at: Date | string;
+}
+
+export function toAnalysisRecord(row: AnalysisRecordRow): AnalysisRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    codeforcesUsername: row.codeforces_username,
+    status: row.status,
+    fullContent: row.full_content,
+    errorCode: row.error_code,
+    startedAt: toIsoString(row.started_at),
+    completedAt: toIsoString(row.completed_at),
+    createdAt: toIsoString(row.created_at),
+  };
+}
+
+export function toIsoString(value: Date | string): string;
+export function toIsoString(value: Date | string | null): string | null;
+export function toIsoString(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}

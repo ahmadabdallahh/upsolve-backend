@@ -1,0 +1,49 @@
+import type { DeterministicAnalysis } from '../analysis/engine/analysis.types';
+import type { z } from 'zod';
+import type { AnalysisSectionName, outputSchemas } from './section-schemas';
+
+export interface SectionInputs {
+  performance: Pick<DeterministicAnalysis, 'activityMetrics' | 'performanceMetrics'>;
+  topics: Pick<DeterministicAnalysis, 'topicStatistics' | 'strengths' | 'weaknesses'> & {
+    overallSolveRate: number | null;
+  };
+  difficulty: Pick<DeterministicAnalysis, 'difficultyStatistics'> & {
+    overallSolveRate: number | null;
+  };
+  consistency: Pick<DeterministicAnalysis, 'analysisWindow' | 'consistencyMetrics'>;
+  recommendations: Pick<
+    DeterministicAnalysis,
+    'activityMetrics' | 'performanceMetrics' | 'topicStatistics' | 'difficultyStatistics'
+      | 'consistencyMetrics' | 'strengths' | 'weaknesses'
+  >;
+}
+
+export type SectionOutput<K extends AnalysisSectionName> =
+  z.infer<(typeof outputSchemas)[K]>;
+
+export interface GeneratedSection<K extends AnalysisSectionName> {
+  content: SectionOutput<K>;
+  provider: 'google-genai';
+  model: string;
+  promptVersion: '1.0.0';
+}
+
+export interface AnalysisInterpreter {
+  generateSection<K extends AnalysisSectionName>(
+    section: K,
+    input: SectionInputs[K],
+    signal: AbortSignal,
+  ): Promise<GeneratedSection<K>>;
+}
+
+export interface GeminiJsonGenerator {
+  generateJson(
+    prompt: string,
+    schema: import('@google/genai').Schema,
+    signal: AbortSignal,
+  ): Promise<{ text: string | undefined; model: string }>;
+}
+
+export type AnalysisSections = {
+  [K in AnalysisSectionName]: SectionOutput<K>;
+};

@@ -1,0 +1,99 @@
+import {
+  codeforcesRatingChangeSchema,
+  codeforcesSubmissionSchema,
+  codeforcesUserSchema,
+} from './schemas';
+
+export type SubmissionVerdict = 'accepted' | 'failed' | 'unjudged';
+
+export interface NormalizedProfile {
+  handle: string;
+  rank: string | null;
+  maxRank: string | null;
+  rating: number | null;
+  maxRating: number | null;
+  contribution: number | null;
+  friendOfCount: number | null;
+  registrationTimeSeconds: number | null;
+}
+
+export interface NormalizedRatingChange {
+  contestId: number;
+  contestName: string;
+  date: string;
+  ratingBefore: number;
+  ratingAfter: number;
+  change: number;
+}
+
+export interface NormalizedSubmission {
+  id: number;
+  creationTimeSeconds: number;
+  contestId: number | null;
+  problemIndex: string | null;
+  problemIdentity: string | null;
+  rating: number | null;
+  tags: string[];
+  verdict: SubmissionVerdict;
+  language: string | null;
+}
+
+export function normalizeProfile(input: unknown): NormalizedProfile {
+  const user = codeforcesUserSchema.parse(input);
+  return {
+    handle: user.handle,
+    rank: user.rank ?? null,
+    maxRank: user.maxRank ?? null,
+    rating: user.rating ?? null,
+    maxRating: user.maxRating ?? null,
+    contribution: user.contribution ?? null,
+    friendOfCount: user.friendOfCount ?? null,
+    registrationTimeSeconds: user.registrationTimeSeconds ?? null,
+  };
+}
+
+export function normalizeRatingChange(input: unknown): NormalizedRatingChange {
+  const change = codeforcesRatingChangeSchema.parse(input);
+  return {
+    contestId: change.contestId,
+    contestName: change.contestName,
+    date: new Date(change.ratingUpdateTimeSeconds * 1000).toISOString(),
+    ratingBefore: change.oldRating,
+    ratingAfter: change.newRating,
+    change: change.newRating - change.oldRating,
+  };
+}
+
+export function normalizeSubmission(input: unknown): NormalizedSubmission {
+  const submission = codeforcesSubmissionSchema.parse(input);
+  const contestId = submission.problem.contestId ?? submission.contestId ?? null;
+  const problemIndex = normalizeOptionalText(submission.problem.index);
+
+  return {
+    id: submission.id,
+    creationTimeSeconds: submission.creationTimeSeconds,
+    contestId,
+    problemIndex,
+    problemIdentity: contestId !== null && problemIndex !== null
+      ? `${contestId}:${problemIndex}`
+      : null,
+    rating: submission.problem.rating ?? null,
+    tags: normalizeTags(submission.problem.tags ?? []),
+    verdict: normalizeVerdict(submission.verdict),
+    language: normalizeOptionalText(submission.programmingLanguage),
+  };
+}
+
+function normalizeOptionalText(value: string | null | undefined): string | null {
+  const normalized = value?.trim();
+  return normalized ? normalized : null;
+}
+
+function normalizeTags(tags: string[]): string[] {
+  return [...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort();
+}
+
+function normalizeVerdict(verdict: string | null | undefined): SubmissionVerdict {
+  if (verdict === 'OK') return 'accepted';
+  return verdict ? 'failed' : 'unjudged';
+}

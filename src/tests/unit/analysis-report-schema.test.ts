@@ -1,0 +1,76 @@
+import { randomUUID } from 'node:crypto';
+import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
+import { analysisReportV1Schema } from '../../modules/analysis/engine/schemas/analysis-report.schema';
+
+const deterministic = new DeterministicAnalysisEngine().analyze({
+  profile: {
+    handle: 'tourist',
+    rank: null,
+    maxRank: null,
+    rating: null,
+    maxRating: null,
+    contribution: null,
+    friendOfCount: null,
+    registrationTimeSeconds: null,
+  },
+  submissions: [],
+  ratingChanges: [],
+});
+
+const report = {
+  schemaVersion: '1.0.0',
+  ...deterministic,
+  metadata: {
+    analysisId: randomUUID(),
+    generatedAt: '2026-01-03T10:15:00.000Z',
+    analysisWindow: { startAt: null, endAt: null },
+    source: {
+      provider: 'codeforces',
+      handle: 'tourist',
+      submissionsFetched: 0,
+      ratingChangesFetched: 0,
+    },
+    metricVersion: '1.0.0',
+    ai: { provider: 'google-genai', model: 'gemini-test', promptVersion: '1.0.0' },
+  },
+  interpretations: {
+    performance: { summary: 'There is not enough activity to assess performance.', observations: [] },
+    topics: { summary: 'There is not enough activity to assess topics.', insights: [] },
+    difficulty: { summary: 'There is not enough activity to assess difficulty.', insights: [] },
+    consistency: { summary: 'There is not enough activity to assess consistency.', observations: [] },
+    recommendations: { items: [] },
+  },
+};
+
+describe('analysis report schema', () => {
+  it('accepts a complete report with null windows and empty history', () => {
+    expect(analysisReportV1Schema.parse(report)).toMatchObject({
+      schemaVersion: '1.0.0',
+      metadata: { source: { handle: 'tourist' } },
+      activityMetrics: { submissionCount: 0, submissionAcceptanceRate: null },
+    });
+  });
+
+  it('rejects mismatched profile metadata and unsupported AI references', () => {
+    const invalidHandle = {
+      ...report,
+      metadata: {
+        ...report.metadata,
+        source: { ...report.metadata.source, handle: 'different' },
+      },
+    };
+    expect(analysisReportV1Schema.safeParse(invalidHandle).success).toBe(false);
+
+    const invalidReference = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: {
+          summary: 'A fabricated metric cannot pass final report validation.',
+          observations: [{ metricPath: 'invented.metric', observation: 'Unsupported source.' }],
+        },
+      },
+    };
+    expect(analysisReportV1Schema.safeParse(invalidReference).success).toBe(false);
+  });
+});

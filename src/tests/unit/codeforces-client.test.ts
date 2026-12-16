@@ -1,0 +1,61 @@
+import { CodeforcesHttpClient } from '../../modules/codeforces/codeforces.client';
+import type { CodeforcesRequestGate } from '../../modules/codeforces/request-gate';
+
+const noWaitGate: CodeforcesRequestGate = { wait: async () => undefined };
+
+function okEnvelope(result: unknown): Response {
+  return new Response(JSON.stringify({ status: 'OK', result }), { status: 200 });
+}
+
+describe('CodeforcesHttpClient', () => {
+  it('treats a successful empty submission history as valid data', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValue(okEnvelope([]));
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    await expect(client.getUserStatus('tourist', new AbortController().signal)).resolves.toEqual([]);
+  });
+
+  it('does not turn a failed upstream response into empty history', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>().mockResolvedValue(
+      new Response(JSON.stringify({
+        status: 'FAILED',
+        comment: 'Call failed',
+      }), { status: 200 }),
+    );
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    await expect(client.getUserStatus('tourist', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'CODEFORCES_UNAVAILABLE' });
+  });
+
+  it('retries a transient server error before returning profile data', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(okEnvelope([{
+        handle: 'tourist',
+        rating: 3200,
+        maxRating: 4000,
+      }]));
+    const client = new CodeforcesHttpClient({
+      fetcher,
+      gate: noWaitGate,
+      wait: async () => undefined,
+      random: () => 0,
+    });
+
+    await expect(client.getUserInfo('tourist', new AbortController().signal))
+      .resolves.toMatchObject({ handle: 'tourist', rating: 3200 });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('maps a missing Codeforces profile to a not-found error', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>().mockResolvedValue(
+      new Response(JSON.stringify({ status: 'FAILED', comment: 'User not found' }), { status: 200 }),
+    );
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate, wait: async () => undefined });
+
+    await expect(client.getUserInfo('unknown', new AbortController().signal))
+      .rejects.toMatchObject({ status: 404, code: 'CODEFORCES_PROFILE_NOT_FOUND' });
+  });
+});
