@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "packageManager": "npm@11.19.1",
     "private": true,
-    "description": "Backend foundation for the Codeforces AI Performance Analyzer",
+    "description": "Backend foundation for the UpSolve AI Performance Analyzer",
     "engines": {
         "node": ">=22"
     },
