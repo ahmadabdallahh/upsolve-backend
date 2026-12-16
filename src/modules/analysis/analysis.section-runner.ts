@@ -1,5 +1,6 @@
 import { AIProviderError, AnalysisError } from '../../utils/application-error';
 import type { AnalysisInterpreter, AnalysisSections } from '../ai/ai.types';
+import type { AiReportProvider } from '../ai/model-catalog';
 import { createSectionInputs } from '../ai/section-inputs';
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import { outputSchemas } from '../ai/section-schemas';
@@ -14,6 +15,18 @@ const SECTION_ORDER = [
   { section: 'recommendations', started: 70, completed: 75 },
 ] as const;
 
+export interface AiInterpreterRun {
+  primary: AnalysisInterpreter;
+  fallback?: AnalysisInterpreter;
+}
+
+export interface SectionRunResult {
+  interpretations: AnalysisSections;
+  provider: AiReportProvider;
+  model: string;
+  promptVersion: '1.0.0';
+}
+
 export class AnalysisSectionRunner {
   constructor(private readonly interpreter: AnalysisInterpreter) {}
 
@@ -22,10 +35,30 @@ export class AnalysisSectionRunner {
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
     onSection: (section: AnalysisSectionName | undefined) => void,
-  ): Promise<{ interpretations: AnalysisSections; model: string; promptVersion: '1.0.0' }> {
+    interpreters?: AiInterpreterRun,
+  ): Promise<SectionRunResult> {
+    const primary = interpreters?.primary ?? this.interpreter;
+    try {
+      return await this.runWith(primary, deterministic, signal, events, onSection);
+    } catch (error) {
+      const fallback = interpreters?.fallback;
+      if (!fallback || signal.aborted || !(error instanceof AIProviderError)) throw error;
+      onSection(undefined);
+      return this.runWith(fallback, deterministic, signal, events, onSection);
+    }
+  }
+
+  private async runWith(
+    interpreter: AnalysisInterpreter,
+    deterministic: DeterministicAnalysis,
+    signal: AbortSignal,
+    events: Pick<AnalysisEvents, 'progress' | 'section'>,
+    onSection: (section: AnalysisSectionName | undefined) => void,
+  ): Promise<SectionRunResult> {
     const inputs = createSectionInputs(deterministic);
     const outputs: Partial<Record<AnalysisSectionName, unknown>> = {};
     let model: string | undefined;
+    let provider: AiReportProvider | undefined;
 
     for (const { section, started, completed } of SECTION_ORDER) {
       onSection(section);
@@ -35,11 +68,12 @@ export class AnalysisSectionRunner {
         message: 'Generating an AI interpretation',
         section,
       });
-      const generated = await this.interpreter.generateSection(section, inputs[section], signal);
-      if (model && model !== generated.model) {
+      const generated = await interpreter.generateSection(section, inputs[section], signal);
+      if (model && (model !== generated.model || provider !== generated.provider)) {
         throw new AIProviderError('AI_MODEL_VERSION_CHANGED', 502, false);
       }
       model = generated.model;
+      provider = generated.provider;
       outputs[section] = generated.content;
       events.progress({
         stage: 'ai_section_completed',
@@ -51,7 +85,7 @@ export class AnalysisSectionRunner {
       onSection(undefined);
     }
 
-    if (!model) throw new AnalysisError('AI_OUTPUT_MISSING');
+    if (!model || !provider) throw new AnalysisError('AI_OUTPUT_MISSING');
     return {
       interpretations: {
         performance: outputSchemas.performance.parse(outputs.performance),
@@ -60,6 +94,7 @@ export class AnalysisSectionRunner {
         consistency: outputSchemas.consistency.parse(outputs.consistency),
         recommendations: outputSchemas.recommendations.parse(outputs.recommendations),
       },
+      provider,
       model,
       promptVersion: '1.0.0',
     };

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createSectionInputs } from '../../../ai/section-inputs';
 import { areSectionReferencesValid } from '../../../ai/section-reference.validator';
+import { AI_REPORT_PROVIDERS } from '../../../ai/model-catalog';
 import { outputSchemas } from '../../../ai/section-schemas';
 import { deterministicAnalysisFieldsSchema, deterministicAnalysisSchema } from './deterministic-analysis.schema';
 
@@ -21,7 +22,7 @@ const metadataSchema = z.strictObject({
   }),
   metricVersion: z.literal('1.0.0'),
   ai: z.strictObject({
-    provider: z.literal('google-genai'),
+    provider: z.enum(AI_REPORT_PROVIDERS),
     model: z.string().trim().min(1),
     promptVersion: z.literal('1.0.0'),
   }),

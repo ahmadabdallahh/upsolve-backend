@@ -31,6 +31,10 @@ import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
 import { PostgresGeminiBudget } from './modules/ai/gemini-budget';
+import { AiRuntimeResolver } from './modules/ai/ai-interpreter-factory';
+import { AiSettingsService } from './modules/ai/ai-settings.service';
+import { PostgresAiSettingsRepository } from './modules/ai/ai-settings.repository';
+import { createAiSettingsRouter } from './modules/ai/ai-settings.routes';
 import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail.service';
 import { runCleanup } from './modules/ops/cleanup';
 import { logger } from './utils/logger';
@@ -64,18 +68,17 @@ const accountService = new AccountService(
   { hmacSecret: env.TOKEN_HMAC_SECRET, bcryptRounds: env.BCRYPT_ROUNDS },
 );
 const analysisRepository = new PostgresAnalysisRepository(pool);
+const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
+const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
+const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
 const analysisPipeline = new AnalysisPipeline(
   new CodeforcesHttpClient(),
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
-    new GeminiJsonGeneratorAdapter(
-      genai,
-      env.GOOGLE_GENAI_MODEL,
-      new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET),
-    ),
+    new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, geminiBudget),
   )),
 );
-const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer);
+const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer, aiRuntimeResolver);
 const analysisHistoryService = new AnalysisHistoryService(analysisRepository);
 const analysisShareService = new AnalysisShareService(
   analysisRepository,
@@ -105,6 +108,7 @@ async function listen(): Promise<Server> {
       env.FRONTEND_URL,
     ),
     usersRouter: createUsersRouter(usersService, accountService),
+    aiSettingsRouter: createAiSettingsRouter(aiSettingsService),
     analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
   });

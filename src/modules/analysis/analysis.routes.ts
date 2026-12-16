@@ -35,6 +35,7 @@ export function createAnalysisRouter(
     authenticate,
     ...endpointRateLimiters['analysis-write'],
     validateParams(analysisIdParamsSchema),
+    validateBody(createAnalysisSchema),
     controller.retry,
   );
   router.post(

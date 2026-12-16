@@ -1,8 +1,19 @@
 import { z } from 'zod';
 import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
+import { AI_PROVIDER_IDS } from '../ai/model-catalog';
 
 export const createAnalysisSchema = z.strictObject({
   codeforcesUsername: codeforcesHandleSchema.optional(),
+  aiProvider: z.enum(AI_PROVIDER_IDS).optional(),
+  aiModel: z.string().trim().min(1).max(128).optional(),
+}).superRefine((value, context) => {
+  if ((value.aiProvider === undefined) !== (value.aiModel === undefined)) {
+    context.addIssue({
+      code: 'custom',
+      path: ['aiModel'],
+      message: 'aiProvider and aiModel must be provided together.',
+    });
+  }
 });
 
 export const idempotencyKeySchema = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);

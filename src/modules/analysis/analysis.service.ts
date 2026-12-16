@@ -1,6 +1,8 @@
 import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { AnalysisSectionName } from '../ai/section-schemas';
+import type { AiRunSelection } from '../ai/ai-settings.service';
+import type { AiInterpreterResolver } from '../ai/ai-interpreter-factory';
 import type { MailDelivery } from '../mail/mail.types';
 import type { AnalysisEvents } from './analysis.events';
 import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
@@ -20,6 +22,7 @@ export class AnalysisService {
     private readonly repository: AnalysisRepository,
     private readonly pipeline: AnalysisPipelinePort,
     mailer: MailDelivery,
+    private readonly aiResolver?: AiInterpreterResolver,
   ) {
     this.notifier = new AnalysisNotifier(repository, mailer);
   }
@@ -92,12 +95,16 @@ export class AnalysisService {
     signal: AbortSignal,
     events: AnalysisEvents,
     requestId: string,
+    selection?: AiRunSelection,
   ): Promise<void> {
     let activeSection: AnalysisSectionName | undefined;
     try {
+      const interpreters = this.aiResolver
+        ? await this.aiResolver.resolve(userId, selection)
+        : undefined;
       const report = await this.pipeline.run(record, signal, events, (section) => {
         activeSection = section;
-      });
+      }, interpreters);
       if (signal.aborted) throw signal.reason;
       await this.persistCompletion(record, userId, signal, events, report);
     } catch (error) {

@@ -2,6 +2,8 @@ import type { Request, RequestHandler, Response } from 'express';
 import type { AnalysisEvents } from './analysis.events';
 import type { CreateAnalysisResult, AnalysisRecord } from './analysis.types';
 import type { AnalysisService } from './analysis.service';
+import type { AiRunSelection } from '../ai/ai-settings.service';
+import type { AiProviderId } from '../ai/model-catalog';
 import { analysisIdParamsSchema, idempotencyKeySchema } from './analysis.validation';
 import { FailurePersistenceError } from './streaming/analysis-failure';
 import { SSEWriter } from './streaming/sse-writer';
@@ -16,14 +18,14 @@ export class AnalysisController {
     const userId = getUserId(request);
     const idempotencyKey = getIdempotencyKey(request);
     const result = await this.service.create(userId, request.body.codeforcesUsername, idempotencyKey);
-    await this.stream(request, response, result, userId);
+    await this.stream(request, response, result, userId, selectionFromBody(request.body));
   };
 
   readonly retry: RequestHandler = async (request, response) => {
     const userId = getUserId(request);
     const { analysisId } = analysisIdParamsSchema.parse(response.locals.validatedParams);
     const result = await this.service.retry(userId, analysisId, getIdempotencyKey(request));
-    await this.stream(request, response, result, userId);
+    await this.stream(request, response, result, userId, selectionFromBody(request.body));
   };
 
   readonly cancel: RequestHandler = async (request, response) => {
@@ -38,6 +40,7 @@ export class AnalysisController {
     response: Response,
     result: CreateAnalysisResult,
     userId: string,
+    selection?: AiRunSelection,
   ): Promise<void> {
     const record = result.record;
     const { writer, cancellation } = openSseStream(response);
@@ -58,7 +61,7 @@ export class AnalysisController {
     try {
       const events = createEventHandlers(writer);
       if (result.created) {
-        await this.service.process(record, userId, cancellation.signal, events, request.requestId);
+        await this.service.process(record, userId, cancellation.signal, events, request.requestId, selection);
       } else {
         await this.service.replay(record, userId, cancellation.signal, events);
       }
@@ -73,6 +76,13 @@ export class AnalysisController {
       writer.close();
     }
   }
+}
+
+function selectionFromBody(body: unknown): AiRunSelection | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const candidate = body as { aiProvider?: AiProviderId; aiModel?: string };
+  if (!candidate.aiProvider || !candidate.aiModel) return undefined;
+  return { provider: candidate.aiProvider, model: candidate.aiModel };
 }
 
 function getIdempotencyKey(request: Parameters<RequestHandler>[0]): string | undefined {

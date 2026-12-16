@@ -9,7 +9,7 @@ import type { DeterministicAnalysis } from './engine/analysis.types';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisRecord } from './analysis.types';
 import type { AnalysisEvents } from './analysis.events';
-import { AnalysisSectionRunner } from './analysis.section-runner';
+import { AnalysisSectionRunner, type AiInterpreterRun } from './analysis.section-runner';
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 
@@ -26,6 +26,7 @@ export interface AnalysisPipelinePort {
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
     onSection: (section: AnalysisSectionName | undefined) => void,
+    interpreters?: AiInterpreterRun,
   ): Promise<AnalysisReportV1>;
 }
 
@@ -46,9 +47,10 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
     onSection: (section: AnalysisSectionName | undefined) => void,
+    interpreters?: AiInterpreterRun,
   ) {
     const calculated = await this.calculate(record.codeforcesUsername, signal, events);
-    const ai = await this.sections.run(calculated.deterministic, signal, events, onSection);
+    const ai = await this.sections.run(calculated.deterministic, signal, events, onSection, interpreters);
     events.progress({ stage: 'validating_report', progress: 92, message: BASE_MESSAGES.validating });
     const report = analysisReportV1Schema.parse(buildReport(record, calculated, ai, this.now()));
     return report;
@@ -95,7 +97,12 @@ interface CalculatedAnalysis {
 function buildReport(
   record: AnalysisRecord,
   calculated: CalculatedAnalysis,
-  ai: { interpretations: import('../ai/ai.types').AnalysisSections; model: string; promptVersion: '1.0.0' },
+  ai: {
+    interpretations: import('../ai/ai.types').AnalysisSections;
+    provider: import('../ai/model-catalog').AiReportProvider;
+    model: string;
+    promptVersion: '1.0.0';
+  },
   generatedAt: Date,
 ) {
   const { deterministic } = calculated;
@@ -112,7 +119,7 @@ function buildReport(
         ratingChangesFetched: calculated.ratingChangesFetched,
       },
       metricVersion: '1.0.0',
-      ai: { provider: 'google-genai', model: ai.model, promptVersion: ai.promptVersion },
+      ai: { provider: ai.provider, model: ai.model, promptVersion: ai.promptVersion },
     },
     ...deterministic,
     interpretations: ai.interpretations,
