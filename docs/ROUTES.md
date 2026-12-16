@@ -28,6 +28,12 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 |--------|------|------|------|---------------|---------|
 | GET | `/users/me` | A | – | `profile-read` | `UsersController.getProfile` |
 | PATCH | `/users/me` | A | yes | `profile-write` | `UsersController.updateProfile` |
+| DELETE | `/users/me` | A | yes | `profile-write` | `AccountController.deleteAccount` |
+| POST | `/users/me/email` | A | yes | `profile-write` | `AccountController.requestEmailChange` |
+| POST | `/users/me/email/confirm` | A | yes | `profile-write` | `AccountController.confirmEmailChange` |
+| POST | `/users/me/password` | A | yes | `profile-write` | `AccountController.changePassword` |
+| GET | `/users/me/oauth-accounts` | A | – | `profile-read` | `AccountController.listGoogleAccounts` |
+| DELETE | `/users/me/oauth-accounts/google` | A | yes | `profile-write` | `AccountController.unlinkGoogle` |
 
 ## Analysis — `/api/v1/analyses`
 
@@ -38,11 +44,31 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | GET | `/analyses/:analysisId/visualizations` | A | – | `analysis-read` | `AnalysisHistoryController.visualizations` |
 | GET | `/analyses/:analysisId` | A | – | `analysis-read` | `AnalysisHistoryController.get` |
 | DELETE | `/analyses/:analysisId` | A | yes | `analysis-write` | `AnalysisHistoryController.delete` |
+| GET | `/analyses/:analysisId/status` | A | – | `analysis-read` | `AnalysisHistoryController.status` |
+| GET | `/analyses/:analysisId/export` | A | – | `analysis-read` | `AnalysisHistoryController.exportReport` |
+| POST | `/analyses/:analysisId/cancel` | A | yes | `analysis-write` | `AnalysisController.cancel` |
+| POST | `/analyses/:analysisId/retry` | A | yes | `analysis-write` | `AnalysisController.retry` (SSE stream) |
+| POST | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.create` |
+| DELETE | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.revoke` |
 
 History routes (list, visualizations, get, delete) are registered only when an analysis history service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
 
 ## Middleware order (src/app.ts)
 
 `requestId` → `helmet` → `cors` → global rate limit → `express.json` (100 KB) → session → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
+
+## Shared — `/api/v1/shared`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/shared/:token` | – | – | `analysis-read` | `AnalysisShareController.getPublic` |
+
+## Operations — app root
+
+| Method | Path | Auth | CSRF | Handler |
+|--------|------|------|------|---------|
+| GET | `/healthz` | – | – | `app.ts` |
+| GET | `/readyz` | – | – | `app.ts` (DB readiness check) |
+| GET | `/metrics` | – | – | `app.ts` (Prometheus text) |
 
 Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`.

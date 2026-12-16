@@ -4,21 +4,21 @@ Feature backlog for the Codeforces AI Analyzer backend. Check an item only after
 
 ## Accounts
 
-- [ ] Change email with re-verification flow
-- [ ] Change password while logged in (current password required)
-- [ ] Delete account and revoke user sessions
-- [ ] List linked Google accounts
-- [ ] Unlink Google account (with local-password guard)
-- [ ] Set password for Google-only accounts
-- [ ] Resend verification cooldown
+- [x] Change email with re-verification flow
+- [x] Change password while logged in (current password required)
+- [x] Delete account and revoke user sessions
+- [x] List linked Google accounts
+- [x] Unlink Google account (with local-password guard)
+- [x] Set password for Google-only accounts
+- [x] Resend verification cooldown
 
 ## Analysis and history
 
-- [ ] Durable async analysis jobs (worker/queue)
-- [ ] Progress polling endpoint and explicit cancel endpoint
-- [ ] Retry failed analysis
-- [ ] Save default Codeforces handle on profile
-- [ ] Quick re-analyze saved handle
+- [x] Durable async analysis jobs (worker/queue)
+- [x] Progress polling endpoint and explicit cancel endpoint
+- [x] Retry failed analysis
+- [x] Save default Codeforces handle on profile
+- [x] Quick re-analyze saved handle
 - [ ] Cache Codeforces profile/submissions/rating data
 - [ ] Compare two analyses over time
 - [ ] Filter history by status and handle
@@ -28,9 +28,9 @@ Feature backlog for the Codeforces AI Analyzer backend. Check an item only after
 
 ## Sharing and output
 
-- [ ] Public read-only share link for completed report
-- [ ] Export report as PDF, Markdown, and CSV
-- [ ] Email notification when analysis completes or fails
+- [x] Public read-only share link for completed report
+- [ ] Export report as PDF (Markdown and CSV done)
+- [x] Email notification when analysis completes or fails
 
 ## Audit fixes
 
@@ -55,16 +55,18 @@ Feature backlog for the Codeforces AI Analyzer backend. Check an item only after
 - [x] Align timestamp schemas and request-gate spacing after abort
 - [x] Remove repository HTTP error leakage and unsafe casts
 - [x] Rotate local `SESSION_SECRET` and `TOKEN_HMAC_SECRET`
-- [ ] Remove secrets from Git history and rotate exposed external keys
+- [ ] Remove secrets from Git history
 - [x] Test live SMTP delivery with configured Gmail relay
 
 ## Operations and production
 
-- [ ] `GET /healthz` and `GET /readyz`
-- [ ] OpenAPI/Swagger specification
+- [x] `GET /healthz` and `GET /readyz`
+- [x] OpenAPI/Swagger specification
 - [ ] Shared rate-limit store (Redis) for multiple instances
-- [ ] Durable mail outbox with retry
-- [ ] Cleanup job for expired verifications, sessions, and old analyses
-- [ ] Gemini spend/quota budget controls
-- [ ] Metrics and tracing
-- [ ] Remove and rotate hardcoded API key in `test.py`
+- [x] Durable mail outbox with retry
+- [x] Cleanup job for expired verifications, sessions, and old analyses
+- [x] Gemini spend/quota budget controls
+- [x] Prometheus metrics endpoint
+- [ ] Distributed tracing
+- [x] Remove hardcoded API key from tracked code (`test.py` no longer present)
+- [ ] Rotate exposed external keys

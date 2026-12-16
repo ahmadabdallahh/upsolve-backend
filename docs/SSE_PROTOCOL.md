@@ -54,8 +54,8 @@ data: {"code":"ANALYSIS_FAILED","message":"Analysis could not be completed.","re
 2. Fetch and validate Codeforces data, calculate deterministic metrics, obtain each AI section, and validate the assembled report.
 3. Persist `full_content`, `completed` status, and `completed_at` atomically. Only after commit emit `complete`.
 4. On a stage failure, persist `failed` and a sanitized `error_code`; no report is saved.
-5. On client disconnect, abort supported network/model work, stop subsequent stages, and mark the record `cancelled`; never persist a partial report. A disconnected client cannot receive a terminal event.
+5. Client disconnect only stops stream delivery; processing continues durably and persists completion/failure, discoverable via `GET /api/v1/analyses/:analysisId/status` or history. Explicit `POST /api/v1/analyses/:analysisId/cancel` aborts supported network/model work, stops subsequent stages, and marks the record `cancelled`; never persist a partial report.
 6. On server startup, any leftover `pending` or `processing` analyses from a previous process are marked `cancelled`; no partial report is kept.
-7. A repeated `POST /api/v1/analyses` with the same `Idempotency-Key` emits `meta` for the existing analysis ID and replays its terminal `complete`/`error` event without restarting work. While the original analysis is processing, the repeated stream waits for it to finish.
+7. A repeated `POST /api/v1/analyses` with the same `Idempotency-Key` emits `meta` for the existing analysis ID and replays its terminal `complete`/`error` event without restarting work. While the original analysis is processing, the repeated stream waits for it to finish. Terminal runs notify the account email through the durable mail outbox on completion or failure.
 
 The guarantee is that `complete` is never sent before successful persistence and incomplete reports are never saved. A network failure after commit but before the client receives `complete` can leave a completed record discoverable in history; the client may retrieve it through `GET /api/v1/analyses/:analysisId`. There is no automatic replay or exactly-once delivery guarantee.

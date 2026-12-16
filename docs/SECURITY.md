@@ -7,7 +7,8 @@ This document records the runtime controls and the remaining production hardenin
 - Hash passwords with bcrypt using configurable `BCRYPT_ROUNDS`, default 12. Benchmark on deployment hardware and enforce a bounded supported range. Do not truncate passwords; cap UTF-8 encoded length at bcrypt's 72-byte limit.
 - Generate six-digit email codes with `crypto.randomInt`, with a short documented lifetime and a maximum of five failed attempts. Because six-digit values have low entropy, store only an HMAC-SHA-256 of `purpose:userId:code`, keyed with `TOKEN_HMAC_SECRET`; compare fixed-length digests with `timingSafeEqual`. Never use plain SHA-256 for numeric codes.
 - Reset tokens contain 32 random bytes encoded base64url. Store only a domain-separated HMAC digest, set a bounded expiry, consume atomically once, and never log or return the token outside the one-time email.
-- Verification rows are purpose-bound, single-use, expired/replaced on resend, attempt-limited, and updated transactionally. Email verification codes expire after **15 minutes**; password-reset tokens expire after **30 minutes**. Password reset revokes the user's existing sessions.
+- Verification rows are purpose-bound (`email_verification`, `password_reset`, `email_change`), single-use, expired/replaced on resend, attempt-limited, and updated transactionally. Email verification/change codes expire after **15 minutes**; password-reset tokens expire after **30 minutes**. Password reset revokes the user's existing sessions. Email changes require confirming the new address before switching, then notify the old address.
+- Sensitive account actions require re-authentication: current password for local accounts, or a Google login within the last 15 minutes for Google-only accounts. Unlinking Google requires a local password. Account deletion hard-deletes the user, cascades owned rows, and revokes serialized sessions.
 
 ## Google OAuth
 
@@ -31,7 +32,7 @@ This document records the runtime controls and the remaining production hardenin
 
 Apply the global and route-specific quotas in `API_ENDPOINTS.md`. Authentication, verification, recovery, profile-write, and analysis creation need tighter categories. The initial in-memory limiter is per process; multi-replica production needs a shared store or trusted edge enforcement before relying on aggregate quotas.
 
-Signup, verification resend, and forgot-password responses do not reveal account existence. SMTP delivery is dispatched without awaiting provider completion so response latency does not track delivery latency; delivery failures are logged without sensitive values. This dispatch is not a durable outbox: process termination can lose a queued email, and database-path timing still needs controlled HTTP measurement before production. Incorrect login credentials use a generic invalid-credentials response; a correct password for an unverified account receives the documented verification-required response.
+Signup, verification resend, and forgot-password responses do not reveal account existence. Verification/resend issuance has a 60-second per-user/purpose cooldown. Outbound mail is written transactionally to the `mail_outbox` table and delivered by a background processor with up to 5 attempts and exponential backoff (capped at 1 hour), so process restarts do not lose queued messages. Incorrect login credentials use a generic invalid-credentials response; a correct password for an unverified account receives the documented verification-required response.
 
 ## Validation and authorization
 
@@ -48,6 +49,6 @@ Send only aggregate, validated metrics and a normalized Codeforces handle when n
 
 Provide secrets through the deployment secret manager or local untracked `.env`. `.env.example` contains placeholders only. Required secrets include `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, SMTP credentials, and `GOOGLE_GENAI_API_KEY`; never print them during startup or include them in logs. Require HTTPS in production and protect PostgreSQL/SMTP/provider credentials with least privilege.
 
-## Operational decisions still required
+## Operational settings selected
 
-Choose the resend cooldown, production `SameSite` policy, trusted proxy hop count, rate-limit coordination strategy, durable mail delivery/outbox policy, report retention period, and secret rotation process before production deployment.
+Resend cooldown is 60 seconds; cleanup retention is 30 days; mail uses the PostgreSQL outbox with 5 attempts; Gemini daily request budget is configured by `GEMINI_DAILY_REQUEST_BUDGET` (default 1000) and returns `AI_BUDGET_EXCEEDED` when exceeded; `/metrics` exposes Prometheus text metrics. Still choose production `SameSite`, trusted proxy hops, shared rate-limit coordination (Redis) when moving beyond one instance, and external key rotation process before production deployment.

@@ -12,7 +12,7 @@
 - Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
 - Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. `Retry-After` is returned for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`.
-- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP.
+- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification resend/forgot issuance enforces a 60-second per-user/purpose cooldown in addition to rate limits.
 
 ## Authentication
 
@@ -183,10 +183,10 @@ Returns the authenticated user's public account profile. Authentication required
 
 ### `PATCH /api/v1/users/me`
 
-Changes the authenticated user's username only. Authentication required. Rate category: `profile-write`.
+Changes the authenticated user's username and/or saved Codeforces handle. Authentication required. Rate category: `profile-write`.
 
 **Headers:** `Content-Type: application/json`, `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
-**Body schema:** `{username: string (3–32; letters, digits, underscore)}`; no other fields are accepted.
+**Body schema:** `{username?: string (3–32; letters, digits, underscore), codeforcesHandle?: string (3–24; letters, digits, underscore, hyphen) | null}`; at least one field required.
 ```json
 {"username":"new_coder_17"}
 ```
@@ -196,14 +196,63 @@ Changes the authenticated user's username only. Authentication required. Rate ca
 ```
 **Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
+### `POST /api/v1/users/me/email`
+
+Requests an email change. The new address receives a 6-digit code; the old email stays active for login until confirmation. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{email: valid email}`.
+**Success:** `202 Accepted`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_UNCHANGED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/users/me/email/confirm`
+
+Confirms the new email with the code and notifies the old address. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{code: exactly six decimal digits}`.
+**Success:** `200 OK` with the updated `{data:{user}}` profile.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/users/me/password`
+
+Changes the password (current password required) or sets a first password for a Google-only account after recent (15 minute) Google login re-auth. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{currentPassword?: string, newPassword: string (12–72 UTF-8 bytes)}`.
+**Success:** `204 No Content`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/users/me`
+
+Hard-deletes the account and cascades user-owned rows; all serialized sessions for the user are revoked. Local accounts require the current password; Google-only accounts require a recent (15 minute) Google login. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{password?: string}` (required for local accounts).
+**Success:** `204 No Content` and clears the session cookie.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/users/me/oauth-accounts`
+
+Lists linked OAuth identities. Authentication required. Rate category: `profile-read`.
+
+**Success:** `200 OK`.
+```json
+{"data":{"accounts":[{"provider":"google","linkedAt":"2026-01-03T10:15:00.000Z"}]}}
+```
+
+### `DELETE /api/v1/users/me/oauth-accounts/google`
+
+Unlinks the Google identity. Requires a local password and current-password re-auth; Google-only accounts must set a password first. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{password: string}`.
+**Success:** `204 No Content`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 LOCAL_PASSWORD_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
 ## Analysis
 
 ### `POST /api/v1/analyses`
 
-Creates an owned analysis and streams progress. Authentication and verified email required. Rate category: `analysis-create`.
+Creates an owned analysis and streams progress. Authentication and verified email required. `codeforcesUsername` may be omitted when a saved handle exists on the profile. Rate category: `analysis-create`.
 
 **Headers:** `Content-Type: application/json`, `Accept: text/event-stream`, `Cookie: cfai.sid=...`, `X-CSRF-Token`, optional `Idempotency-Key: 1–128 chars matching [A-Za-z0-9._:-]+`.
-**Body schema:** `{codeforcesUsername: string (3–24; letters, digits, underscore, hyphen)}`.
+**Body schema:** `{codeforcesUsername?: string (3–24; letters, digits, underscore, hyphen)}`; omit to use the saved profile handle; missing both returns `422 VALIDATION_ERROR`.
 **Idempotency:** Reusing the same key for the same user and handle replays the existing analysis without recomputing AI sections. If it is still processing, the stream waits and emits terminal events once it finishes. Reusing a key with a different handle returns `409 IDEMPOTENCY_CONFLICT`.
 ```json
 {"codeforcesUsername":"tourist"}
@@ -273,6 +322,72 @@ Deletes an owned analysis and its persisted report. Authentication required. A p
 **Request body:** none.
 **Success:** `204 No Content`; no JSON body.
 **Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (also for another user's ID), `409 ANALYSIS_IN_PROGRESS`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/analyses/:analysisId/status`
+
+Lightweight polling view for an owned analysis; clients can disconnect from SSE and poll this endpoint. Authentication required. Rate category: `analysis-read`.
+
+**Success:** `200 OK` with `{data:{analysis:{id,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt}}}`.
+**Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/analyses/:analysisId/cancel`
+
+Explicitly cancels an owned `pending` or `processing` analysis, aborting in-flight pipeline work and persisting `cancelled`. Terminal analyses return `409`. Authentication required. Rate category: `analysis-write`.
+
+**Success:** `202 Accepted` with `{data:{analysisId,status:"cancelled"}}`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_ACTIVE`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/analyses/:analysisId/retry`
+
+Starts a new analysis linked to an owned `failed` or `cancelled` analysis; the original row is unchanged. Streams the same SSE events as `POST /api/v1/analyses`. Optional `Idempotency-Key` supported. Authentication required. Rate category: `analysis-write`.
+
+**Success:** `200 OK`, `text/event-stream`.
+**Errors before streaming:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_RETRYABLE` or `IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/analyses/:analysisId/export`
+
+Exports an owned completed report. Query: `format=markdown` (default) or `format=csv`. Authentication required. Rate category: `analysis-read`.
+
+**Success:** `200 OK` with `Content-Type: text/markdown; charset=utf-8` or `text/csv; charset=utf-8` and an attachment `Content-Disposition`.
+**Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/analyses/:analysisId/share`
+
+Creates (or returns the existing) revocable share token for an owned completed analysis. No expiry. Authentication required. Rate category: `analysis-write`.
+
+**Success:** `200 OK`.
+```json
+{"data":{"share":{"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","token":"base64url-token","path":"/api/v1/shared/base64url-token"}}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/analyses/:analysisId/share`
+
+Revokes the share token for an owned analysis (idempotent). Authentication required. Rate category: `analysis-write`.
+
+**Success:** `204 No Content`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/shared/:token`
+
+Public read-only completed analysis report by share token; no cookie or CSRF required. Rate category: `analysis-read`.
+
+**Success:** `200 OK` with `{data:{analysis}}` using the same owned-analysis view shape.
+**Errors:** `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+## Operations
+
+### `GET /healthz`
+
+Liveness probe. `200 OK` with `{"status":"ok"}`.
+
+### `GET /readyz`
+
+Readiness probe; checks PostgreSQL with `SELECT 1`. `200 OK` with `{"status":"ready"}` or `503 Service Unavailable` with `{"status":"not_ready"}`.
+
+### `GET /metrics`
+
+Prometheus text exposition format (`text/plain; version=0.0.4`). Includes `cfai_http_requests_total{method,status}` counters and `cfai_process_uptime_seconds`.
 
 ## Error behavior
 
