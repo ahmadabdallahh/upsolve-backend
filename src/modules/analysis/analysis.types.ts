@@ -42,4 +42,8 @@ export interface AnalysisRepository {
   ): Promise<{ entries: AnalysisHistoryEntry[]; hasMore: boolean }>;
   findOwned(analysisId: string, userId: string): Promise<AnalysisRecord | null>;
   deleteOwned(analysisId: string, userId: string): Promise<'deleted' | 'not_found' | 'processing'>;
+  createRetry?(userId: string, original: AnalysisRecord, idempotencyKey?: string): Promise<CreateAnalysisResult | null>;
+  cancelActive?(analysisId: string, userId: string): Promise<'cancelled' | 'not_found' | 'conflict'>;
+  findOwnerEmail?(userId: string): Promise<string | null>;
+  findSavedHandle?(userId: string): Promise<string | null>;
 }

@@ -8,6 +8,7 @@ import type {
 } from './analysis.types';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import { formatReportCsv, formatReportMarkdown } from './analysis-export';
 
 const cursorSchema = z.strictObject({
   createdAt: z.string().datetime({ offset: true }),
@@ -27,6 +28,12 @@ export type AnalysisView = AnalysisHistoryItem & {
   errorCode: string | null;
   fullContent: AnalysisReportV1 | null;
 };
+
+export interface AnalysisExportResult {
+  contentType: string;
+  filename: string;
+  body: string;
+}
 
 export class AnalysisHistoryService {
   constructor(private readonly repository: AnalysisRepository) {}
@@ -49,6 +56,35 @@ export class AnalysisHistoryService {
     if (analysis.status !== 'completed') return toAnalysisView(analysis, null);
     const report = parseStoredReport(analysis.fullContent);
     return toAnalysisView(analysis, report);
+  }
+
+  async status(userId: string, analysisId: string): Promise<AnalysisHistoryItem & { errorCode: string | null }> {
+    const analysis = await this.findOwned(userId, analysisId);
+    return { ...toHistoryItem(analysis), errorCode: analysis.errorCode };
+  }
+
+  async export(
+    userId: string,
+    analysisId: string,
+    format: 'markdown' | 'csv',
+  ): Promise<AnalysisExportResult> {
+    const analysis = await this.findOwned(userId, analysisId);
+    if (analysis.status !== 'completed') {
+      throw new HttpError(409, 'ANALYSIS_NOT_COMPLETED', 'The analysis is not complete.');
+    }
+    const report = parseStoredReport(analysis.fullContent);
+    if (format === 'markdown') {
+      return {
+        contentType: 'text/markdown; charset=utf-8',
+        filename: `analysis-${analysisId}.md`,
+        body: formatReportMarkdown(report),
+      };
+    }
+    return {
+      contentType: 'text/csv; charset=utf-8',
+      filename: `analysis-${analysisId}.csv`,
+      body: formatReportCsv(report),
+    };
   }
 
   async visualizations(userId: string, analysisId: string): Promise<{
@@ -94,7 +130,7 @@ export class AnalysisHistoryService {
   }
 }
 
-function parseStoredReport(content: unknown): AnalysisReportV1 {
+export function parseStoredReport(content: unknown): AnalysisReportV1 {
   const parsed = analysisReportV1Schema.safeParse(content);
   if (!parsed.success) throw new AnalysisError('STORED_REPORT_INVALID');
   return parsed.data;
@@ -105,7 +141,7 @@ function toHistoryItem(entry: AnalysisHistoryEntry): AnalysisHistoryItem {
   return { id, codeforcesUsername, status, startedAt, completedAt, createdAt };
 }
 
-function toAnalysisView(analysis: AnalysisRecord, fullContent: AnalysisReportV1 | null): AnalysisView {
+export function toAnalysisView(analysis: AnalysisRecord, fullContent: AnalysisReportV1 | null): AnalysisView {
   const { errorCode } = analysis;
   return { ...toHistoryItem(analysis), errorCode, fullContent };
 }

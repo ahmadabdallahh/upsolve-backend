@@ -1,8 +1,8 @@
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import type { AnalysisEvents } from './analysis.events';
-import type { AnalysisRecord } from './analysis.types';
+import type { CreateAnalysisResult, AnalysisRecord } from './analysis.types';
 import type { AnalysisService } from './analysis.service';
-import { idempotencyKeySchema } from './analysis.validation';
+import { analysisIdParamsSchema, idempotencyKeySchema } from './analysis.validation';
 import { FailurePersistenceError } from './streaming/analysis-failure';
 import { SSEWriter } from './streaming/sse-writer';
 import { HttpError } from '../../utils/application-error';
@@ -16,14 +16,37 @@ export class AnalysisController {
     const userId = getUserId(request);
     const idempotencyKey = getIdempotencyKey(request);
     const result = await this.service.create(userId, request.body.codeforcesUsername, idempotencyKey);
+    await this.stream(request, response, result, userId);
+  };
+
+  readonly retry: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const { analysisId } = analysisIdParamsSchema.parse(response.locals.validatedParams);
+    const result = await this.service.retry(userId, analysisId, getIdempotencyKey(request));
+    await this.stream(request, response, result, userId);
+  };
+
+  readonly cancel: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const { analysisId } = analysisIdParamsSchema.parse(response.locals.validatedParams);
+    await this.service.cancel(userId, analysisId);
+    response.status(202).json({ data: { analysisId, status: 'cancelled' } });
+  };
+
+  private async stream(
+    request: Request,
+    response: Response,
+    result: CreateAnalysisResult,
+    userId: string,
+  ): Promise<void> {
     const record = result.record;
-    const { writer, cancellation, cancelOnClose } = openSseStream(response);
+    const { writer, cancellation } = openSseStream(response);
+    this.service.registerController(record.id, cancellation);
 
     writer.send({
       event: 'meta',
       data: { analysisId: record.id, status: 'processing', createdAt: record.createdAt },
     });
-    if (response.destroyed) cancellation.abort(new Error('Client disconnected.'));
 
     const heartbeat = setInterval(() => writer.heartbeat(), 15_000);
     heartbeat.unref();
@@ -39,11 +62,11 @@ export class AnalysisController {
         sendFailureEvent(writer, record, request.requestId, error);
       }
     } finally {
+      this.service.unregisterController(record.id, cancellation);
       clearInterval(heartbeat);
-      response.removeListener('close', cancelOnClose);
       writer.close();
     }
-  };
+  }
 }
 
 function getIdempotencyKey(request: Parameters<RequestHandler>[0]): string | undefined {
@@ -59,16 +82,11 @@ function getIdempotencyKey(request: Parameters<RequestHandler>[0]): string | und
 function openSseStream(response: Response): {
   writer: SSEWriter;
   cancellation: AbortController;
-  cancelOnClose: () => void;
 } {
   const writer = new SSEWriter(response);
   const cancellation = new AbortController();
-  const cancelOnClose = () => {
-    if (!response.writableEnded) cancellation.abort(new Error('Client disconnected.'));
-  };
-  response.once('close', cancelOnClose);
   writer.start();
-  return { writer, cancellation, cancelOnClose };
+  return { writer, cancellation };
 }
 
 function createEventHandlers(writer: SSEWriter): AnalysisEvents {

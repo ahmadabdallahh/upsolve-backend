@@ -6,7 +6,7 @@ import type { AnalysisRepository, AnalysisRecord } from '../../modules/analysis/
 import { AnalysisController } from '../../modules/analysis/analysis.controller';
 import { AnalysisSectionRunner } from '../../modules/analysis/analysis.section-runner';
 import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
-import type { AnalysisInterpreter } from '../../modules/ai/ai.types';
+import type { AnalysisInterpreter, AnalysisSections } from '../../modules/ai/ai.types';
 import type { CodeforcesClient } from '../../modules/codeforces/codeforces.client';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
@@ -20,6 +20,14 @@ const record: AnalysisRecord = {
   startedAt: '2026-01-03T10:15:00.000Z',
   completedAt: null,
   createdAt: '2026-01-03T10:15:00.000Z',
+};
+
+const outputs: AnalysisSections = {
+  performance: { summary: 'There is not enough performance data.', observations: [] },
+  topics: { summary: 'There is not enough topic data.', insights: [] },
+  difficulty: { summary: 'There is not enough difficulty data.', insights: [] },
+  consistency: { summary: 'There is not enough consistency data.', observations: [] },
+  recommendations: { items: [] },
 };
 
 class TestResponse extends EventEmitter {
@@ -47,8 +55,96 @@ class TestResponse extends EventEmitter {
   }
 }
 
-describe('analysis SSE disconnect', () => {
-  it('aborts upstream processing and marks the record cancelled on stream closure', async () => {
+function makeClient(): CodeforcesClient {
+  return {
+    getUserInfo: jest.fn().mockResolvedValue({
+      handle: 'tourist',
+      rank: null,
+      maxRank: null,
+      rating: null,
+      maxRating: null,
+      contribution: null,
+      friendOfCount: null,
+      registrationTimeSeconds: null,
+    }),
+    getUserRating: jest.fn().mockResolvedValue([]),
+    getUserStatus: jest.fn().mockResolvedValue([]),
+  };
+}
+
+function makeInterpreter(): AnalysisInterpreter {
+  return {
+    async generateSection(section) {
+      return {
+        content: outputs[section],
+        provider: 'google-genai',
+        model: 'gemini-test',
+        promptVersion: '1.0.0',
+      };
+    },
+  };
+}
+
+function createRequest(): Request {
+  return {
+    auth: { userId },
+    body: { codeforcesUsername: 'tourist' },
+    requestId: 'test-request-id',
+    get: jest.fn().mockReturnValue(undefined),
+  } as unknown as Request;
+}
+
+describe('analysis durable jobs', () => {
+  it('continues after the SSE stream closes and persists completion', async () => {
+    let resolveProcessingStarted!: () => void;
+    const processingStarted = new Promise<void>((resolve) => { resolveProcessingStarted = resolve; });
+    let releaseCodeforces!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseCodeforces = resolve; });
+    const complete = jest.fn().mockResolvedValue('2026-01-03T10:16:00.000Z');
+    const repository: AnalysisRepository = {
+      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn(),
+      complete,
+      listOwned: jest.fn(),
+      findOwned: jest.fn(),
+      deleteOwned: jest.fn(),
+    };
+    const codeforces = makeClient();
+    codeforces.getUserInfo = jest.fn(async () => {
+      resolveProcessingStarted();
+      await gate;
+      return {
+        handle: 'tourist',
+        rank: null,
+        maxRank: null,
+        rating: null,
+        maxRating: null,
+        contribution: null,
+        friendOfCount: null,
+        registrationTimeSeconds: null,
+      };
+    });
+    const service = new AnalysisService(repository, new AnalysisPipeline(
+      codeforces,
+      new DeterministicAnalysisEngine(),
+      new AnalysisSectionRunner(makeInterpreter()),
+    ));
+    const controller = new AnalysisController(service);
+    const response = new TestResponse();
+    const completion = controller.create(createRequest(), response as unknown as Response, jest.fn());
+
+    await processingStarted;
+    response.destroyed = true;
+    response.emit('close');
+    releaseCodeforces();
+    await completion;
+
+    expect(repository.markCancelled).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts in-flight processing when explicitly cancelled', async () => {
     let resolveProcessingStarted!: () => void;
     const processingStarted = new Promise<void>((resolve) => { resolveProcessingStarted = resolve; });
     let resolveCancellationPersisted!: () => void;
@@ -60,8 +156,9 @@ describe('analysis SSE disconnect', () => {
       markFailed: jest.fn(),
       complete: jest.fn(),
       listOwned: jest.fn(),
-      findOwned: jest.fn(),
+      findOwned: jest.fn().mockResolvedValue(record),
       deleteOwned: jest.fn(),
+      cancelActive: jest.fn().mockResolvedValue('cancelled'),
     };
     const codeforces: CodeforcesClient = {
       getUserInfo: jest.fn((_handle, signal) => new Promise((_resolve, reject) => {
@@ -71,30 +168,22 @@ describe('analysis SSE disconnect', () => {
       getUserRating: jest.fn().mockResolvedValue([]),
       getUserStatus: jest.fn().mockResolvedValue([]),
     };
-    const interpreter: AnalysisInterpreter = { generateSection: jest.fn() };
     const service = new AnalysisService(repository, new AnalysisPipeline(
       codeforces,
       new DeterministicAnalysisEngine(),
-      new AnalysisSectionRunner(interpreter),
+      new AnalysisSectionRunner({ generateSection: jest.fn() }),
     ));
     const controller = new AnalysisController(service);
-    const request = {
-      auth: { userId },
-      body: { codeforcesUsername: 'tourist' },
-      requestId: 'test-request-id',
-      get: jest.fn().mockReturnValue(undefined),
-    } as unknown as Request;
     const response = new TestResponse();
-    const completion = controller.create(request, response as unknown as Response, jest.fn());
+    const completion = controller.create(createRequest(), response as unknown as Response, jest.fn());
 
     await processingStarted;
-    response.destroyed = true;
-    response.emit('close');
+    await service.cancel(userId, record.id);
     await cancellationPersisted;
     await completion;
 
+    expect(repository.cancelActive).toHaveBeenCalledWith(record.id, userId);
     expect(markCancelled).toHaveBeenCalledWith(record.id, userId);
-    expect(response.chunks.join('')).toContain('event: meta');
     expect(response.chunks.join('')).not.toContain('event: complete');
   });
 });

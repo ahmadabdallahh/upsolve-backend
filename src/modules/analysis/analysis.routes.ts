@@ -4,17 +4,21 @@ import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.midd
 import { validateBody, validateParams, validateQuery } from '../../middlewares/validate.middleware';
 import { AnalysisController } from './analysis.controller';
 import type { AnalysisService } from './analysis.service';
-import { AnalysisHistoryController } from './analysis-history.controller';
+import { AnalysisHistoryController, AnalysisShareController } from './analysis-history.controller';
 import type { AnalysisHistoryService } from './analysis-history.service';
+import type { AnalysisShareService } from './analysis-share.service';
 import {
   analysisIdParamsSchema,
   createAnalysisSchema,
+  exportQuerySchema,
   listAnalysesQuerySchema,
+  shareTokenParamsSchema,
 } from './analysis.validation';
 
 export function createAnalysisRouter(
   service: AnalysisService,
   historyService?: AnalysisHistoryService,
+  shareService?: AnalysisShareService,
 ): Router {
   const router = Router();
   const controller = new AnalysisController(service);
@@ -36,11 +40,40 @@ export function createAnalysisRouter(
       history.list,
     );
     router.get(
+      '/:analysisId/status',
+      authenticate,
+      ...endpointRateLimiters['analysis-read'],
+      validateParams(analysisIdParamsSchema),
+      history.status,
+    );
+    router.get(
+      '/:analysisId/export',
+      authenticate,
+      ...endpointRateLimiters['analysis-read'],
+      validateParams(analysisIdParamsSchema),
+      validateQuery(exportQuerySchema),
+      history.exportReport,
+    );
+    router.get(
       '/:analysisId/visualizations',
       authenticate,
       ...endpointRateLimiters['analysis-read'],
       validateParams(analysisIdParamsSchema),
       history.visualizations,
+    );
+    router.post(
+      '/:analysisId/retry',
+      authenticate,
+      ...endpointRateLimiters['analysis-write'],
+      validateParams(analysisIdParamsSchema),
+      controller.retry,
+    );
+    router.post(
+      '/:analysisId/cancel',
+      authenticate,
+      ...endpointRateLimiters['analysis-write'],
+      validateParams(analysisIdParamsSchema),
+      controller.cancel,
     );
     router.get(
       '/:analysisId',
@@ -56,6 +89,35 @@ export function createAnalysisRouter(
       validateParams(analysisIdParamsSchema),
       history.delete,
     );
+    if (shareService) {
+      const share = new AnalysisShareController(shareService);
+      router.post(
+        '/:analysisId/share',
+        authenticate,
+        ...endpointRateLimiters['analysis-write'],
+        validateParams(analysisIdParamsSchema),
+        share.create,
+      );
+      router.delete(
+        '/:analysisId/share',
+        authenticate,
+        ...endpointRateLimiters['analysis-write'],
+        validateParams(analysisIdParamsSchema),
+        share.revoke,
+      );
+    }
   }
+  return router;
+}
+
+export function createSharedAnalysisRouter(shareService: AnalysisShareService): Router {
+  const router = Router();
+  const controller = new AnalysisShareController(shareService);
+  router.get(
+    '/:token',
+    ...endpointRateLimiters['analysis-read'],
+    validateParams(shareTokenParamsSchema),
+    controller.getPublic,
+  );
   return router;
 }
