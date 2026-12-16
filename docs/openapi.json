@@ -1,1010 +1,1042 @@
 {
-  "openapi": "3.0.3",
-  "info": {
-    "title": "Codeforces AI Analyzer API",
-    "version": "1.1.0",
-    "description": "Backend API contract. All /api/v1 routes use JSON envelopes; analysis creation and retry stream SSE."
-  },
-  "servers": [
-    {
-      "url": "http://localhost:8000"
-    }
-  ],
-  "tags": [
-    {
-      "name": "auth"
+    "openapi": "3.0.3",
+    "info": {
+        "title": "UpSolve AI Analyzer API",
+        "version": "1.1.0",
+        "description": "Backend API contract. All /api/v1 routes use JSON envelopes; analysis creation and retry stream SSE."
     },
-    {
-      "name": "users"
-    },
-    {
-      "name": "analysis"
-    },
-    {
-      "name": "ops"
-    }
-  ],
-  "components": {
-    "securitySchemes": {
-      "sessionCookie": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "cfai.sid"
-      }
-    },
-    "parameters": {
-      "analysisId": {
-        "name": "analysisId",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string",
-          "format": "uuid"
+    "servers": [
+        {
+            "url": "http://localhost:8000"
         }
-      },
-      "shareToken": {
-        "name": "token",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string"
+    ],
+    "tags": [
+        {
+            "name": "auth"
+        },
+        {
+            "name": "users"
+        },
+        {
+            "name": "analysis"
+        },
+        {
+            "name": "ops"
         }
-      },
-      "csrf": {
-        "name": "X-CSRF-Token",
-        "in": "header",
-        "required": true,
-        "schema": {
-          "type": "string"
-        }
-      }
-    },
-    "schemas": {
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              },
-              "details": {}
+    ],
+    "components": {
+        "securitySchemes": {
+            "sessionCookie": {
+                "type": "apiKey",
+                "in": "cookie",
+                "name": "cfai.sid"
             }
-          }
-        }
-      },
-      "User": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "username": {
-            "type": "string"
-          },
-          "email": {
-            "type": "string",
-            "format": "email"
-          },
-          "codeforcesHandle": {
-            "type": "string",
-            "nullable": true
-          },
-          "isVerified": {
-            "type": "boolean"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "Analysis": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "codeforcesUsername": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "processing",
-              "completed",
-              "failed",
-              "cancelled"
-            ]
-          },
-          "errorCode": {
-            "type": "string",
-            "nullable": true
-          },
-          "startedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "completedAt": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "fullContent": {
-            "type": "object",
-            "nullable": true
-          }
-        }
-      }
-    }
-  },
-  "paths": {
-    "/healthz": {
-      "get": {
-        "tags": [
-          "ops"
-        ],
-        "summary": "Liveness probe",
-        "responses": {
-          "200": {
-            "description": "ok"
-          }
-        }
-      }
-    },
-    "/readyz": {
-      "get": {
-        "tags": [
-          "ops"
-        ],
-        "summary": "Readiness probe (checks PostgreSQL)",
-        "responses": {
-          "200": {
-            "description": "ready"
-          },
-          "503": {
-            "description": "not ready"
-          }
-        }
-      }
-    },
-    "/metrics": {
-      "get": {
-        "tags": [
-          "ops"
-        ],
-        "summary": "Prometheus text metrics",
-        "responses": {
-          "200": {
-            "description": "metrics",
-            "content": {
-              "text/plain": {
+        },
+        "parameters": {
+            "analysisId": {
+                "name": "analysisId",
+                "in": "path",
+                "required": true,
                 "schema": {
-                  "type": "string"
+                    "type": "string",
+                    "format": "uuid"
                 }
-              }
+            },
+            "shareToken": {
+                "name": "token",
+                "in": "path",
+                "required": true,
+                "schema": {
+                    "type": "string"
+                }
+            },
+            "csrf": {
+                "name": "X-CSRF-Token",
+                "in": "header",
+                "required": true,
+                "schema": {
+                    "type": "string"
+                }
             }
-          }
-        }
-      }
-    },
-    "/api/v1/auth/csrf": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Get session-bound CSRF token",
-        "responses": {
-          "200": {
-            "description": "token"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/signup": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Create unverified local account",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "accepted"
-          },
-          "422": {
-            "description": "validation error"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/email-verifications/confirm": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Confirm initial email",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "verified"
-          },
-          "422": {
-            "description": "invalid code"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/email-verifications/resend": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Resend verification (60s cooldown)",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "accepted"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/login": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Login local account",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "logged in"
-          },
-          "401": {
-            "description": "invalid credentials"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/logout": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Logout",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "logged out"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/password/forgot": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Request password reset",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "accepted"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/password/reset": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Reset password and revoke sessions",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "reset"
-          },
-          "422": {
-            "description": "invalid token"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/google": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Start Google login",
-        "responses": {
-          "302": {
-            "description": "redirect"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/google/callback": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Google OAuth callback",
-        "responses": {
-          "302": {
-            "description": "redirect"
-          }
-        }
-      }
-    },
-    "/api/v1/auth/google/link": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Start Google account link",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "302": {
-            "description": "redirect"
-          },
-          "409": {
-            "description": "already linked"
-          }
-        }
-      }
-    },
-    "/api/v1/users/me": {
-      "get": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Get profile",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "profile"
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Update username and/or saved Codeforces handle",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "updated"
-          },
-          "409": {
-            "description": "username conflict"
-          },
-          "422": {
-            "description": "validation error"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Hard delete account, revoke sessions (strict re-auth)",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
+        },
+        "schemas": {
+            "Error": {
                 "type": "object",
                 "properties": {
-                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent Google login."}
+                    "error": {
+                        "type": "object",
+                        "properties": {
+                            "code": {
+                                "type": "string"
+                            },
+                            "message": {
+                                "type": "string"
+                            },
+                            "details": {}
+                        }
+                    }
                 }
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "deleted"
-          },
-          "403": {
-            "description": "reauth required"
-          }
-        }
-      }
-    },
-    "/api/v1/users/me/email": {
-      "post": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Request email change after strict re-auth; verifies new address, keeps old login active",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
+            },
+            "User": {
                 "type": "object",
-                "required": ["email"],
                 "properties": {
-                  "email": {"type": "string", "format": "email"},
-                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."}
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "codeforcesHandle": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "isVerified": {
+                        "type": "boolean"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
                 }
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "accepted (60-second email-change cooldown applies)"
-          },
-          "403": {
-            "description": "EMAIL_VERIFICATION_REQUIRED, REAUTH_REQUIRED, or INVALID_CURRENT_PASSWORD"
-          },
-          "404": {
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "description": "EMAIL_UNCHANGED or EMAIL_IN_USE"
-          }
-        }
-      }
-    },
-    "/api/v1/users/me/email/confirm": {
-      "post": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Confirm new email after strict re-auth and notify old address",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
+            },
+            "Analysis": {
                 "type": "object",
-                "required": ["code"],
                 "properties": {
-                  "code": {"type": "string", "pattern": "^\\d{6}$"},
-                  "password": {"type": "string", "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."}
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "codeforcesUsername": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "processing",
+                            "completed",
+                            "failed",
+                            "cancelled"
+                        ]
+                    },
+                    "errorCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "startedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "completedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "fullContent": {
+                        "type": "object",
+                        "nullable": true
+                    }
                 }
-              }
             }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "changed"
-          },
-          "403": {
-            "description": "REAUTH_REQUIRED or INVALID_CURRENT_PASSWORD"
-          },
-          "404": {
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "description": "EMAIL_IN_USE"
-          },
-          "422": {
-            "description": "INVALID_VERIFICATION_CODE"
-          }
         }
-      }
     },
-    "/api/v1/users/me/password": {
-      "post": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Change password (current required) or set password for Google-only account",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["newPassword"],
-                "properties": {
-                  "currentPassword": {"type": "string", "description": "Required for local accounts."},
-                  "newPassword": {"type": "string", "minLength": 12, "maxLength": 72}
+    "paths": {
+        "/healthz": {
+            "get": {
+                "tags": [
+                    "ops"
+                ],
+                "summary": "Liveness probe",
+                "responses": {
+                    "200": {
+                        "description": "ok"
+                    }
                 }
-              }
             }
-          }
         },
-        "responses": {
-          "204": {
-            "description": "changed"
-          },
-          "403": {
-            "description": "reauth required or wrong password"
-          }
-        }
-      }
-    },
-    "/api/v1/users/me/oauth-accounts": {
-      "get": {
-        "tags": [
-          "users"
-        ],
-        "summary": "List linked OAuth accounts",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "accounts"
-          }
-        }
-      }
-    },
-    "/api/v1/users/me/oauth-accounts/google": {
-      "delete": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Unlink Google (requires local password)",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["password"],
-                "properties": {
-                  "password": {"type": "string"}
+        "/readyz": {
+            "get": {
+                "tags": [
+                    "ops"
+                ],
+                "summary": "Readiness probe (checks PostgreSQL)",
+                "responses": {
+                    "200": {
+                        "description": "ready"
+                    },
+                    "503": {
+                        "description": "not ready"
+                    }
                 }
-              }
             }
-          }
         },
-        "responses": {
-          "204": {
-            "description": "unlinked"
-          },
-          "409": {
-            "description": "local password required"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Create analysis (defaults to saved handle) and stream SSE",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/event-stream"
-          },
-          "403": {
-            "description": "email verification required"
-          },
-          "409": {
-            "description": "idempotency conflict"
-          },
-          "422": {
-            "description": "validation error"
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "List own analyses",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "history"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}": {
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Get own analysis",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "analysis"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Delete own analysis",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "deleted"
-          },
-          "409": {
-            "description": "in progress"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/status": {
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Poll analysis status",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "status"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/cancel": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Explicitly cancel pending/processing analysis",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "cancelled"
-          },
-          "409": {
-            "description": "not active"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/retry": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Retry failed/cancelled analysis as new linked analysis (SSE)",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/event-stream"
-          },
-          "409": {
-            "description": "not retryable"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/export": {
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Export completed report as markdown or csv",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "name": "format",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "markdown",
-                "csv"
-              ],
-              "default": "markdown"
+        "/metrics": {
+            "get": {
+                "tags": [
+                    "ops"
+                ],
+                "summary": "Prometheus text metrics",
+                "responses": {
+                    "200": {
+                        "description": "metrics",
+                        "content": {
+                            "text/plain": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
             }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "file"
-          },
-          "409": {
-            "description": "not completed"
-          }
+        },
+        "/api/v1/auth/csrf": {
+            "get": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Get session-bound CSRF token",
+                "responses": {
+                    "200": {
+                        "description": "token"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/signup": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Create unverified local account",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "accepted"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/email-verifications/confirm": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Confirm initial email",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "verified"
+                    },
+                    "422": {
+                        "description": "invalid code"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/email-verifications/resend": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Resend verification (60s cooldown)",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "accepted"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/login": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Login local account",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "logged in"
+                    },
+                    "401": {
+                        "description": "invalid credentials"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/logout": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Logout",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "logged out"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/password/forgot": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Request password reset",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "accepted"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/password/reset": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Reset password and revoke sessions",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "reset"
+                    },
+                    "422": {
+                        "description": "invalid token"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/google": {
+            "get": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Start Google login",
+                "responses": {
+                    "302": {
+                        "description": "redirect"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/google/callback": {
+            "get": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Google OAuth callback",
+                "responses": {
+                    "302": {
+                        "description": "redirect"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/google/link": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Start Google account link",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "redirect"
+                    },
+                    "409": {
+                        "description": "already linked"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Get profile",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "profile"
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Update username and/or saved Codeforces handle",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "updated"
+                    },
+                    "409": {
+                        "description": "username conflict"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Hard delete account, revoke sessions (strict re-auth)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "password": {
+                                        "type": "string",
+                                        "description": "Required for local accounts; Google-only accounts need a recent Google login."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "deleted"
+                    },
+                    "403": {
+                        "description": "reauth required"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/email": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Request email change after strict re-auth; verifies new address, keeps old login active",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "email"
+                                ],
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "accepted (60-second email-change cooldown applies)"
+                    },
+                    "403": {
+                        "description": "EMAIL_VERIFICATION_REQUIRED, REAUTH_REQUIRED, or INVALID_CURRENT_PASSWORD"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "EMAIL_UNCHANGED or EMAIL_IN_USE"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/email/confirm": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Confirm new email after strict re-auth and notify old address",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "code"
+                                ],
+                                "properties": {
+                                    "code": {
+                                        "type": "string",
+                                        "pattern": "^\\d{6}$"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "description": "Required for local accounts; Google-only accounts need a recent (15 minute) Google login."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "changed"
+                    },
+                    "403": {
+                        "description": "REAUTH_REQUIRED or INVALID_CURRENT_PASSWORD"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "EMAIL_IN_USE"
+                    },
+                    "422": {
+                        "description": "INVALID_VERIFICATION_CODE"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/password": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Change password (current required) or set password for Google-only account",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "newPassword"
+                                ],
+                                "properties": {
+                                    "currentPassword": {
+                                        "type": "string",
+                                        "description": "Required for local accounts."
+                                    },
+                                    "newPassword": {
+                                        "type": "string",
+                                        "minLength": 12,
+                                        "maxLength": 72
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "changed"
+                    },
+                    "403": {
+                        "description": "reauth required or wrong password"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/oauth-accounts": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "List linked OAuth accounts",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "accounts"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/oauth-accounts/google": {
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Unlink Google (requires local password)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "password"
+                                ],
+                                "properties": {
+                                    "password": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "unlinked"
+                    },
+                    "409": {
+                        "description": "local password required"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses": {
+            "post": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Create analysis (defaults to saved handle) and stream SSE",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "text/event-stream"
+                    },
+                    "403": {
+                        "description": "email verification required"
+                    },
+                    "409": {
+                        "description": "idempotency conflict"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            },
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "List own analyses",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "history"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Get own analysis",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "analysis"
+                    },
+                    "404": {
+                        "description": "not found"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Delete own analysis",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "deleted"
+                    },
+                    "409": {
+                        "description": "in progress"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/status": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Poll analysis status",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "status"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/cancel": {
+            "post": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Explicitly cancel pending/processing analysis",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "cancelled"
+                    },
+                    "409": {
+                        "description": "not active"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/retry": {
+            "post": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Retry failed/cancelled analysis as new linked analysis (SSE)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "text/event-stream"
+                    },
+                    "409": {
+                        "description": "not retryable"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/export": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Export completed report as markdown or csv",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "markdown",
+                                "csv"
+                            ],
+                            "default": "markdown"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "file"
+                    },
+                    "409": {
+                        "description": "not completed"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/visualizations": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Chart-ready series",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "series"
+                    },
+                    "409": {
+                        "description": "not completed"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/{analysisId}/share": {
+            "post": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Create/retrieve revocable share link",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "token and path"
+                    },
+                    "409": {
+                        "description": "not completed"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Revoke share link",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "revoked"
+                    }
+                }
+            }
+        },
+        "/api/v1/shared/{token}": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Public read-only completed report",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/shareToken"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "shared analysis"
+                    },
+                    "404": {
+                        "description": "not found"
+                    }
+                }
+            }
         }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/visualizations": {
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Chart-ready series",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "series"
-          },
-          "409": {
-            "description": "not completed"
-          }
-        }
-      }
-    },
-    "/api/v1/analyses/{analysisId}/share": {
-      "post": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Create/retrieve revocable share link",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "token and path"
-          },
-          "409": {
-            "description": "not completed"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Revoke share link",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/analysisId"
-          },
-          {
-            "$ref": "#/components/parameters/csrf"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "revoked"
-          }
-        }
-      }
-    },
-    "/api/v1/shared/{token}": {
-      "get": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "Public read-only completed report",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/shareToken"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "shared analysis"
-          },
-          "404": {
-            "description": "not found"
-          }
-        }
-      }
     }
-  }
 }
