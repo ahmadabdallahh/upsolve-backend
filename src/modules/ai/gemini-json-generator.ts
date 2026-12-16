@@ -2,13 +2,15 @@ import type { GoogleGenAI, Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
 import type { GeminiJsonGenerator } from './ai.types';
 import type { GeminiBudget } from './gemini-budget';
+import type { AiReportProvider } from './model-catalog';
 import { ANALYSIS_SYSTEM_INSTRUCTION } from './section-prompts';
 
 export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
   constructor(
     private readonly client: Pick<GoogleGenAI, 'models'>,
     private readonly configuredModel: string,
-    private readonly budget: GeminiBudget,
+    private readonly budget?: GeminiBudget,
+    readonly provider: AiReportProvider = 'google-genai',
   ) {}
 
   async generateJson(
@@ -49,7 +51,7 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
   }
 
   private async assertBudget(): Promise<void> {
-    if (!await this.budget.consume()) {
+    if (this.budget && !await this.budget.consume()) {
       throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
     }
   }

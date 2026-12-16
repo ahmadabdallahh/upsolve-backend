@@ -1,5 +1,6 @@
 import type { DeterministicAnalysis } from '../analysis/engine/analysis.types';
 import type { z } from 'zod';
+import type { AiReportProvider } from './model-catalog';
 import type { AnalysisSectionName, outputSchemas } from './section-schemas';
 
 export interface SectionInputs {
@@ -23,7 +24,7 @@ export type SectionOutput<K extends AnalysisSectionName> =
 
 export interface GeneratedSection<K extends AnalysisSectionName> {
   content: SectionOutput<K>;
-  provider: 'google-genai';
+  provider: AiReportProvider;
   model: string;
   promptVersion: '1.0.0';
 }
@@ -37,6 +38,7 @@ export interface AnalysisInterpreter {
 }
 
 export interface GeminiJsonGenerator {
+  readonly provider?: AiReportProvider;
   generateJson(
     prompt: string,
     schema: import('@google/genai').Schema,

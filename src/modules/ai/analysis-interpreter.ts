@@ -57,7 +57,7 @@ export class GeminiAnalysisInterpreter implements AnalysisInterpreter {
         assertReferences(section, content, input);
         return {
           content,
-          provider: 'google-genai',
+          provider: this.generator.provider ?? 'google-genai',
           model: response.model,
           promptVersion: PROMPT_VERSION,
         };
