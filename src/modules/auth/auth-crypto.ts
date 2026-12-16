@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 
-export type VerificationPurpose = 'email_verification' | 'password_reset';
+export type VerificationPurpose = 'email_verification' | 'password_reset' | 'email_change';
 
 export function generateVerificationCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, '0');

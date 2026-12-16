@@ -12,6 +12,7 @@ const user: UserAccount = {
   id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac',
   username: 'coder_17',
   email: 'coder@example.com',
+  codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
 };

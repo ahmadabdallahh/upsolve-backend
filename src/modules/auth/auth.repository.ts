@@ -25,7 +25,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
           const result = await client.query<UserRow>(
             `INSERT INTO users (id, username, email, password_hash, is_verified)
              VALUES ($1, $2, $3, $4, false)
-             RETURNING id, username, email, is_verified, created_at`,
+             RETURNING id, username, email, codeforces_handle, is_verified, created_at`,
             [input.id, input.username, input.email, input.passwordHash],
           );
           const user = result.rows[0];
@@ -47,7 +47,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
   async findByIdentifier(identifier: string): Promise<AuthAccount | null> {
     return withDatabaseError('auth_account_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT id, username, email, is_verified, created_at, password_hash
+        `SELECT id, username, email, codeforces_handle, is_verified, created_at, password_hash
          FROM users
          WHERE username = $1 OR email = $1
          LIMIT 1`,

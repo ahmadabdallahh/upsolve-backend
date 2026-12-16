@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import { safeEqual } from '../../utils/safe-equal';
+import type { VerificationPurpose } from './auth-crypto';
 import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand } from './auth.types';
 
 interface VerificationRow {
@@ -12,30 +13,79 @@ interface VerificationRow {
   attempts: number;
 }
 
+export interface ConfirmEmailChangeInput {
+  userId: string;
+  codeHash: string;
+}
+
+export interface ConfirmedEmailChange {
+  oldEmail: string;
+  newEmail: string;
+}
+
 export class VerificationRepository {
   constructor(private readonly pool: Pool) {}
 
   issue(input: IssueVerificationInput): Promise<boolean> {
     return withDatabaseError('verification_issue', () =>
       inTransaction(this.pool, async (client) => {
-        const verified = input.purpose === 'password_reset' ? null : false;
-        const account = await client.query<{ id: string }>(
-          'SELECT id FROM users WHERE id = $1 AND email = $2 AND ($3::boolean IS NULL OR is_verified = $3) FOR UPDATE',
-          [input.userId, input.email, verified],
+        if (input.purpose === 'email_change') {
+          const pending = await client.query<{ id: string }>(
+            `SELECT id FROM users
+             WHERE id = $1 AND pending_email = $2 AND is_verified = true
+             FOR UPDATE`,
+            [input.userId, input.email],
+          );
+          if (!pending.rows[0]) return false;
+        } else {
+          const verified = input.purpose === 'password_reset' ? null : false;
+          const account = await client.query<{ id: string }>(
+            'SELECT id FROM users WHERE id = $1 AND email = $2 AND ($3::boolean IS NULL OR is_verified = $3) FOR UPDATE',
+            [input.userId, input.email, verified],
+          );
+          if (!account.rows[0]) return false;
+        }
+        const recentlyIssued = await client.query(
+          `SELECT 1 FROM email_verifications
+           WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL
+             AND created_at > now() - interval '60 seconds'
+           LIMIT 1`,
+          [input.userId, input.purpose],
         );
-        const userId = account.rows[0]?.id;
-        if (!userId) return false;
+        if (recentlyIssued.rows[0]) return false;
         await client.query(
           `UPDATE email_verifications SET consumed_at = now()
            WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
-          [userId, input.purpose],
+          [input.userId, input.purpose],
         );
         await client.query(
           `INSERT INTO email_verifications (user_id, code_hash, purpose, expires_at)
            VALUES ($1, $2, $3, $4)`,
-          [userId, input.codeHash, input.purpose, input.expiresAt],
+          [input.userId, input.codeHash, input.purpose, input.expiresAt],
         );
         return true;
+      }));
+  }
+
+  confirmEmailChange(input: ConfirmEmailChangeInput): Promise<ConfirmedEmailChange | null> {
+    return withDatabaseError('email_change_confirm', () =>
+      inTransaction(this.pool, async (client) => {
+        const pending = await client.query<{ pending_email: string | null; email: string }>(
+          'SELECT pending_email, email FROM users WHERE id = $1 FOR UPDATE',
+          [input.userId],
+        );
+        const row = pending.rows[0];
+        if (!row?.pending_email) return null;
+        const record = await this.verify(client, row.pending_email, input.userId, 'email_change', input.codeHash);
+        if (!record) return null;
+        await client.query(
+          `UPDATE users
+           SET email = pending_email, pending_email = NULL, is_verified = true, updated_at = now()
+           WHERE id = $1`,
+          [input.userId],
+        );
+        await this.consume(client, record.id);
+        return { oldEmail: row.email, newEmail: row.pending_email };
       }));
   }
 
@@ -69,7 +119,7 @@ export class VerificationRepository {
     client: PoolClient,
     email: string,
     userId: string,
-    purpose: 'email_verification' | 'password_reset',
+    purpose: VerificationPurpose,
     codeHash: string,
   ): Promise<VerificationRow | null> {
     const record = await this.findLatest(client, email, userId, purpose);
@@ -89,13 +139,14 @@ export class VerificationRepository {
     client: PoolClient,
     email: string,
     userId: string,
-    purpose: 'email_verification' | 'password_reset',
+    purpose: VerificationPurpose,
   ): Promise<VerificationRow | null> {
+    const emailColumn = purpose === 'email_change' ? 'u.pending_email' : 'u.email';
     return client.query<VerificationRow>(
       `SELECT ev.id, ev.user_id, ev.code_hash, ev.expires_at, ev.attempts
        FROM email_verifications ev
        JOIN users u ON u.id = ev.user_id
-       WHERE u.email = $1 AND u.id = $2 AND ev.purpose = $3 AND ev.consumed_at IS NULL
+       WHERE ${emailColumn} = $1 AND u.id = $2 AND ev.purpose = $3 AND ev.consumed_at IS NULL
        ORDER BY ev.created_at DESC
        LIMIT 1
        FOR UPDATE OF ev`,

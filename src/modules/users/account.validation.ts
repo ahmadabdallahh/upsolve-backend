@@ -1,0 +1,32 @@
+import { z } from 'zod';
+import { usernameSchema } from '../../utils/username.schema';
+
+const emailSchema = z.string().trim().email().max(254).transform((email) => email.toLowerCase());
+const passwordSchema = z.string().superRefine((password, context) => {
+  const bytes = Buffer.byteLength(password, 'utf8');
+  if (bytes < 12 || bytes > 72) {
+    context.addIssue({ code: 'custom', message: 'Password must be between 12 and 72 UTF-8 bytes.' });
+  }
+});
+const currentPasswordSchema = z.string().min(1).superRefine((password, context) => {
+  if (Buffer.byteLength(password, 'utf8') > 72) {
+    context.addIssue({ code: 'custom', message: 'Password must not exceed 72 UTF-8 bytes.' });
+  }
+});
+
+export const requestEmailChangeSchema = z.strictObject({ email: emailSchema });
+
+export const confirmEmailChangeSchema = z.strictObject({
+  code: z.string().regex(/^\d{6}$/),
+});
+
+export const changePasswordSchema = z.strictObject({
+  currentPassword: currentPasswordSchema.optional(),
+  newPassword: passwordSchema,
+});
+
+export const reauthPasswordSchema = z.strictObject({
+  password: currentPasswordSchema.optional(),
+}).optional();
+
+export const usernameOnlySchema = z.strictObject({ username: usernameSchema });

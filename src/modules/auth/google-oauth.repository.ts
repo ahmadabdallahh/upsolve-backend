@@ -12,7 +12,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
   findUserByGoogleSubject(subject: string): Promise<UserAccount | null> {
     return withDatabaseError('google_account_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT u.id, u.username, u.email, u.is_verified, u.created_at
+        `SELECT u.id, u.username, u.email, u.codeforces_handle, u.is_verified, u.created_at
          FROM oauth_accounts oa
          JOIN users u ON u.id = oa.user_id
          WHERE oa.provider = 'google' AND oa.provider_subject = $1`,
@@ -49,7 +49,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
           const result = await client.query<UserRow>(
             `INSERT INTO users (id, username, email, password_hash, is_verified)
              VALUES ($1, $2, $3, NULL, true)
-             RETURNING id, username, email, is_verified, created_at`,
+             RETURNING id, username, email, codeforces_handle, is_verified, created_at`,
             [input.id, input.username, input.email],
           );
           const user = result.rows[0];
@@ -87,7 +87,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
   }
 
   private findUser(column: 'id' | 'email', value: string): Promise<UserAccount | null> {
-    const query = `SELECT id, username, email, is_verified, created_at FROM users WHERE ${column} = $1 LIMIT 1`;
+    const query = `SELECT id, username, email, codeforces_handle, is_verified, created_at FROM users WHERE ${column} = $1 LIMIT 1`;
     return withDatabaseError(`google_user_${column}_lookup`, async () => {
       const result = await this.pool.query<UserRow>(query, [value]);
       return result.rows[0] ? toUserAccount(result.rows[0]) : null;

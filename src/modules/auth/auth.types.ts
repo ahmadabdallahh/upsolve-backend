@@ -6,6 +6,7 @@ export interface UserAccount {
   id: string;
   username: string;
   email: string;
+  codeforcesHandle: string | null;
   isVerified: boolean;
   createdAt: string;
 }

@@ -11,7 +11,7 @@ export class UsersController {
   };
 
   readonly updateProfile: RequestHandler = async (request, response) => {
-    const user = await this.service.updateUsername(getUserId(request), request.body.username);
+    const user = await this.service.updateProfile(getUserId(request), request.body);
     response.status(200).json({ data: { user } });
   };
 }

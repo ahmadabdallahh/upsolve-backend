@@ -13,6 +13,7 @@ const user: UserAccount = {
   id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac',
   username: 'coder_17',
   email: 'coder@example.com',
+  codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
@@ -24,7 +25,10 @@ describe('user profile routes', () => {
   beforeAll(async () => {
     repository = {
       findById: jest.fn().mockResolvedValue(user),
-      updateUsername: jest.fn().mockImplementation(async (_userId, username) => ({ ...user, username })),
+      updateProfile: jest.fn().mockImplementation(async (_userId, input) => ({
+        ...user,
+        ...input,
+      })),
     };
     app = express();
     app.use(express.json());
@@ -61,7 +65,7 @@ describe('user profile routes', () => {
       .set('X-CSRF-Token', csrfToken)
       .send({ username: 'changed_name', userId: 'untrusted-user-id' });
     expect(invalidUpdate.status).toBe(422);
-    expect(repository.updateUsername).not.toHaveBeenCalled();
+    expect(repository.updateProfile).not.toHaveBeenCalled();
 
     const update = await client
       .patch('/users/me')
@@ -69,6 +73,6 @@ describe('user profile routes', () => {
       .set('X-CSRF-Token', csrfToken)
       .send({ username: ' New_Name ' });
     expect(update.status).toBe(200);
-    expect(repository.updateUsername).toHaveBeenCalledWith(user.id, 'new_name');
+    expect(repository.updateProfile).toHaveBeenCalledWith(user.id, { username: 'new_name' });
   });
 });
