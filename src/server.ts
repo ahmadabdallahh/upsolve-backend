@@ -11,6 +11,8 @@ import { bcryptPasswordHasher } from './modules/auth/bcrypt-password-hasher';
 import { createGoogleOAuthClient } from './modules/auth/google-oauth.client';
 import { PostgresGoogleOAuthRepository } from './modules/auth/google-oauth.repository';
 import { GoogleOAuthService } from './modules/auth/google-oauth.service';
+import { PostgresAccountRepository } from './modules/users/account.repository';
+import { AccountService } from './modules/users/account.service';
 import { PostgresUserRepository } from './modules/users/users.repository';
 import { UsersService } from './modules/users/users.service';
 import { createUsersRouter } from './modules/users/users.routes';
@@ -21,17 +23,21 @@ import { AnalysisService } from './modules/analysis/analysis.service';
 import { AnalysisPipeline } from './modules/analysis/analysis.pipeline';
 import { AnalysisSectionRunner } from './modules/analysis/analysis.section-runner';
 import { AnalysisHistoryService } from './modules/analysis/analysis-history.service';
-import { createAnalysisRouter } from './modules/analysis/analysis.routes';
+import { AnalysisShareService } from './modules/analysis/analysis-share.service';
+import { PostgresAnalysisShareRepository } from './modules/analysis/analysis-share.repository';
+import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/analysis/analysis.routes';
 import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
-import { MailService } from './modules/mail/mail.service';
+import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail.service';
+import { runCleanup } from './modules/ops/cleanup';
 import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
 
+const outboxMailer = new OutboxMailService(pool);
 const authService = new AuthService(
   new PostgresAuthRepository(pool),
-  new MailService(mailer, mailFrom),
+  outboxMailer,
   bcryptPasswordHasher,
   {
     hmacSecret: env.TOKEN_HMAC_SECRET,
@@ -48,16 +54,26 @@ const googleOAuthService = new GoogleOAuthService(
   { clientId: env.GOOGLE_OAUTH_CLIENT_ID },
 );
 const usersService = new UsersService(new PostgresUserRepository(pool));
+const accountService = new AccountService(
+  new PostgresAccountRepository(pool),
+  outboxMailer,
+  bcryptPasswordHasher,
+  { hmacSecret: env.TOKEN_HMAC_SECRET, bcryptRounds: env.BCRYPT_ROUNDS },
+);
 const analysisRepository = new PostgresAnalysisRepository(pool);
 const analysisPipeline = new AnalysisPipeline(
   new CodeforcesHttpClient(),
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
-    new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL),
+    new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, env.GEMINI_DAILY_REQUEST_BUDGET),
   )),
 );
-const analysisService = new AnalysisService(analysisRepository, analysisPipeline);
+const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer);
 const analysisHistoryService = new AnalysisHistoryService(analysisRepository);
+const analysisShareService = new AnalysisShareService(
+  analysisRepository,
+  new PostgresAnalysisShareRepository(pool),
+);
 
 async function listen(): Promise<Server> {
   const sessionCookie = {
@@ -71,6 +87,7 @@ async function listen(): Promise<Server> {
     trustProxyHops: env.TRUST_PROXY_HOPS,
     sessionMiddleware: createSessionMiddleware(pool, env),
     sessionCookie,
+    readinessCheck: async () => { await pool.query('SELECT 1'); },
     authRouter: createAuthRouter(
       authService,
       {
@@ -80,8 +97,9 @@ async function listen(): Promise<Server> {
       googleOAuthService,
       env.FRONTEND_URL,
     ),
-    usersRouter: createUsersRouter(usersService),
-    analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService),
+    usersRouter: createUsersRouter(usersService, accountService),
+    analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
+    sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
   });
 
   return new Promise((resolve, reject) => {
@@ -90,11 +108,37 @@ async function listen(): Promise<Server> {
   });
 }
 
+function registerBackgroundJobs(): void {
+  const outbox = setInterval(() => {
+    void processMailOutbox(pool, mailer, mailFrom).catch((error: unknown) => {
+      logger.error('mail_outbox.process_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }, 60_000);
+  outbox.unref();
+  const cleanup = setInterval(() => {
+    void runCleanup(pool).then((counts) => {
+      if (counts.verifications + counts.sessions + counts.analyses > 0) {
+        logger.info('ops.cleanup_completed', {
+          count: counts.verifications + counts.sessions + counts.analyses,
+        });
+      }
+    }).catch((error: unknown) => {
+      logger.error('ops.cleanup_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }, 24 * 60 * 60_000);
+  cleanup.unref();
+}
+
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
   const staleCount = await analysisRepository.cancelStale();
   if (staleCount > 0) logger.warn('analysis.stale_cancelled', { count: staleCount });
   const server = await listen();
+  registerBackgroundJobs();
   logger.info('server.started', { port: env.PORT });
   registerServerLifecycle(server);
 }
