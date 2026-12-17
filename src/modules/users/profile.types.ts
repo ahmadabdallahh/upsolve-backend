@@ -11,12 +11,17 @@ export type ProfileLinkKey = (typeof PROFILE_LINK_KEYS)[number];
 
 export function normalizeUserLinks(value: unknown): UserLinks {
   const source = isRecord(value) ? value : {};
-  const links = {} as UserLinks;
-  for (const key of PROFILE_LINK_KEYS) {
-    const entry = source[key];
-    links[key] = typeof entry === 'string' && entry.trim().length > 0 ? entry.trim() : null;
-  }
-  return links;
+  return {
+    website: normalizeLink(source.website),
+    github: normalizeLink(source.github),
+    linkedin: normalizeLink(source.linkedin),
+    twitter: normalizeLink(source.twitter),
+    codeforces: normalizeLink(source.codeforces),
+  };
+}
+
+function normalizeLink(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

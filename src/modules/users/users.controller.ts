@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
 import { getUserId } from '../../utils/request-user';
 import type { UsersService } from './users.service';
+import { usernameAvailabilityQuerySchema } from './users.validation';
 
 export class UsersController {
   constructor(private readonly service: UsersService) {}
@@ -16,7 +17,7 @@ export class UsersController {
   };
 
   readonly checkUsername: RequestHandler = async (request, response) => {
-    const { username } = response.locals.validatedQuery as { username: string };
+    const { username } = usernameAvailabilityQuerySchema.parse(response.locals.validatedQuery);
     const available = await this.service.isUsernameAvailable(username, getUserId(request));
     response.status(200).json({ data: { username, available } });
   };

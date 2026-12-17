@@ -5,7 +5,7 @@ import { logger } from '../utils/logger';
 import { requestAuditContext } from '../utils/request-context';
 
 export function createSessionTrackingMiddleware(tracker?: SessionTracker): RequestHandler {
-  return (request, _response, next) => {
+  return async (request, _response, next) => {
     if (!tracker) {
       next();
       return;
@@ -15,11 +15,13 @@ export function createSessionTrackingMiddleware(tracker?: SessionTracker): Reque
       next();
       return;
     }
-    void tracker.touch(request.sessionID, userId, requestAuditContext(request)).catch((error: unknown) => {
+    try {
+      await tracker.touch(request.sessionID, userId, requestAuditContext(request));
+    } catch (error: unknown) {
       logger.error('session.tracking_failed', {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       });
-    });
+    }
     next();
   };
 }

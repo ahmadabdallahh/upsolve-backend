@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { usernameSchema } from '../../utils/username.schema';
 import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
-import { PROFILE_LINK_KEYS } from './profile.types';
 
 const emptyToNull = (value: unknown) => (typeof value === 'string' && value.trim() === '' ? null : value);
 
@@ -13,12 +12,13 @@ const optionalLinkSchema = z.preprocess(
   }, 'Link must be an http(s) URL.').nullable(),
 ).optional();
 
-const linksSchema = z.strictObject(
-  Object.fromEntries(PROFILE_LINK_KEYS.map((key) => [key, optionalLinkSchema])) as Record<
-    (typeof PROFILE_LINK_KEYS)[number],
-    typeof optionalLinkSchema
-  >,
-);
+const linksSchema = z.strictObject({
+  website: optionalLinkSchema,
+  github: optionalLinkSchema,
+  linkedin: optionalLinkSchema,
+  twitter: optionalLinkSchema,
+  codeforces: optionalLinkSchema,
+});
 
 const displayNameSchema = z.preprocess(
   emptyToNull,
