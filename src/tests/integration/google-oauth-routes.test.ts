@@ -59,6 +59,7 @@ describe('Google OAuth routes', () => {
       issueVerification: jest.fn(),
       confirmEmail: jest.fn(),
       resetPassword: jest.fn(),
+      reactivateAccount: jest.fn(),
     };
     const mailer: MailDelivery = {
       sendVerification: jest.fn(),

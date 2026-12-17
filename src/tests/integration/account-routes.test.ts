@@ -41,6 +41,7 @@ describe('account routes', () => {
       findUserAccount: jest.fn().mockResolvedValue(user),
       emailInUse: jest.fn().mockResolvedValue(false),
       updatePassword: jest.fn().mockResolvedValue(true),
+      deactivateAccount: jest.fn().mockResolvedValue(true),
       deleteAccount: jest.fn().mockResolvedValue(true),
       listGoogleAccounts: jest.fn().mockResolvedValue([
         { provider: 'google', linkedAt: '2026-01-03T10:15:00.000Z' },
@@ -57,6 +58,7 @@ describe('account routes', () => {
     const userRepository: jest.Mocked<UserRepository> = {
       findById: jest.fn().mockResolvedValue(user),
       updateProfile: jest.fn().mockResolvedValue(user),
+      isUsernameAvailable: jest.fn().mockResolvedValue(true),
     };
     const accountService = new AccountService(
       accountRepository,
@@ -109,5 +111,18 @@ describe('account routes', () => {
     const deleted = await client.delete('/users/me').set(headers);
     expect(deleted.status).toBe(204);
     expect(accountRepository.deleteAccount).toHaveBeenCalledWith(userId);
+  });
+
+  it('soft-deactivates an account after recent re-auth and clears the session', async () => {
+    const client = request.agent(app);
+    await client.get('/authenticate-test-session');
+    const csrf = (await client.get('/csrf').set('Origin', FRONTEND_ORIGIN)).body.data.csrfToken as string;
+    const deactivated = await client
+      .post('/users/me/deactivate')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrf);
+    expect(deactivated.status).toBe(204);
+    expect(accountRepository.deactivateAccount).toHaveBeenCalledWith(userId);
+    expect(deactivated.headers['set-cookie']?.[0]).toContain('cfai.sid=;');
   });
 });

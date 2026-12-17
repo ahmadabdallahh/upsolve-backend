@@ -29,6 +29,7 @@ describe('user profile routes', () => {
         ...user,
         ...input,
       })),
+      isUsernameAvailable: jest.fn().mockResolvedValue(true),
     };
     app = express();
     app.use(express.json());
