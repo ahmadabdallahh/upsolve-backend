@@ -30,6 +30,7 @@
         "express-session": "^1.18.2",
         "google-auth-library": "^11.3.4",
         "helmet": "^8.1.0",
+        "multer": "^2.5.0",
         "nodemailer": "^10.6.4",
         "pg": "^8.16.0",
         "zod": "^4.0.0"
@@ -43,6 +44,7 @@
         "@types/express": "^5.0.3",
         "@types/express-session": "^1.18.2",
         "@types/jest": "^29.5.14",
+        "@types/multer": "^2.3.0",
         "@types/node": "^22.15.30",
         "@types/nodemailer": "^6.4.17",
         "@types/pg": "^8.15.4",
