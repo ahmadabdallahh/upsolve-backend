@@ -62,7 +62,12 @@ export class PostgresAnalysisJobRepository {
   findOwnerEmail(userId: string): Promise<string | null> {
     return withDatabaseError('analysis_owner_email_lookup', async () => {
       const result = await this.pool.query<{ email: string }>(
-        'SELECT email FROM users WHERE id = $1',
+        `SELECT u.email
+         FROM users u
+         LEFT JOIN user_preferences p ON p.user_id = u.id
+         WHERE u.id = $1
+           AND u.deactivated_at IS NULL
+           AND COALESCE((p.notifications->>'analysisEmails')::boolean, true) = true`,
         [userId],
       );
       return result.rows[0]?.email ?? null;
