@@ -14,4 +14,10 @@ export class UsersController {
     const user = await this.service.updateProfile(getUserId(request), request.body);
     response.status(200).json({ data: { user } });
   };
+
+  readonly checkUsername: RequestHandler = async (request, response) => {
+    const { username } = response.locals.validatedQuery as { username: string };
+    const available = await this.service.isUsernameAvailable(username, getUserId(request));
+    response.status(200).json({ data: { username, available } });
+  };
 }

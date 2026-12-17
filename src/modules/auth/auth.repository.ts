@@ -8,7 +8,7 @@ import type {
   UserAccount,
 } from './auth.types';
 import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand } from './auth.types';
-import { toUserAccount, type UserRow } from './auth.mapper';
+import { toUserAccount, USER_COLUMNS, type UserRow } from './auth.mapper';
 import { VerificationRepository } from './verification.repository';
 
 export class PostgresAuthRepository implements AuthRepositoryContract {
@@ -25,7 +25,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
           const result = await client.query<UserRow>(
             `INSERT INTO users (id, username, email, password_hash, is_verified)
              VALUES ($1, $2, $3, $4, false)
-             RETURNING id, username, email, codeforces_handle, is_verified, created_at`,
+             RETURNING ${USER_COLUMNS}`,
             [input.id, input.username, input.email, input.passwordHash],
           );
           const user = result.rows[0];
@@ -47,7 +47,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
   async findByIdentifier(identifier: string): Promise<AuthAccount | null> {
     return withDatabaseError('auth_account_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT id, username, email, codeforces_handle, is_verified, created_at, password_hash
+        `SELECT ${USER_COLUMNS}, password_hash
          FROM users
          WHERE username = $1 OR email = $1
          LIMIT 1`,
@@ -58,14 +58,18 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
     });
   }
 
-  async findByEmail(email: string): Promise<{ id: string; isVerified: boolean } | null> {
+  async findByEmail(email: string): Promise<{ id: string; isVerified: boolean; deactivatedAt?: string | null } | null> {
     return withDatabaseError('auth_email_lookup', async () => {
-      const result = await this.pool.query<{ id: string; is_verified: boolean }>(
-        'SELECT id, is_verified FROM users WHERE email = $1 LIMIT 1',
+      const result = await this.pool.query<{ id: string; is_verified: boolean; deactivated_at: Date | string | null }>(
+        'SELECT id, is_verified, deactivated_at FROM users WHERE email = $1 LIMIT 1',
         [email],
       );
       const row = result.rows[0];
-      return row ? { id: row.id, isVerified: row.is_verified } : null;
+      return row ? {
+        id: row.id,
+        isVerified: row.is_verified,
+        deactivatedAt: row.deactivated_at ? (row.deactivated_at instanceof Date ? row.deactivated_at.toISOString() : new Date(row.deactivated_at).toISOString()) : null,
+      } : null;
     });
   }
 
@@ -79,5 +83,17 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
 
   resetPassword(input: ResetPasswordCommand): Promise<boolean> {
     return this.verifications.resetPassword(input);
+  }
+
+  reactivateAccount(userId: string): Promise<boolean> {
+    return withDatabaseError('auth_account_reactivate', async () => {
+      const result = await this.pool.query(
+        `UPDATE users
+         SET deactivated_at = NULL, updated_at = now()
+         WHERE id = $1 AND deactivated_at IS NOT NULL`,
+        [userId],
+      );
+      return result.rowCount === 1;
+    });
   }
 }
