@@ -143,6 +143,25 @@ describe('GoogleOAuthService', () => {
       .rejects.toMatchObject({ status: 409, code: 'OAUTH_ACCOUNT_ALREADY_LINKED' });
     expect(provider.createPkce).not.toHaveBeenCalled();
   });
+
+  it('reactivates only Google-only deactivated accounts on Google login', async () => {
+    const deactivated = { ...user, deactivatedAt: '2026-01-04T10:15:00.000Z' };
+    const localLinked = createOAuthService({
+      findUserByGoogleSubject: jest.fn().mockResolvedValue({ ...deactivated, hasLocalPassword: true }),
+      reactivateGoogleUser: jest.fn().mockResolvedValue(true),
+    });
+    await expect(localLinked.service.complete({ state: 'state', code: 'code' }, validState('login')))
+      .rejects.toMatchObject({ status: 403, code: 'ACCOUNT_DEACTIVATED' });
+    expect(localLinked.repository.reactivateGoogleUser).not.toHaveBeenCalled();
+
+    const googleOnly = createOAuthService({
+      findUserByGoogleSubject: jest.fn().mockResolvedValue({ ...deactivated, hasLocalPassword: false }),
+      reactivateGoogleUser: jest.fn().mockResolvedValue(true),
+    });
+    const result = await googleOnly.service.complete({ state: 'state', code: 'code' }, validState('login'));
+    expect(result).toMatchObject({ type: 'login', reactivated: true });
+    expect(googleOnly.repository.reactivateGoogleUser).toHaveBeenCalledWith(user.id);
+  });
 });
 
 function validState(mode: 'login' | 'link'): GoogleSessionState {

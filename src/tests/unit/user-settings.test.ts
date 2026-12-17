@@ -34,7 +34,14 @@ describe('preferences', () => {
   function setup(stored: ReturnType<typeof defaultPreferences> | null = null) {
     const repository: jest.Mocked<PreferencesRepository> = {
       get: jest.fn().mockResolvedValue(stored),
-      upsert: jest.fn().mockImplementation(async (_id, value) => value),
+      patch: jest.fn().mockImplementation(async (_id, input) => ({
+        ...defaultPreferences(),
+        ...input,
+        notifications: {
+          ...defaultPreferences().notifications,
+          ...(input.notifications ?? {}),
+        },
+      })),
       reset: jest.fn().mockResolvedValue(undefined),
     };
     const users = { findById: jest.fn().mockResolvedValue(user) } as unknown as Pick<UserRepository, 'findById'>;
@@ -43,16 +50,17 @@ describe('preferences', () => {
 
   it('returns defaults, merges partial patches, and resets stored preferences', async () => {
     const { service, repository } = setup();
+    const input = {
+      theme: 'dark' as const,
+      notifications: { analysisEmails: false },
+    };
     await expect(service.get(userId)).resolves.toEqual(defaultPreferences());
 
-    const updated = await service.update(userId, {
-      theme: 'dark',
-      notifications: { analysisEmails: false },
-    });
+    const updated = await service.update(userId, input);
     expect(updated.theme).toBe('dark');
     expect(updated.notifications.analysisEmails).toBe(false);
     expect(updated.notifications.securityAlerts).toBe(true);
-    expect(repository.upsert).toHaveBeenCalledWith(userId, updated);
+    expect(repository.patch).toHaveBeenCalledWith(userId, input);
 
     await expect(service.reset(userId)).resolves.toEqual(defaultPreferences());
     expect(repository.reset).toHaveBeenCalledWith(userId);
@@ -69,7 +77,7 @@ describe('preferences', () => {
     const users = { findById: jest.fn().mockResolvedValue(null) } as unknown as Pick<UserRepository, 'findById'>;
     const repository: jest.Mocked<PreferencesRepository> = {
       get: jest.fn().mockResolvedValue(null),
-      upsert: jest.fn(),
+      patch: jest.fn(),
       reset: jest.fn(),
     };
     await expect(new PreferencesService(repository, users).get(userId)).rejects.toBeInstanceOf(NotFoundError);
@@ -143,6 +151,20 @@ describe('avatar service', () => {
     expect(storage.remove).toHaveBeenCalledWith('avatar-1.png');
     repository.findAvatarKey.mockResolvedValue(null);
     await expect(service.get(userId)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('keeps the new avatar when deleting the old file fails', async () => {
+    const { service, repository, storage, files } = setup();
+    repository.updateAvatarKey.mockResolvedValueOnce({
+      user: { ...user, avatarUrl: `/api/v1/avatars/${userId}?v=avatar-1.png` },
+      previousKey: 'old.jpg',
+    });
+    (storage.remove as jest.Mock).mockRejectedValueOnce(new Error('unlink failed'));
+
+    await expect(service.upload(userId, png)).resolves.toMatchObject({ avatarUrl: expect.stringContaining('avatar-1.png') });
+    expect(storage.remove).toHaveBeenCalledTimes(1);
+    expect(storage.remove).toHaveBeenCalledWith('old.jpg');
+    expect(files.has('avatar-1.png')).toBe(true);
   });
 });
 
@@ -223,6 +245,24 @@ describe('export service', () => {
     expect(csv.data).toContain('profile,coder_17,coder@example.com,Coder,Competitive programmer');
     expect(csv.data).toContain('analysis,coder_17,coder@example.com,,,');
     expect(csv.data).toContain('AmShZ,completed');
+  });
+
+  it('prefixes spreadsheet formula cells in CSV exports', async () => {
+    const users = {
+      findById: jest.fn().mockResolvedValue({
+        ...user,
+        displayName: '=CMD()',
+        bio: '@SUM(1,2)',
+      }),
+    } as unknown as Pick<UserRepository, 'findById'>;
+    const preferences = {
+      get: jest.fn().mockResolvedValue(defaultPreferences()),
+    } as unknown as PreferencesService;
+    const analyses = { listAnalyses: jest.fn().mockResolvedValue([]) } as unknown as ConstructorParameters<typeof ExportService>[2];
+    const service = new ExportService(users, preferences, analyses, () => new Date('2026-01-04T00:00:00.000Z'));
+    const csv = await service.csv(userId);
+    expect(csv.data).toContain("'=CMD()");
+    expect(csv.data).toContain("\"'@SUM(1,2)\"");
   });
 
   it('normalizes partial link objects', () => {

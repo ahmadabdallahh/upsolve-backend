@@ -68,9 +68,13 @@ describe('account settings routes', () => {
     };
     preferencesRepository = {
       get: jest.fn().mockImplementation(async () => storedPreferences),
-      upsert: jest.fn().mockImplementation(async (_id, preferences) => {
-        storedPreferences = preferences;
-        return preferences;
+      patch: jest.fn().mockImplementation(async (_id, input) => {
+        storedPreferences = {
+          ...storedPreferences,
+          ...input,
+          notifications: { ...storedPreferences.notifications, ...(input.notifications ?? {}) },
+        };
+        return storedPreferences;
       }),
       reset: jest.fn().mockImplementation(async () => {
         storedPreferences = defaultPreferences();
@@ -219,6 +223,7 @@ describe('account settings routes', () => {
     const served = await client.get(`/avatars/${userId}`);
     expect(served.status).toBe(200);
     expect(served.headers['content-type']).toContain('image/png');
+    expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
     expect(Buffer.from(served.body).equals(png)).toBe(true);
 
     const removed = await client.delete('/users/me/avatar').set(headers);
@@ -252,11 +257,13 @@ describe('account settings routes', () => {
     const json = await client.get('/users/me/export');
     expect(json.status).toBe(200);
     expect(json.headers['content-disposition']).toContain('upsolve-export-2026-01-04.json');
+    expect(json.headers['cache-control']).toContain('no-store');
     expect(JSON.parse(json.text).profile.username).toBe('coder_17');
 
     const csv = await client.get('/users/me/export?format=csv');
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.headers['content-disposition']).toContain('upsolve-export-2026-01-04.csv');
     expect(csv.text).toContain('record_type,username,email');
   });
 });

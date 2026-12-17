@@ -68,6 +68,21 @@ describe('auth account lifecycle', () => {
     await expect(active.service.reactivate({ email: 'coder@example.com', password: 'a password value' }))
       .rejects.toMatchObject({ status: 409, code: 'ACCOUNT_NOT_DEACTIVATED' });
   });
+  it('rejects unverified local accounts and logs password resets', async () => {
+    const unverified = setupAuth({ ...deactivatedAccount, isVerified: false });
+    await expect(unverified.service.reactivate({ email: 'coder@example.com', password: 'a password value' }))
+      .rejects.toMatchObject({ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' });
+
+    const reset = setupAuth();
+    reset.repository.findByEmail.mockResolvedValue({ id: userId, isVerified: true });
+    reset.repository.resetPassword.mockResolvedValue(true);
+    await reset.service.resetPassword({
+      email: 'coder@example.com',
+      token: 'A'.repeat(43),
+      newPassword: 'a new long password',
+    });
+    expect(reset.audit.record).toHaveBeenCalledWith(userId, 'password_reset', undefined);
+  });
 });
 
 describe('account deactivation and deletion', () => {
@@ -121,10 +136,11 @@ describe('account deactivation and deletion', () => {
     expect(audit.record).toHaveBeenCalledWith(userId, 'account_deactivated', undefined);
   });
 
-  it('records deletion before removing the account and cleans up its avatar file', async () => {
+  it('records deletion only after removing the account and cleans up its avatar file', async () => {
     const { service, repository, audit, cleanup } = setupAccount();
     await service.deleteAccount(userId, { password: 'current password value', recentReauth: false });
-    expect(audit.record.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(audit.record).toHaveBeenCalledWith(null, 'account_deleted', undefined);
+    expect(audit.record.mock.invocationCallOrder[0]).toBeGreaterThan(
       repository.deleteAccount.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
     expect(cleanup.remove).toHaveBeenCalledWith('avatar-1.png');
