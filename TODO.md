@@ -23,14 +23,14 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 ## Roles and access control (RBAC)
 
 - [x] Global `user | admin | coach` role enum (default `user`) with fixed capabilities and immediate DB-backed `require-role` guard
-- [x] Optional `INITIAL_ADMIN_EMAIL` bootstrap only while no active admin exists, with `admin_bootstrapped` audit event
-- [x] Last-active-admin protection on self delete/deactivate, role demotion, and admin deactivation (`409 LAST_ADMIN_REQUIRED`)
-- [x] Admin user list/detail, role assignment/eligibility, deactivate/reactivate, and session revocation (`admin` routes)
-- [x] Admin coach-student link list/assign/unassign with eligibility checks, persistent links, and audit events
-- [x] Admin read-only analyses list/detail/status/visualizations/export and audit-events list with filters/cursor pagination
-- [x] Coach read-only assigned-student list/profile and student analyses/status/visualizations/export with hidden unassigned/ineligible students
-- [x] `role` in login/public profile/account/avatar responses and JSON/CSV exports; `GET /users/me` includes `coachIds`; `GET /users/me/coaches` returns active assigned coach profiles
-- [x] Migration `009_rbac_roles.sql` and documented admin/coach/API/database/security contracts
+- [x] Optional `INITIAL_ADMIN_EMAIL` bootstrap only while no active admin exists (`promoted`/`admin_exists` cached; `no_candidate` 30s cooldown + warning; startup and all `/api/v1` requests including `/api/v1/auth/csrf`), with `admin_bootstrapped` audit event (null actor, promoted target + snapshot); if an active admin exists or no matching eligible user exists, nothing changes
+- [x] Unified last-active-admin protection on self delete/deactivate, role demotion, and admin deactivation (`409 LAST_ADMIN_REQUIRED`) locked by `pg_advisory_xact_lock(740001)`; unrelated admin mutations use row/transaction locks only
+- [x] Admin user list/detail, role assignment/eligibility (same-role no-op before eligibility; admin demotion guard before eligibility; `422 ROLE_NOT_ELIGIBLE`), deactivate/reactivate (idempotent no-op, no audit) and session revocation (`admin` routes)
+- [x] Admin coach-student link list/assign/unassign with eligibility checks (`422 COACH_LINK_NOT_ELIGIBLE`), persistent links, admin list `eligible` flag, and audit events (both target student)
+- [x] Admin read-only analyses list/detail/status/visualizations/export (admins keep self-service analyses) and audit-events list with filters/canonical cursors; append-only audit rows include actor/target identity snapshots
+- [x] Coach read-only active verified assigned-student list/profile and student analyses/status/visualizations/export; student-side misses hidden `404`, coach-side ineligibility `403` (missing user `401`); no email/deactivatedAt to coaches
+- [x] `role` in login/publicUser/get-me/update/avatar-confirm/admin/coach responses and JSON/CSV exports; `GET /users/me` includes active `coachIds`; `GET /users/me/coaches` returns active assigned coach profiles without email/deactivatedAt
+- [x] Migrations `009_rbac_roles.sql` and `010_rbac_audit_precision.sql`; documented admin/coach/API/database/security/architecture contracts and tests
 
 ## Analysis and history
 

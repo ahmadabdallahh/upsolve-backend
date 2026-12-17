@@ -58,7 +58,7 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 - `PATCH /api/v1/users/me` now accepts `displayName`, `bio`, `links` alongside `username`, `codeforcesHandle`.
 - `POST /api/v1/users/me/email`, `/email/confirm`, `/password`, `DELETE /users/me`, `/oauth-accounts/google` keep existing contracts and now record audit events.
 - `POST /api/v1/auth/login` returns `403 ACCOUNT_DEACTIVATED` for deactivated accounts; Google login auto-reactivates a deactivated Google-linked account; `publicUser` includes `role`.
-- `DELETE /api/v1/users/me` and `POST /api/v1/users/me/deactivate` return `409 LAST_ADMIN_REQUIRED` for the sole active admin. Migration 009 adds RBAC (`users.role`, `coach_students`, `admin_audit_events`); see [SECURITY.md](SECURITY.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+- `DELETE /api/v1/users/me` and `POST /api/v1/users/me/deactivate` return `409 LAST_ADMIN_REQUIRED` for the sole active admin and share transaction advisory lock `pg_advisory_xact_lock(740001)` with admin role/deactivation and bootstrap; admin reactivation is `POST /api/v1/admin/users/:userId/reactivate` (idempotent no-op when already active). `GET /api/v1/users/me/coaches` returns active verified assigned coach profiles without `email`/`deactivatedAt`. Migration 009 adds RBAC (`users.role`, `coach_students`, `admin_audit_events`); migration 010 normalizes admin audit timestamps to milliseconds and recreates the created_at cursor index. See [SECURITY.md](SECURITY.md), [ROUTES.md](ROUTES.md), and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ## Preferences schema
 

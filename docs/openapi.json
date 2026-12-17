@@ -2546,6 +2546,7 @@
                     "admin"
                 ],
                 "summary": "Assign role user/admin/coach (admin only)",
+                "description": "Precedence: missing target 404; same-role 200 no-op before eligibility/last-admin (no audit); active admin demotion last-admin guard 409 LAST_ADMIN_REQUIRED before eligibility; setting admin/coach on a real change requires active verified target else 422 ROLE_NOT_ELIGIBLE; demotion to user allowed. Successful change audits role_changed with actor/target identity snapshots.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -2586,7 +2587,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "updated user",
+                        "description": "updated user (same-role returns 200 no-op with no audit)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2615,10 +2616,10 @@
                         "description": "NOT_FOUND"
                     },
                     "409": {
-                        "description": "LAST_ADMIN_REQUIRED"
+                        "description": "LAST_ADMIN_REQUIRED (active admin demotion guard runs before eligibility)"
                     },
                     "422": {
-                        "description": "VALIDATION_ERROR or ROLE_NOT_ELIGIBLE"
+                        "description": "VALIDATION_ERROR or ROLE_NOT_ELIGIBLE (active verified target required for admin/coach)"
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -2635,7 +2636,7 @@
                     "admin"
                 ],
                 "summary": "Deactivate user, revoke all sessions, preserve fields (admin only)",
-                "description": "Deactivation revokes all serialized sessions; last active admin -> 409 LAST_ADMIN_REQUIRED; audits user_deactivated.",
+                "description": "Missing target 404; already deactivated is idempotent 200 no-op before last-admin/session deletion/audit (no session deletion/audit); otherwise sets deactivated_at, revokes all serialized sessions, preserves fields; last active admin -> 409 LAST_ADMIN_REQUIRED; audits user_deactivated with actor/target snapshots; uses advisory lock 740001.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -2706,7 +2707,7 @@
                     "admin"
                 ],
                 "summary": "Reactivate user, clear deactivation only (admin only)",
-                "description": "Clears deactivated_at only; preserves role/profile/fields; audits user_reactivated.",
+                "description": "Missing target 404; already active is idempotent 200 no-op with no audit; otherwise clears deactivated_at only (+ updated_at); preserves role/profile/fields; sessions not restored; audits user_reactivated with actor/target snapshots; no advisory lock.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -2846,6 +2847,7 @@
                     "admin"
                 ],
                 "summary": "List students linked to a coach (admin only)",
+                "description": "Coach user must exist else 404. Returns all stored links with eligible flag (true only for active verified coach + active verified user pair), ordered student username asc; canonical cursor {username,studentId}. Links persist across role/status changes.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -2957,7 +2959,7 @@
                     "admin"
                 ],
                 "summary": "Assign student to coach (admin only)",
-                "description": "Requires active verified role=coach coach and active verified role=user student, distinct, else 422 COACH_LINK_NOT_ELIGIBLE; existing link idempotent.",
+                "description": "Precedence: missing either user 404; distinct and eligibility (active verified role=coach coach + active verified role=user student) else 422 COACH_LINK_NOT_ELIGIBLE; existing eligible link idempotent 200 no audit (existing ineligible link returns 422); new link audits coach_link_assigned {coachId,studentId} targeting the student with actor/target snapshots.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3051,7 +3053,7 @@
                     "admin"
                 ],
                 "summary": "Unassign student from coach (admin only)",
-                "description": "204 idempotent when both users exist; audits removal only.",
+                "description": "Missing either user 404; absent link idempotent 204 no audit; existing link removal audited as coach_link_unassigned {coachId,studentId} targeting the student with actor/target snapshots; no eligibility check.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3393,6 +3395,7 @@
                     "admin"
                 ],
                 "summary": "List admin audit events (admin only)",
+                "description": "Read-only newest-first by raw (created_at, id) matching index (created_at DESC, id DESC). Strict filters actorUserId/targetUserId/action + canonical cursor {createdAt,id}; whitespace or reordered-key encodings return 422 VALIDATION_ERROR. State-changing admin mutations record metadata with actor/target {id,username,email} snapshots plus action fields; bootstrap actor is null with promoted-user target and {email}; link events target the student; no-op mutations record no row. Rows append-only, retained indefinitely (1M-row/volume revisit threshold). Admin reads are not audited.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3453,7 +3456,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "audit events page",
+                        "description": "audit events page; canonical cursor {createdAt,id} (whitespace or reordered-key encodings rejected 422 VALIDATION_ERROR)",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3503,6 +3506,7 @@
                     "coach"
                 ],
                 "summary": "List active assigned eligible students (coach only)",
+                "description": "Coach-side ineligibility (demoted/deactivated/unverified) returns 403 FORBIDDEN from guard; missing coach row 401 AUTH_REQUIRED. Lists only linked active verified role=user students, ordered username asc, id asc; canonical cursor {username,studentId}. Excludes ineligible students.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3581,6 +3585,7 @@
                     "coach"
                 ],
                 "summary": "Get assigned eligible student basic profile (coach only)",
+                "description": "Coach-facing profile fields (role included; no email or deactivatedAt). Eligible coach receives hidden 404 for unassigned/student-side-ineligible/missing student; coach-side ineligibility returns 403 FORBIDDEN from guard (missing coach row 401 AUTH_REQUIRED).",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3625,7 +3630,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (unassigned or ineligible student hidden)"
+                        "description": "NOT_FOUND (unassigned or student-side-ineligible student hidden to eligible coach; coach-side ineligibility is 403 FORBIDDEN, missing coach row 401 AUTH_REQUIRED)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"
@@ -3645,6 +3650,7 @@
                     "coach"
                 ],
                 "summary": "List assigned student analyses (coach only)",
+                "description": "Eligible coach only; unassigned/student-side-ineligible student returns hidden 404 NOT_FOUND; analysis history is scoped to studentId.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3691,7 +3697,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (unassigned or ineligible student hidden)"
+                        "description": "NOT_FOUND (unassigned or student-side-ineligible student hidden to eligible coach; coach-side ineligibility is 403 FORBIDDEN, missing coach row 401 AUTH_REQUIRED)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"
@@ -3741,7 +3747,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (hidden student or analysis not owned by student)"
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"
@@ -3791,7 +3797,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (hidden student or analysis not owned by student)"
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"
@@ -3841,7 +3847,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (hidden student or analysis not owned by student)"
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"
@@ -3906,7 +3912,7 @@
                         "description": "FORBIDDEN"
                     },
                     "404": {
-                        "description": "NOT_FOUND (hidden student or analysis not owned by student)"
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR"

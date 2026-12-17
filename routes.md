@@ -55,19 +55,20 @@ Full project route list: [`docs/ROUTES.md`](docs/ROUTES.md). Full feature summar
 
 ## RBAC roles and route summary
 
-Roles are one global enum: `user` (default), `admin`, `coach`. `admin` and `coach` route families use immediate DB-backed role checks (`require-role` after `authenticate`); role/profile/login responses and exports include `role`. Optional `INITIAL_ADMIN_EMAIL` bootstraps the first active verified admin only while no active admin exists. Last active admin is protected (`409 LAST_ADMIN_REQUIRED`).
+- Roles are one global `text` + CHECK value: `user` (default), `admin`, `coach`. `admin` and `coach` route families use immediate DB-backed role checks (`createRequireRole` / `requireRole` after `authenticate`); missing user row is `401 AUTH_REQUIRED`, wrong role/unverified/deactivated `403 FORBIDDEN`. Roles/role-bearing responses and exports include `role`; `/users/me/coaches` and coach student profiles omit `email`/`deactivatedAt`. Optional `INITIAL_ADMIN_EMAIL` bootstraps the first active verified admin only when no active admin exists (startup non-Vercel plus all `/api/v1` requests including `/api/v1/auth/csrf`, before CSRF-token route; `promoted`/`admin_exists` cached; `no_candidate` 30s cooldown + warning; nothing changes if active admin exists or no matching eligible user exists). Last active admin is protected (`409 LAST_ADMIN_REQUIRED`) under advisory lock `pg_advisory_xact_lock(740001)` across self and admin paths.
 
-New/changed routes (full details: [`docs/ROUTES.md`](docs/ROUTES.md), [`docs/API_ENDPOINTS.md`](docs/API_ENDPOINTS.md)):
+New/changed routes (full details: [`docs/ROUTES.md`](docs/ROUTES.md), [`docs/API_ENDPOINTS.md`](docs/API_ENDPOINTS.md)), with base path `/api/v1`:
 
-- `GET /api/v1/users/me` — now returns `{data:{user,coachIds}}`; `GET /api/v1/users/me/coaches` — active assigned coach basic profiles (no email).
-- Admin (`/api/v1/admin`, requires `admin`):
-  - `GET /admin/users`, `GET /admin/users/:userId`
-  - `PATCH /admin/users/:userId/role` (`{role}`; `422 ROLE_NOT_ELIGIBLE`, `409 LAST_ADMIN_REQUIRED`)
-  - `POST /admin/users/:userId/deactivate`, `POST /admin/users/:userId/reactivate`, `DELETE /admin/users/:userId/sessions`
-  - `GET /admin/coaches/:coachId/students`, `PUT /admin/coaches/:coachId/students/:studentId`, `DELETE /admin/coaches/:coachId/students/:studentId` (`422 COACH_LINK_NOT_ELIGIBLE`)
-  - `GET /admin/analyses`, `GET /admin/analyses/:analysisId`, `GET /admin/analyses/:analysisId/status`, `GET /admin/analyses/:analysisId/visualizations`, `GET /admin/analyses/:analysisId/export`
-  - `GET /admin/audit-events`
+- `GET /api/v1/users/me` — now returns `{data:{user,coachIds}}`; `GET /api/v1/users/me/coaches` — active verified assigned coach basic profiles (no `email`/`deactivatedAt`).
+- Admin (`/api/v1/admin`, requires `admin`; writes require CSRF):
+  - `GET /api/v1/admin/users`, `GET /api/v1/admin/users/:userId`
+  - `PATCH /api/v1/admin/users/:userId/role` (`{role}`; same-role `200` no-op before eligibility; active admin demotion last-admin `409 LAST_ADMIN_REQUIRED` before eligibility; promotion `422 ROLE_NOT_ELIGIBLE`; missing `404`)
+  - `POST /api/v1/admin/users/:userId/deactivate` (idempotent no-op skips session deletion/audit), `POST /api/v1/admin/users/:userId/reactivate` (idempotent no-op no audit), `DELETE /api/v1/admin/users/:userId/sessions`
+  - `GET /api/v1/admin/coaches/:coachId/students` (all stored links + `eligible` flag), `PUT /api/v1/admin/coaches/:coachId/students/:studentId`, `DELETE /api/v1/admin/coaches/:coachId/students/:studentId` (missing user `404`; eligibility `422 COACH_LINK_NOT_ELIGIBLE` before idempotence; absent delete `204`; link audits target student)
+  - `GET /api/v1/admin/analyses`, `GET /api/v1/admin/analyses/:analysisId`, `GET /api/v1/admin/analyses/:analysisId/status`, `GET /api/v1/admin/analyses/:analysisId/visualizations`, `GET /api/v1/admin/analyses/:analysisId/export` (read-only admin view; admins keep self-service `/api/v1/analyses*`)
+  - `GET /api/v1/admin/audit-events` (filters + canonical cursors; metadata includes actor/target `{id,username,email}` snapshots; append-only retained with 1M-row/volume revisit threshold)
 - Coach (`/api/v1/coach`, requires `coach`):
-  - `GET /coach/students`, `GET /coach/students/:studentId`
-  - `GET /coach/students/:studentId/analyses`, `GET /coach/students/:studentId/analyses/:analysisId`, `.../status`, `.../visualizations`, `.../export`
-- Existing self `DELETE /users/me` and `POST /users/me/deactivate` now return `409 LAST_ADMIN_REQUIRED` for the sole active admin; export JSON profile includes `role` and CSV has a `role` column.
+  - `GET /api/v1/coach/students`, `GET /api/v1/coach/students/:studentId`
+  - `GET /api/v1/coach/students/:studentId/analyses`, `GET /api/v1/coach/students/:studentId/analyses/:analysisId`, `.../status`, `.../visualizations`, `.../export`
+  - Eligible coach receives hidden `404 NOT_FOUND` for unassigned/student-side-ineligible students and analysis mismatches; coach-side ineligibility is `403 FORBIDDEN` from the guard (missing coach row `401 AUTH_REQUIRED`); coach list excludes ineligible students.
+- Existing self `DELETE /api/v1/users/me` and `POST /api/v1/users/me/deactivate` return `409 LAST_ADMIN_REQUIRED` for the sole active admin and share advisory lock `pg_advisory_xact_lock(740001)` with admin mutations and bootstrap; role included in login/reactivate publicUser, self/admin/coach role-bearing responses, JSON export profile, and CSV `role` column (not in 204/202/no-user-body endpoints or `/users/me/oauth-accounts`).

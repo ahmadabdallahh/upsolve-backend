@@ -2,9 +2,9 @@
 
 Base path: `/api/v1`. All routes require `Accept` and use the `{"data": ...}` / `{"error": {...}}` envelopes described in [API_ENDPOINTS.md](API_ENDPOINTS.md). `A` = session cookie required, `V` = verified email required, `CSRF` = `X-CSRF-Token` required on write routes.
 
-The CSRF token endpoint is mounted directly on the app before the CSRF-protected `/api/v1` router (see `src/app.ts`).
+The CSRF token endpoint is mounted directly on the app before the CSRF-protected `/api/v1` router (see `src/app.ts`). The initial-admin bootstrap middleware runs on all `/api/v1` requests, including `GET /api/v1/auth/csrf`, before the CSRF-token route/CSRF protection.
 
-Access/roles: every user has one global role from `user | admin | coach` (default `user`); fixed capabilities are enforced per route, with no custom roles or per-user permissions. Public routes and authenticated self-service routes are available to all users; `/api/v1/admin/*` requires `admin`, `/api/v1/coach/*` requires `coach`, and existing `/api/v1/analyses/*` and `/api/v1/contests/*` remain available to any authenticated user. `admin` and `coach` are separate exclusive guards (an `admin` is not implicitly a `coach`); coaches only see active, verified, assigned students. Identity always comes from the session (`req.auth.userId`), never from request bodies. Identity/role is checked from the database on every guarded request by `require-role` after `authenticate` (no role caching in the session): a valid session row whose user is missing returns `401 AUTH_REQUIRED`; a signed-in user with the wrong role, unverified email, or soft-deactivated account returns `403 FORBIDDEN`. Role changes apply immediately; deactivating a user or revoking sessions invalidates access per existing session rules.
+Access/roles: every user has one global role stored as `text` with check `user | admin | coach` (default `user`; not a PostgreSQL enum type); fixed capabilities are enforced per route, with no custom roles or per-user permissions. Public routes and authenticated self-service routes are available to all users; `/api/v1/admin/*` requires `admin` (with `/api/v1/admin/analyses*` as a separate read-only admin view while admins keep self-service `/api/v1/analyses*`), `/api/v1/coach/*` requires `coach`, and existing `/api/v1/analyses/*`, `/api/v1/users/me*`, and `/api/v1/contests/*` remain available to any authenticated user. `admin` and `coach` are separate exclusive guards (`createRequireRole` bound as `requireRole('admin'|'coach')` / `requireAdmin` / `requireCoach`; an `admin` is not implicitly a `coach`); coaches only see active, verified, assigned students. Identity always comes from the session (`req.auth.userId`), never from request bodies. Identity/role is checked from the database on every guarded request by `require-role` after `authenticate` (no role caching in the session): a valid session row whose user is missing returns `401 AUTH_REQUIRED`; a signed-in user with the wrong role, unverified email, or soft-deactivated account returns `403 FORBIDDEN`. Coach-side ineligibility (demoted/deactivated/unverified) therefore returns `403 FORBIDDEN` from the guard (missing coach row `401 AUTH_REQUIRED`), while an eligible coach sees unassigned/student-side-ineligible students and their analyses as hidden `404 NOT_FOUND`. Links persist across role/status changes; admin link listing shows all stored links with an `eligible` flag while coach lists exclude ineligible students. Role changes apply immediately; deactivating a user or revoking sessions invalidates access per existing session rules. Full RBAC model, alternatives, risks, and implementation readiness: [SECURITY.md](SECURITY.md); canonical endpoint shapes: [API_ENDPOINTS.md](API_ENDPOINTS.md); schema: [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 Cross-cutting behavior:
 
@@ -109,7 +109,7 @@ All admin routes require `A` + `admin` (`authenticate` then `requireAdmin`); `re
 
 ## Coach — `/api/v1/coach`
 
-All coach routes require `A` + `coach` (`authenticate` then `requireCoach`); `requireCoach` performs the immediate DB role/verification/deactivation lookup and returns `401 AUTH_REQUIRED` when the user row is missing or `403 FORBIDDEN` for a non-coach/unverified/deactivated user. Read-only; all use GET (no CSRF). Student profile/list reads use `profile-read`; student analyses reads use `analysis-read`. Unassigned or currently ineligible students (and their analyses) are hidden as `404 NOT_FOUND`.
+All coach routes require `A` + `coach` (`authenticate` then `requireCoach`); `requireCoach` performs the immediate DB role/verification/deactivation lookup and returns `401 AUTH_REQUIRED` when the user row is missing or `403 FORBIDDEN` for a non-coach/unverified/deactivated user. Read-only; all use GET (no CSRF). Student profile/list reads use `profile-read`; student analyses reads use `analysis-read`. Once an eligible coach passes the guard, unassigned or student-side-ineligible students (and their analyses) are hidden as `404 NOT_FOUND`; coach-side ineligibility is `403 FORBIDDEN` from the guard (missing coach row `401 AUTH_REQUIRED`). Coach lists exclude ineligible students while the admin link list returns all stored links with an `eligible` flag.
 
 | Method | Path | Auth | CSRF | Rate category | Handler |
 |---|---|---|---|---|---|
@@ -134,9 +134,9 @@ Both endpoints accept optional `handle` (public Codeforces data; any authenticat
 
 ## Middleware order (src/app.ts)
 
-`requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → session tracking touch → CSRF token endpoint → `csrfProtection` → initial-admin bootstrap middleware (only `/api/v1/auth/*` and `/api/v1/users/me*`, when configured) → `authRouter` → `usersRouter` → `avatarRouter` → `analysisRouter` → `sharedAnalysisRouter` → `contestsRouter` → `adminRouter` → `coachRouter` → `notFound` → `error`.
+`requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → session tracking touch → initial-admin bootstrap middleware (all `/api/v1` requests, before the CSRF-token route and CSRF protection) → CSRF token endpoint → `csrfProtection` → `authRouter` → `usersRouter` → `avatarRouter` → `analysisRouter` → `sharedAnalysisRouter` → `contestsRouter` → `adminRouter` → `coachRouter` → `notFound` → `error`.
 
-Role bootstrap (`INITIAL_ADMIN_EMAIL`, optional) also runs once at server startup (`server.ts`). It promotes the matching active verified user to `admin` only while there is no active admin, records `admin_bootstrapped` in `admin_audit_events`, and serializes via a PostgreSQL advisory lock. `admin`/`coach` guards use a fresh DB lookup after `authenticate`; they are not cached in the session.
+Role bootstrap (`INITIAL_ADMIN_EMAIL`, optional; empty = unset) also runs once at server startup on non-Vercel runtimes (`server.ts`); Vercel relies on the middleware on the first `/api/v1` request (including `GET /api/v1/auth/csrf`). Under transaction advisory lock `pg_advisory_xact_lock(740001)`, it promotes the matching active verified user to `admin` only when no active admin exists, records `admin_bootstrapped` (actor null, target promoted user, metadata includes `{email}` + actor/target snapshots), and caches `promoted`/`admin_exists` per process; `no_candidate` retries with a 30-second cooldown and logs a warning. If an active admin exists or no matching eligible user exists, nothing changes. Admin `changeRole`/`deactivate` and self `POST /users/me/deactivate` / `DELETE /users/me` share the same advisory lock and last-active-admin invariant; reactivate, session revocation, and coach-link assign/unassign do not take the advisory lock. `admin`/`coach` guards use a fresh DB lookup after `authenticate`; they are not cached in the session.
 
 ## Shared — `/api/v1/shared`
 
@@ -175,7 +175,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Query/body: none.
 - Success: `200 OK` with `Cache-Control: no-store, private`; body `{"data":{"csrfToken":"<base64url>"}}`. Reuses an existing session-bound token or creates one and saves the session. Missing `Origin` is allowed; a present `Origin` must equal `FRONTEND_URL` or the handler returns `403 CSRF_INVALID`.
 - Errors: `403 CSRF_INVALID` (origin mismatch), `429 RATE_LIMITED` (category/global), `500 INTERNAL_ERROR`.
-- Notes: anonymous session cookie may be established by the session middleware; token is preserved across login session-ID regeneration.
+- Notes: anonymous session cookie may be established by the session middleware; token is preserved across login session-ID regeneration. The initial-admin bootstrap middleware runs before this route on all `/api/v1` requests.
 
 #### POST /api/v1/auth/signup
 
@@ -310,7 +310,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body: optional strict object `{password?: string (1–72 UTF-8 bytes)}`; empty body or `{}` allowed. Local accounts require the correct current password; Google-only accounts require a Google login within the last 15 minutes (`authenticatedAt`) and may omit it.
 - Success: `204 No Content`; destroys current session and clears `cfai.sid` cookie; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `404 NOT_FOUND`, `409 LAST_ADMIN_REQUIRED` (caller is the only active admin), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: hard-deletes the user (DB cascades user-owned rows, including `coach_students` links where the user is coach/student; audit events keep `ON DELETE SET NULL` references), deletes all session rows for the user, records audit `account_deleted` with null user id, and best-effort removes the avatar file. Re-authentication failures return 403 codes. The last active admin is protected by `409 LAST_ADMIN_REQUIRED` before deletion/session revocation/avatar cleanup.
+- Notes: hard-deletes the user (DB cascades user-owned rows, including `coach_students` links where the user is coach/student; audit events keep `ON DELETE SET NULL` references plus identity snapshots in metadata), deletes all session rows for the user, records audit `account_deleted` with null user id, and best-effort removes the avatar file. Re-authentication failures return 403 codes. Self delete takes transaction advisory lock `pg_advisory_xact_lock(740001)` and protects the last active admin with `409 LAST_ADMIN_REQUIRED` before deletion/session revocation/avatar cleanup.
 
 #### POST /api/v1/users/me/email
 
@@ -380,7 +380,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 
 - Auth/CSRF/rate: `A`; CSRF required; rate category `profile-write`. Handler: `AvatarController.remove`.
 - Body: none.
-- Success: `200 OK` with updated profile where `avatarUrl` is `null`.
+- Success: `200 OK` with updated profile where `avatarUrl` is `null` (profile includes `role`).
 - Errors: `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 - Notes: clears `avatar_key` and best-effort removes the stored file; removing when none exists still succeeds if user exists.
 
@@ -390,7 +390,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body: optional strict object `{password?: string (1–72 UTF-8 bytes)}`; local accounts require correct password; Google-only accounts require recent Google login within 15 minutes and may omit password.
 - Success: `204 No Content`; destroys current session and clears `cfai.sid` cookie; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 LAST_ADMIN_REQUIRED` (caller is the only active admin), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: soft-deactivates (`deactivated_at`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
+- Notes: soft-deactivates (`deactivated_at`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; self deactivate takes transaction advisory lock `pg_advisory_xact_lock(740001)` and rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
 
 #### GET /api/v1/users/me/sessions
 
@@ -568,9 +568,9 @@ Analysis/cache rules: only rated contests from `user.rating`; newest first by `r
 
 ### Admin details
 
-All admin routes: `A` + `admin` (via `authenticate` then `requireAdmin` from `createRequireRole`), no ownership scoping (admin is read-only for analyses), responses use the standard `{data}` envelope except raw report exports/204. `AdminController` validates with the strict Zod schemas in `src/modules/rbac/rbac.validation.ts`; unknown query/body keys fail `422 VALIDATION_ERROR`. `AdminUserSummary` fields: `id`, `username`, `email`, `role`, `isVerified`, `codeforcesHandle|null`, `displayName|null`, `bio|null`, `links`, `avatarUrl|null`, `deactivatedAt|null`, `createdAt`. `links` is the normalized `website/github/linkedin/twitter/codeforces` object. Cursors are canonical base64url JSON (`{createdAt,id}` for ID cursors; `{username,studentId}` for student links); malformed/non-canonical cursors return `422 VALIDATION_ERROR`.
+All admin routes: `A` + `admin` (via `authenticate` then `requireAdmin` from `createRequireRole`), no ownership scoping (admin `/api/v1/admin/analyses*` is a read-only admin view; admins retain self-service `/api/v1/analyses*`), responses use the standard `{data}` envelope except raw report exports/204. `AdminController` validates with the strict Zod schemas in `src/modules/rbac/rbac.validation.ts`; unknown query/body keys fail `422 VALIDATION_ERROR`. `AdminUserSummary` fields: `id`, `username`, `email`, `role`, `isVerified`, `codeforcesHandle|null`, `displayName|null`, `bio|null`, `links`, `avatarUrl|null`, `deactivatedAt|null`, `createdAt`. `links` is the normalized `website/github/linkedin/twitter/codeforces` object. All RBAC cursors are canonical base64url JSON (`{createdAt,id}` for ID cursors; `{username,studentId}` for student links): malformed, whitespace-padded, or reordered-key encodings return `422 VALIDATION_ERROR`.
 
-Admin mutation audit context records request `ip` and `user-agent` (nullable) on every audit event in the same transaction as the state change; idempotent no-op mutations do not create an audit event.
+State-changing admin mutations write one `admin_audit_events` row in the same transaction with request `ip` and `user-agent` (nullable) and metadata containing actor and target identity snapshots `{id,username,email}` plus action fields; idempotent no-op mutations do not create an audit event. Bootstrap events have actor snapshot `null`, target = promoted user snapshot, and `{email}` metadata; both coach-link events target the student. Admin mutations use no step-up re-auth and admin reads are not audited (accepted gaps; see [SECURITY.md](SECURITY.md)). Last-admin locking uses transaction advisory lock `pg_advisory_xact_lock(740001)` on admin `changeRole`/`deactivate`, bootstrap, and self `POST /users/me/deactivate`/`DELETE /users/me`; unrelated admin mutations (`reactivate`, `revokeSessions`, link assign/unassign) use transactions/row locks without the advisory lock.
 
 #### GET /api/v1/admin/users
 
@@ -590,35 +590,35 @@ Admin mutation audit context records request `ip` and `user-agent` (nullable) on
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.changeRole`.
 - Path: `userId` UUID. Body (strict): `{role: "user"|"admin"|"coach"}`; extra keys fail.
-- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}` (updated role). Setting role equal to the target's current role is a no-op returning the existing user with `200` and no audit event. Promotion/setting to `admin` or `coach` requires target `is_verified=true` and `deactivated_at IS NULL`, otherwise `422 ROLE_NOT_ELIGIBLE`. Demotion to `user` is allowed (even for an unverified/deactivated target). Demoting an active (`deactivated_at IS NULL`) `admin` when it is the only active admin returns `409 LAST_ADMIN_REQUIRED`.
-- On a real change, audits `role_changed` with metadata `{fromRole, toRole}` in a transaction protected by an advisory lock.
+- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}` (updated role). Exact precedence: missing target `404 NOT_FOUND`; same role is a no-op returning existing user `200` with no audit **before** eligibility/last-admin (even if target unverified/deactivated); for an active admin (`deactivated_at IS NULL`) demoted to `user`/`coach`, the last-active-admin guard runs **before** eligibility, so the sole unverified active admin demoted to `coach` returns `409 LAST_ADMIN_REQUIRED` (not `422`); setting `admin`/`coach` on a real change requires target `is_verified=true` and `deactivated_at IS NULL`, else `422 ROLE_NOT_ELIGIBLE`; demotion to `user` is allowed. Demoting an active `admin` when it is the only active admin returns `409 LAST_ADMIN_REQUIRED`.
+- On a real change, audits `role_changed` with metadata `{fromRole, toRole}` plus actor/target `{id,username,email}` snapshots in a transaction protected by advisory lock `pg_advisory_xact_lock(740001)`.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND` (target missing), `409 LAST_ADMIN_REQUIRED`, `422 VALIDATION_ERROR`, `422 ROLE_NOT_ELIGIBLE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR` (including lock/DB failures).
 
 #### POST /api/v1/admin/users/:userId/deactivate
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.deactivateUser`.
 - Path: `userId` UUID. Body: none validated.
-- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}`. Sets `deactivated_at = now()` and deletes all serialized session rows for the user (`sess->>'userId'`); audits `user_deactivated` metadata `{}`. Already-deactivated target is an idempotent `200` no-op with no audit/session deletion. Deactivating the only active admin returns `409 LAST_ADMIN_REQUIRED`. Fields (role, profile, links) are preserved.
+- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}`. Missing target `404`; already-deactivated target is an idempotent `200` no-op **before** last-admin/session deletion/audit (no session deletion and no audit). Otherwise sets `deactivated_at = now()` and deletes all serialized session rows for the user (`sess->>'userId'`); audits `user_deactivated` with actor/target `{id,username,email}` snapshots. Deactivating the only active admin returns `409 LAST_ADMIN_REQUIRED`. Fields (role, profile, links) are preserved. Uses transaction advisory lock `pg_advisory_xact_lock(740001)`.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 LAST_ADMIN_REQUIRED`, `422 VALIDATION_ERROR` (non-UUID param), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### POST /api/v1/admin/users/:userId/reactivate
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.reactivateUser`.
 - Path: `userId` UUID. Body: none validated.
-- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}`. Clears `deactivated_at` only (preserves role/profile/fields; sessions are not restored); audits `user_reactivated` metadata `{}`. Already-active target is an idempotent `200` no-op with no audit.
+- Success: `200 OK` with `{"data":{"user":AdminUserSummary}}`. Missing target `404`; already-active target is an idempotent `200` no-op with no audit. Otherwise clears `deactivated_at` only (+ `updated_at`; preserves role/profile/fields; sessions are not restored); audits `user_reactivated` with actor/target `{id,username,email}` snapshots. Does not take the advisory lock.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `422 VALIDATION_ERROR` (non-UUID param), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### DELETE /api/v1/admin/users/:userId/sessions
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.revokeSessions`.
 - Path: `userId` UUID. Body: none validated.
-- Success: `200 OK` with `{"data":{"userId":"<uuid>","revokedSessions":<number>}}`; deletes all serialized session rows for the user and audits `user_sessions_revoked` metadata `{revokedSessions}`. Returns `revokedSessions: 0` and still audits when user has no sessions.
+- Success: `200 OK` with `{"data":{"userId":"<uuid>","revokedSessions":<number>}}`; missing user `404`; deletes all serialized session rows for the user and audits `user_sessions_revoked` metadata `{revokedSessions}` plus actor/target `{id,username,email}` snapshots. Returns `revokedSessions: 0` and still audits when user has no sessions. Does not take the advisory lock.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND` (user missing), `422 VALIDATION_ERROR` (non-UUID param), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/admin/coaches/:coachId/students
 
 - Auth/CSRF/rate: `A + admin`; no CSRF; rate category `profile-read`. Handler: `AdminController.listCoachStudents`.
-- Path: `coachId` UUID (must exist as a user, any role/status, otherwise `404 NOT_FOUND`). Query (strict): optional `limit` 1–50 (default 20), optional `cursor` 1–300 (base64url `{username,studentId}`; student cursors require canonical lowercase username pattern and UUID).
+- Path: `coachId` UUID (must exist as a user, any role/status, otherwise `404 NOT_FOUND`). Query (strict): optional `limit` 1–50 (default 20), optional `cursor` 1–300 (canonical base64url `{username,studentId}`; student cursors require canonical lowercase username pattern and UUID; whitespace/reordered keys rejected).
 - Success: `200 OK` with `{"data":{"coachId":"<uuid>","students":[{"student":AdminUserSummary,"eligible":boolean,"createdAt":"<ISO>","createdBy":"<uuid>|null"}],"nextCursor":string|null}}`; ordered by `student.username ASC, student.id ASC`. Links persist through role/status changes and are returned even when not currently eligible; `eligible` is true only when coach and student are currently an eligible pair (coach `role='coach'`, verified, active; student `role='user'`, verified, active). Cursor is `{username: last.student.username, studentId: last.student.id}` when more rows exist.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (coach user missing), `422 VALIDATION_ERROR` (invalid params/query/cursor), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
@@ -626,14 +626,14 @@ Admin mutation audit context records request `ip` and `user-agent` (nullable) on
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.assignCoachStudent`.
 - Path: `coachId` UUID, `studentId` UUID. Body: none validated.
-- Success: `200 OK` with `{"data":{"link":{"coachId","studentId","createdBy","createdAt"}}}`; `createdBy` is the acting admin. Both users must exist (`404 NOT_FOUND` if either missing). Eligibility is strictly: distinct users (`coachId != studentId`), coach `role='coach'`, verified, `deactivated_at IS NULL`; student `role='user'`, verified, `deactivated_at IS NULL`; otherwise `422 COACH_LINK_NOT_ELIGIBLE`. Assignment is idempotent: if the link already exists, returns the existing link with `200` and no audit event. A new link inserts `created_by` and audits `coach_link_assigned` with metadata `{coachId, studentId}` (target student). Links persist across later role/status changes, but coach access is gated by current eligibility.
+- Success: `200 OK` with `{"data":{"link":{"coachId","studentId","createdBy","createdAt"}}}`; `createdBy` is the acting admin. Exact precedence: either user missing -> `404 NOT_FOUND`; distinct-user check and eligibility (coach `role='coach'`, verified, `deactivated_at IS NULL`; student `role='user'`, verified, `deactivated_at IS NULL`; `coachId != studentId`) -> `422 COACH_LINK_NOT_ELIGIBLE`; an existing link for an eligible pair returns the existing link with idempotent `200` and no audit (an existing link whose pair is now ineligible returns `422`, because eligibility runs before the existing-link check); a new link inserts `created_by` and audits `coach_link_assigned` with metadata `{coachId, studentId}` plus actor/target snapshots (target is the student). Links persist across later role/status changes, but coach access is gated by current eligibility.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND` (coach or student user missing), `422 VALIDATION_ERROR` (invalid UUIDs), `422 COACH_LINK_NOT_ELIGIBLE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### DELETE /api/v1/admin/coaches/:coachId/students/:studentId
 
 - Auth/CSRF/rate: `A + admin`; CSRF required; rate category `profile-write`. Handler: `AdminController.unassignCoachStudent`.
 - Path: `coachId` UUID, `studentId` UUID. Body: none validated.
-- Success: `204 No Content`; no JSON body. If both user IDs exist, deleting a missing link is idempotent and returns `204` with no audit event; removing an existing link audits `coach_link_unassigned` metadata `{coachId, studentId}` (target student). If either user ID is missing, returns `404 NOT_FOUND`.
+- Success: `204 No Content`; no JSON body. Exact precedence: if either user ID is missing, returns `404 NOT_FOUND`; if both users exist and the link is absent, returns idempotent `204` with no audit event; removing an existing link audits `coach_link_unassigned` with metadata `{coachId, studentId}` plus actor/target snapshots (target student). Delete performs no eligibility check and does not take the advisory lock.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `403 CSRF_INVALID`, `404 NOT_FOUND` (coach or student user missing), `422 VALIDATION_ERROR` (invalid UUIDs), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/admin/analyses
@@ -674,13 +674,13 @@ Admin mutation audit context records request `ip` and `user-agent` (nullable) on
 #### GET /api/v1/admin/audit-events
 
 - Auth/CSRF/rate: `A + admin`; no CSRF; rate category `profile-read`. Handler: `AdminController.listAuditEvents`.
-- Query (strict): optional `actorUserId` UUID; optional `targetUserId` UUID; optional `action` enum `admin_bootstrapped|role_changed|user_deactivated|user_reactivated|user_sessions_revoked|coach_link_assigned|coach_link_unassigned`; optional `limit` 1–50 (default 20); optional `cursor` 1–300 (base64url `{createdAt,id}`).
-- Success: `200 OK` with `{"data":{"events":[{"id","actorUserId":"<uuid>|null","targetUserId":"<uuid>|null","action","metadata":{},"ip":"<string>|null","userAgent":"<string>|null","createdAt":"<ISO>"}],"nextCursor":string|null}}`; newest first by millisecond-truncated `created_at` desc, `id` desc. Action metadata: `admin_bootstrapped` `{email}` with null actor/IP/UA and target = promoted user; `role_changed` `{fromRole,toRole}`; `user_deactivated`/`user_reactivated` `{}`; `user_sessions_revoked` `{revokedSessions}`; `coach_link_assigned`/`coach_link_unassigned` `{coachId,studentId}` (target is the student). Actor/target IDs become `null` if the referenced user is later deleted (`ON DELETE SET NULL`); events survive deletion.
+- Query (strict): optional `actorUserId` UUID; optional `targetUserId` UUID; optional `action` enum `admin_bootstrapped|role_changed|user_deactivated|user_reactivated|user_sessions_revoked|coach_link_assigned|coach_link_unassigned`; optional `limit` 1–50 (default 20); optional `cursor` 1–300 (canonical base64url `{createdAt,id}`; whitespace/reordered keys rejected `422`).
+- Success: `200 OK` with `{"data":{"events":[{"id","actorUserId":"<uuid>|null","targetUserId":"<uuid>|null","action","metadata":{},"ip":"<string>|null","userAgent":"<string>|null","createdAt":"<ISO>"}],"nextCursor":string|null}}`; newest first by raw `(created_at, id)` ordering matching index `(created_at DESC, id DESC)`. Metadata includes actor/target identity snapshots `{id,username,email}` plus action fields: `admin_bootstrapped` has actor snapshot `null`, target = promoted user snapshot, and `{email}`; `role_changed` `{fromRole,toRole}`; `user_deactivated`/`user_reactivated` carry actor/target snapshots; `user_sessions_revoked` `{revokedSessions}`; `coach_link_assigned`/`coach_link_unassigned` `{coachId,studentId}` (both events target the student). Actor/target FK columns become `null` if the referenced user is later deleted (`ON DELETE SET NULL`); metadata snapshots preserve identity and events survive deletion. Rows are append-only and retained indefinitely (revisit threshold 1M rows/volume; cleanup unchanged). Admin reads, including this endpoint, are not audited.
 - Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `422 VALIDATION_ERROR` (invalid query/cursor), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 ### Coach details
 
-All coach routes: `A` + `coach` (`authenticate` then `requireCoach` from `createRequireRole`), read-only GET, no CSRF, standard `{data}` envelope (except raw export). Coach identity is the session user; a coach can only access a student who is linked in `coach_students` and currently eligible: the coach is active/verified/`role='coach'` (also enforced by the guard) and the student is active/verified/`role='user'`. Unassigned students, role/status-changed ineligible students, and analyses not owned by that student are hidden behind `404 NOT_FOUND`. Student profiles are `CoachStudentProfile` fields: `id`, `username`, `role`, `codeforcesHandle|null`, `isVerified`, `createdAt`, `displayName|null`, `bio|null`, `links`, `avatarUrl|null`; **no `email` and no `deactivatedAt`**. Student list cursor is canonical base64url `{username,studentId}` over `student.username ASC, student.id ASC`. Student analysis routes delegate to `AnalysisHistoryService` scoped to `studentId`; analysis cursors are the ordinary analysis history cursors. Contest access reuses `/api/v1/contests?handle=`.
+All coach routes: `A` + `coach` (`authenticate` then `requireCoach` from `createRequireRole`), read-only GET, no CSRF, standard `{data}` envelope (except raw export). Coach identity is the session user. Coach-side ineligibility (demoted, deactivated, or unverified) is rejected by the guard with `403 FORBIDDEN`; a missing coach user row is `401 AUTH_REQUIRED`. Once an eligible coach passes the guard, a student is accessible only if linked in `coach_students` and currently eligible: the student must be active/verified/`role='user'`. Unassigned students, student-side-ineligible students, and analyses not owned by that student are hidden behind `404 NOT_FOUND`. Admin link listing shows all stored links with an `eligible` flag; coach student lists exclude ineligible students. Student profiles are `CoachStudentProfile` fields from `coach.repository`: `id`, `username`, `role`, `codeforcesHandle|null`, `isVerified`, `createdAt`, `displayName|null`, `bio|null`, `links`, `avatarUrl|null`; **no `email` and no `deactivatedAt`**. Student list cursor is canonical base64url `{username,studentId}` over `student.username ASC, student.id ASC` (whitespace/reordered keys rejected). Student analysis routes delegate to `AnalysisHistoryService` scoped to `studentId`; analysis cursors are the ordinary analysis history cursors. Contest access reuses `/api/v1/contests?handle=` (optional handle override is available to any authenticated user, including coaches).
 
 #### GET /api/v1/coach/students
 
@@ -694,28 +694,28 @@ All coach routes: `A` + `coach` (`authenticate` then `requireCoach` from `create
 - Auth/CSRF/rate: `A + coach`; no CSRF; rate category `profile-read`. Handler: `CoachController.getStudent`.
 - Path: `studentId` UUID.
 - Success: `200 OK` with `{"data":{"student":CoachStudentProfile}}` (basic profile, no email).
-- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (unassigned, ineligible, or missing student — hidden), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
+- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (unassigned, student-side ineligible, or missing student — hidden to eligible coach), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/coach/students/:studentId/analyses
 
 - Auth/CSRF/rate: `A + coach`; no CSRF; rate category `analysis-read`. Handler: `CoachController.listAnalyses`.
 - Path: `studentId` UUID. Query (strict): optional `limit` coerced integer 1–50 (default 20), optional `cursor` string 1–256 (analysis history cursor). Unknown keys fail.
 - Success: `200 OK` with `{"data":{"analyses":[{"id","codeforcesUsername","status","startedAt","completedAt","createdAt"}],"nextCursor":string|null}}` for the eligible assigned student, newest first; no `fullContent`. Eligibility check occurs before listing.
-- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (unassigned/ineligible student; hidden), `422 VALIDATION_ERROR` (params/query/cursor), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
+- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (unassigned/student-side-ineligible student; hidden to eligible coach), `422 VALIDATION_ERROR` (params/query/cursor), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/coach/students/:studentId/analyses/:analysisId
 
 - Auth/CSRF/rate: `A + coach`; no CSRF; rate category `analysis-read`. Handler: `CoachController.getAnalysis`.
 - Path: `studentId` UUID, `analysisId` UUID.
 - Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","errorCode","startedAt","completedAt","createdAt","fullContent"}}}`; `fullContent` is null unless completed, then the complete validated report. No `userId` field in this view.
-- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (student unassigned/ineligible or analysis missing/not owned by student; hidden), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`/stored-report-invalid code.
+- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (student unassigned/student-side-ineligible or analysis missing/not owned by student; hidden to eligible coach), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`/stored-report-invalid code.
 
 #### GET /api/v1/coach/students/:studentId/analyses/:analysisId/status
 
 - Auth/CSRF/rate: `A + coach`; no CSRF; rate category `analysis-read`. Handler: `CoachController.getAnalysisStatus`.
 - Path: `studentId` UUID, `analysisId` UUID.
 - Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","errorCode","startedAt","completedAt","createdAt"}}}`; no `fullContent`.
-- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (hidden unassigned/ineligible student or absent/student-unowned analysis), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
+- Errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND` (hidden unassigned/student-side-ineligible student or absent/student-unowned analysis), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/coach/students/:studentId/analyses/:analysisId/visualizations
 
