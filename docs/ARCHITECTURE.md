@@ -34,6 +34,8 @@ HTTP app
   │    ├─ analysis/engine (pure metrics)
   │    ├─ analysis/streaming (SSE framing)
   │    └─ ai (Gemini adapter via AnalysisInterpreter)
+  ├─ contests (deterministic contest performance, in-memory TTL cache)
+  │    └─ codeforces (external adapter)
   └─ database (PostgreSQL pool, migrations, transaction/error helpers)
        + repositories inside feature modules
 ```
@@ -51,6 +53,7 @@ HTTP app
 | `analysis` | Analysis lifecycle, stream orchestration, report persistence |
 | `analysis/engine` | Deterministic, framework-independent metric calculations and report schemas |
 | `analysis/streaming` | SSE framing, section/progress events, explicit cancellation events |
+| `contests` | Deterministic contest performance analysis, cursor-paginated rated contest list/detail, in-memory TTL cache |
 | `database` | PostgreSQL pool, SQL migration runner, transaction/error helpers (repositories live in feature modules) |
 | `utils/logger` | Structured, allowlisted operational/security event logging |
 
@@ -71,7 +74,7 @@ Use typed application errors with stable machine codes. One final error middlewa
 
 ## External service boundaries
 
-- **Codeforces:** [`CodeforcesClient`](https://codeforces.com/apiHelp) is the only module that calls `user.info`, `user.rating`, and `user.status`. It applies request timeout, bounded transient retries, a shared minimum request interval, response-size caps, Zod parsing, and explicit unavailable-profile errors. Empty `user.status` is valid only after a successful API response. Responses are untrusted input and parsed before normalization; verdicts, tags, language, and `(contestId,index)` problem identity are normalized once. Exact adapter limits live in code.
+- **Codeforces:** [`CodeforcesClient`](https://codeforces.com/apiHelp) is the only module that calls `user.info`, `user.rating`, `user.status`, and `contest.list`. It applies request timeout, bounded transient retries, a shared minimum request interval, response-size caps, Zod parsing, and explicit unavailable-profile errors. Empty `user.status` is valid only after a successful API response. Responses are untrusted input and parsed before normalization; verdicts, tags, language, rating rank, and `(contestId,index)` problem identity are normalized once. Contest analysis caches per-handle rating/submission data and `contest.list` metadata in memory for 15 minutes (single-process baseline) and tolerates missing metadata by falling back to the rating-update cutoff. Exact adapter limits live in code.
 - **Google OAuth:** authorization code + PKCE (Proof Key for Code Exchange) and OIDC (OpenID Connect) ID tokens, with session-bound state/nonce, token signature/audience/issuer/expiry/`email_verified` checks, and a persisted `(provider, subject)` link. OAuth tokens are not stored. Linking an existing local account requires the user to be currently authenticated and hold a matching verified email.
 - **Gemini:** `AnalysisInterpreter` exposes Gemini section interpretation to the `analysis` service. The adapter accepts deterministic, validated statistics and returns section outputs validated by their own Zod schemas. Per-section calls use a timeout and bounded retry for transient/provider-output failures; a required section failure fails the whole analysis. Raw submissions, source code, email, password, and session data are not sent.
 - **Cancellation:** `CodeforcesClient` and Gemini adapter calls honor `AbortSignal`; explicit `POST /api/v1/analyses/:analysisId/cancel` aborts downstream work. Client disconnect stops SSE delivery while processing continues and can be polled via status endpoint.
@@ -85,6 +88,7 @@ Use `pg` with parameterized SQL in a bounded connection pool. The `database` mod
 | Risk | Impact | Mitigation / current state | Trigger to revisit |
 |---|---|---|---|
 | Single-process rate limit and Codeforces request gate | Multiple replicas exceed Codeforces throttle or apply inconsistent quotas | Current deployment assumes one process; in-memory limiter and process-local request gate | Add replica: shared rate-limit store and shared Codeforces throttle, or trusted edge enforcement |
+| Process-local contest cache | Restart clears cache; replica data can differ; data can be up to 15 minutes old | Contest cache is TTL-bounded and read-only; missing contest metadata falls back to rating-update cutoff | Add replicas or need persisted contest reports |
 | Codeforces outage or throttling | Analysis fails or stalls before metrics | Bounded timeout, retry, request gate; explicit provider error maps to terminal analysis failure | Sustained provider error rate |
 | Gemini timeout/quota/outage or invalid output | Analysis fails after Codeforces work | Per-section timeout and retry budget; invalid/missing section fails whole analysis; sanitized error only | Production usage or spend |
 | SSE disconnect vs persistence race | Client misses terminal event after commit; cancelled run may still incur a completed Gemini call | `complete` sent only after commit; cancelled runs save no partial report; completed report remains retrievable by ID; no exactly-once replay | Client reconnect needs or cost growth |

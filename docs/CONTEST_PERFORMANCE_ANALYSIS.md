@@ -1,6 +1,8 @@
 # Contest Performance Analysis (Phase 1)
 
-Backend-only feature specification for contest performance analysis on UpSolve. No frontend route, database migration, or AI call is included in this phase.
+Backend-only feature specification and implementation record for contest performance analysis on UpSolve. No frontend route, database migration, or AI call is included in this phase.
+
+**Status:** Implemented on branch `feat/contest-performance-analysis`.
 
 ## Feature goals
 
@@ -401,14 +403,28 @@ Live smoke check (when implemented):
 
 ## Phase 1 completion checklist
 
-- [ ] Extend Codeforces schemas/normalizer/client for contest metadata and rating `rank`.
-- [ ] Implement deterministic contest analysis module with pure functions.
-- [ ] Implement 15-minute in-memory cache with TTL and single-flight behavior.
-- [ ] Implement list and detail service/controller/validation/routes.
-- [ ] Wire `/api/v1/contests` in `app.ts` and `server.ts`.
-- [ ] Add unit and integration tests.
-- [ ] Run typecheck, tests, build, and live smoke.
-- [ ] Update API, routes, architecture, analysis contract, and TODO docs.
+- [x] Extend Codeforces schemas/normalizer/client for contest metadata and rating `rank`.
+- [x] Implement deterministic contest analysis module with pure functions.
+- [x] Implement 15-minute in-memory cache with TTL and single-flight behavior.
+- [x] Implement list and detail service/controller/validation/routes.
+- [x] Wire `/api/v1/contests` in `app.ts` and `server.ts`.
+- [x] Add unit and integration tests.
+- [x] Run typecheck, tests, build, and live smoke.
+- [x] Update API, routes, architecture, analysis contract, and TODO docs.
+
+## Implementation notes and verification
+
+- Implemented files:
+  - `src/modules/contests/contest.analysis.ts`, `contest.analysis.types.ts`, `contest-cache.ts`, `contest.service.ts`, `contests.controller.ts`, `contests.routes.ts`, `contests.validation.ts`.
+  - Extended `src/modules/codeforces/schemas.ts`, `normalizer.ts`, `codeforces.client.ts` for rating `rank` and `contest.list` metadata.
+  - Updated `src/app.ts` and `src/server.ts`; the Codeforces client and request gate are shared with the analysis pipeline.
+- `npm run typecheck` — pass.
+- `npm test -- --runInBand` — **44 suites, 165 tests pass** (includes new unit tests for analysis rules/cache/service and HTTP integration tests for contest routes).
+- `npm run build` — pass.
+- `docs/openapi.json` parses successfully and includes both contest endpoints.
+- Live PostgreSQL + HTTP smoke passed: list with saved handle, detail with exact contest metadata, 15-minute cache hit, missing-handle `422 CODEFORCES_HANDLE_REQUIRED`, and unknown-handle `404 CODEFORCES_PROFILE_NOT_FOUND` behavior.
+- Also fixed Codeforces HTTP 400 missing-profile responses from `user.*` methods to map to `404 CODEFORCES_PROFILE_NOT_FOUND` instead of `502 CODEFORCES_HTTP_ERROR`.
+- No database migration was added; no frontend files were changed.
 
 ## Out of scope for Phase 1
 

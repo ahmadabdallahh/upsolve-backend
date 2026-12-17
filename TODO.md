@@ -34,6 +34,12 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [ ] Handle `>50k` submissions without failing full analysis
 - [ ] Bulk delete analyses
 
+## Contest performance
+
+- [x] Rated contest list endpoint with rating-change tracking and cursor pagination
+- [x] Deterministic contest detail analysis (attempted/solved/upsolved problems, solve durations, missed opportunities)
+- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with rating-cutoff fallback
+
 ## Sharing and output
 
 - [x] Public read-only share link for completed report

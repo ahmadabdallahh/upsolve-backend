@@ -88,6 +88,7 @@ src/
 - [Architecture](docs/ARCHITECTURE.md)
 - [User stories](docs/USER_STORIES.md)
 - [Account settings & security delivery](docs/ACCOUNT_SETTINGS.md)
+- [Contest performance analysis](docs/CONTEST_PERFORMANCE_ANALYSIS.md)
 - [API contracts](docs/API_ENDPOINTS.md)
 - [Route summary](docs/ROUTES.md)
 - [Database schema](docs/DATABASE_SCHEMA.md)

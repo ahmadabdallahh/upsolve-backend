@@ -86,6 +86,10 @@ All dates use UTC. `metadata.analysisWindow` is the timestamp range of included 
 
 Compute the overall unique-problem solve rate and each tag's unique-problem solve rate. Require at least **5** attempted distinct problems for a tag. A tag is a strength when its rate is at least **0.15** above the non-null overall rate; it is a weakness when at least **0.15** below it. Emit no signal for insufficient samples or when the overall rate is null. Signals are sorted by tag ascending for stable output. These are relative descriptive flags, not population rankings or skill scores.
 
+## Contest performance analysis
+
+Contest performance is a separate deterministic response contract exposed by `GET /api/v1/contests` and `GET /api/v1/contests/:contestId`; it does not alter `AnalysisReportV1` or `analyses.full_content`. It uses rated contests from `user.rating` plus submissions, with no AI sections and no database persistence. Full field definitions, ordering, window rules, priority rules, and examples are in [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md). In summary: each contest reports rating before/after/change/rank, attempted/solved/upsolved/still-unsolved counts, submission/acceptance metrics, solve durations, per-problem summaries, and priority-ordered missed opportunities (`high` when problem rating `<=` pre-contest rating, otherwise `medium`).
+
 ## Nullability, ordering, and edge cases
 
 - Empty Codeforces history is valid: counts are zero, rates/averages/medians that have no denominator/sample are null, arrays are empty, and analysis-window bounds are null.

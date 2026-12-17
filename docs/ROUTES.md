@@ -72,6 +72,15 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 
 History routes (list, status, export, visualizations, get, delete) are registered only when an analysis history service is configured. Retry and cancel always mount from `AnalysisService`; share routes mount when a share service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
 
+## Contests — `/api/v1/contests`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/contests` | A | – | `analysis-read` | `ContestsController.list` |
+| GET | `/contests/:contestId` | A | – | `analysis-read` | `ContestsController.get` |
+
+Both endpoints accept optional `handle` (falling back to the saved `codeforcesHandle`) and read only rated contests from Codeforces `user.rating`. Results are cached in memory for 15 minutes; `:contestId` is a positive integer. Full contract: [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
+
 ## Middleware order (src/app.ts)
 
 `requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → session tracking touch → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
@@ -90,7 +99,7 @@ History routes (list, status, export, visualizations, get, delete) are registere
 | GET | `/readyz` | – | – | `app.ts` (DB readiness check) |
 | GET | `/metrics` | – | – | `app.ts` (Prometheus text) |
 
-Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`.
+Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`, `src/modules/contests/contests.routes.ts`.
 
 ## AI settings — `/api/v1/ai`
 

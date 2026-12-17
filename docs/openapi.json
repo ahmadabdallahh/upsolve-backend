@@ -22,6 +22,9 @@
         },
         {
             "name": "ops"
+        },
+        {
+            "name": "contests"
         }
     ],
     "components": {
@@ -1490,6 +1493,107 @@
                     },
                     "404": {
                         "description": "not found"
+                    }
+                }
+            }
+        },
+        "/api/v1/contests": {
+            "get": {
+                "tags": [
+                    "contests"
+                ],
+                "summary": "List rated contests with deterministic performance summaries",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "handle",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "rated contest list with nextCursor"
+                    },
+                    "401": {
+                        "description": "auth required"
+                    },
+                    "422": {
+                        "description": "validation error or missing/invalid handle"
+                    },
+                    "502": {
+                        "description": "codeforces upstream error"
+                    }
+                }
+            }
+        },
+        "/api/v1/contests/{contestId}": {
+            "get": {
+                "tags": [
+                    "contests"
+                ],
+                "summary": "Analyze one rated contest deterministically",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "contestId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "name": "handle",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "contest detail with problems and missed opportunities"
+                    },
+                    "401": {
+                        "description": "auth required"
+                    },
+                    "404": {
+                        "description": "contest not found in rated history or codeforces profile not found"
+                    },
+                    "422": {
+                        "description": "validation error or missing/invalid handle"
+                    },
+                    "502": {
+                        "description": "codeforces upstream error"
                     }
                 }
             }

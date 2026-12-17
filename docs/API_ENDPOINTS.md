@@ -485,6 +485,36 @@ Public read-only completed analysis report by share token; no cookie or CSRF req
 **Success:** `200 OK` with `{data:{analysis}}` using the same owned-analysis view shape.
 **Errors:** `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
+## Contest performance
+
+Deterministic contest analysis for authenticated users. Both endpoints use gap-free `{data: ...}` envelopes and rate category `analysis-read`. `handle` is optional on both endpoints and falls back to the user's saved `codeforcesHandle`; when neither exists the API returns `422 CODEFORCES_HANDLE_REQUIRED`. Only rated contests from Codeforces `user.rating` are listed, newest first. Per-handle data and `contest.list` metadata are cached in memory for 15 minutes; no database rows are written. Exact in-contest windows use cached contest metadata and fall back to the rating-update cutoff when metadata is missing/unavailable. Full deterministic rules and response definitions are in [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
+
+### `GET /api/v1/contests`
+
+Lists the handle's rated contests newest first with summary metrics. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Query schema:** optional `handle` (3–24 letters, digits, underscore, hyphen; omitted falls back to saved handle), optional `limit` integer 1–50 (default 20), optional opaque `cursor` from a previous page.
+**Success:** `200 OK`.
+```json
+{"data":{"handle":"tourist","contests":[{"contestId":1900,"contestName":"Codeforces Round 900 (Div. 1)","date":"2023-09-28T15:35:00.000Z","ratingBefore":3500,"ratingAfter":3490,"ratingChange":-10,"rank":12,"attemptedProblems":3,"solvedProblems":2,"upsolvedProblems":1,"stillUnsolvedProblems":0,"missedOpportunityCount":1,"highPriorityMissedCount":0,"mediumPriorityMissedCount":1,"submissionCount":9,"failedSubmissionCount":4}],"nextCursor":"base64url-cursor-or-null"}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR` (query/cursor), `422 CODEFORCES_HANDLE_REQUIRED`, `422 CODEFORCES_INVALID_HANDLE`, `404 CODEFORCES_PROFILE_NOT_FOUND`, `422 CODEFORCES_HISTORY_LIMIT_EXCEEDED`, `502 CODEFORCES_UNAVAILABLE`/`CODEFORCES_HTTP_ERROR`/`CODEFORCES_INVALID_RESPONSE`/`CODEFORCES_RESPONSE_TOO_LARGE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/contests/:contestId`
+
+Returns deterministic performance analysis for one rated contest. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Path schema:** `contestId` positive integer.
+**Query schema:** optional `handle`, same fallback as the list endpoint.
+**Success:** `200 OK`.
+```json
+{"data":{"handle":"tourist","contest":{"contestId":1900,"contestName":"Codeforces Round 900 (Div. 1)","date":"2023-09-28T15:35:00.000Z","ratingBefore":3500,"ratingAfter":3490,"ratingChange":-10,"rank":12,"startAt":"2023-09-28T13:35:00.000Z","durationSeconds":7200,"windowSource":"contest_metadata","summary":{"attemptedProblems":3,"solvedProblems":2,"missedOpportunityCount":1,"highPriorityMissedCount":0,"mediumPriorityMissedCount":1,"upsolvedProblems":1,"stillUnsolvedProblems":0,"submissionCount":9,"failedSubmissionCount":4,"acceptanceRate":0.5555555555555556,"solveRate":0.6666666666666666,"averageSolveDurationSeconds":1320,"medianSolveDurationSeconds":1320},"problems":[{"problemIdentity":"1900:A","problemIndex":"A","rating":3200,"tags":["dp","graphs"],"status":"solved_in_contest","attemptedInContest":true,"solvedInContest":true,"missedOpportunity":false,"priority":null,"wrongAttempts":0,"verdictCounts":{"accepted":1,"failed":0,"unjudged":0},"firstAttemptAt":"2023-09-28T13:40:00.000Z","lastAttemptAt":"2023-09-28T14:02:00.000Z","firstAcceptedAt":"2023-09-28T14:02:00.000Z","solveDurationSeconds":1320}],"missedOpportunities":[]}}}
+```
+`windowSource` is `contest_metadata` or `rating_update_cutoff`. Per-problem status is `solved_in_contest`, `upsolved`, or `unsolved`; missed-opportunity priority is `high` when the problem rating is at or below the pre-contest rating, otherwise `medium`. `missedOpportunities` contains only missed problems, ordered by priority then problem index.
+**Errors:** same as list plus `404 CONTEST_NOT_FOUND` when `contestId` is not in the handle's rated contest history.
+
 ## Operations
 
 ### `GET /healthz`
