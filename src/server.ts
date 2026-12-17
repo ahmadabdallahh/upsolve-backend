@@ -15,6 +15,17 @@ import { EmailChangeVerificationRepository } from './modules/auth/email-change.r
 import { PostgresAccountRepository } from './modules/users/account.repository';
 import { AccountService } from './modules/users/account.service';
 import { PostgresUserRepository } from './modules/users/users.repository';
+import { AuthAuditService } from './modules/audit/audit.service';
+import { PostgresAuthAuditRepository } from './modules/audit/audit.repository';
+import { PostgresPreferencesRepository } from './modules/users/preferences.repository';
+import { PreferencesService } from './modules/users/preferences.service';
+import { AvatarService } from './modules/users/avatar.service';
+import { LocalAvatarStorage } from './modules/users/avatar.storage';
+import { createAvatarRouter } from './modules/users/avatar.routes';
+import { PostgresSessionRepository } from './modules/users/sessions.repository';
+import { SessionsService } from './modules/users/sessions.service';
+import { PostgresUserExportRepository } from './modules/users/export.repository';
+import { ExportService } from './modules/users/export.service';
 import { UsersService } from './modules/users/users.service';
 import { createUsersRouter } from './modules/users/users.routes';
 import { CodeforcesHttpClient } from './modules/codeforces/codeforces.client';
@@ -41,6 +52,7 @@ import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
 
 const outboxMailer = new OutboxMailService(pool);
+const auditService = new AuthAuditService(new PostgresAuthAuditRepository(pool));
 const authService = new AuthService(
   new PostgresAuthRepository(pool),
   outboxMailer,
@@ -49,6 +61,7 @@ const authService = new AuthService(
     hmacSecret: env.TOKEN_HMAC_SECRET,
     bcryptRounds: env.BCRYPT_ROUNDS,
   },
+  auditService,
 );
 const googleOAuthService = new GoogleOAuthService(
   new PostgresGoogleOAuthRepository(pool),
@@ -59,13 +72,31 @@ const googleOAuthService = new GoogleOAuthService(
   ),
   { clientId: env.GOOGLE_OAUTH_CLIENT_ID },
 );
-const usersService = new UsersService(new PostgresUserRepository(pool));
+const userRepository = new PostgresUserRepository(pool);
+const usersService = new UsersService(userRepository);
+const avatarStorage = new LocalAvatarStorage(env.UPLOAD_DIR);
+const avatarService = new AvatarService(userRepository, avatarStorage);
+const preferencesService = new PreferencesService(new PostgresPreferencesRepository(pool), userRepository);
+const sessionsService = new SessionsService(new PostgresSessionRepository(pool));
+const exportService = new ExportService(
+  userRepository,
+  preferencesService,
+  new PostgresUserExportRepository(pool),
+);
 const accountService = new AccountService(
   new PostgresAccountRepository(pool),
   outboxMailer,
   bcryptPasswordHasher,
   new EmailChangeVerificationRepository(pool),
-  { hmacSecret: env.TOKEN_HMAC_SECRET, bcryptRounds: env.BCRYPT_ROUNDS },
+  {
+    hmacSecret: env.TOKEN_HMAC_SECRET,
+    bcryptRounds: env.BCRYPT_ROUNDS,
+    avatarCleanup: {
+      findAvatarKey: (userId) => userRepository.findAvatarKey(userId),
+      remove: (key) => avatarStorage.remove(key),
+    },
+  },
+  auditService,
 );
 const analysisRepository = new PostgresAnalysisRepository(pool);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
@@ -106,8 +137,18 @@ async function listen(): Promise<Server> {
       },
       googleOAuthService,
       env.FRONTEND_URL,
+      sessionsService,
+      auditService,
     ),
-    usersRouter: createUsersRouter(usersService, accountService),
+    usersRouter: createUsersRouter(usersService, accountService, {
+      preferences: preferencesService,
+      avatar: avatarService,
+      sessions: sessionsService,
+      audit: auditService,
+      exports: exportService,
+    }),
+    avatarRouter: createAvatarRouter(avatarService),
+    sessionTracker: sessionsService,
     aiSettingsRouter: createAiSettingsRouter(aiSettingsService),
     analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),

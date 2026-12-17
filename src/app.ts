@@ -11,6 +11,8 @@ import { notFoundMiddleware } from './middlewares/not-found.middleware';
 import { requestIdMiddleware } from './middlewares/request-id.middleware';
 import { metricsMiddleware, renderMetrics } from './modules/ops/metrics';
 import { DEFAULT_SESSION_COOKIE } from './middlewares/authenticate.middleware';
+import { createSessionTrackingMiddleware } from './middlewares/session-tracking.middleware';
+import type { SessionTracker } from './modules/users/sessions.types';
 import type { SessionCookieConfig } from './middlewares/authenticate.middleware';
 
 interface AppDependencies {
@@ -21,7 +23,9 @@ interface AppDependencies {
   readinessCheck?: () => Promise<void>;
   authRouter?: Router;
   usersRouter?: Router;
+  avatarRouter?: Router;
   aiSettingsRouter?: Router;
+  sessionTracker?: SessionTracker;
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
 }
@@ -58,6 +62,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   });
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
+  app.use(createSessionTrackingMiddleware(dependencies.sessionTracker));
   app.get(
     '/api/v1/auth/csrf',
     ...endpointRateLimiters.csrf,
@@ -66,6 +71,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use('/api/v1', createCsrfProtection(dependencies.frontendUrl));
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
+  if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);
   if (dependencies.aiSettingsRouter) app.use('/api/v1/ai', dependencies.aiSettingsRouter);
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
