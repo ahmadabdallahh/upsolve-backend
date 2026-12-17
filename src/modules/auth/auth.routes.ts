@@ -7,11 +7,14 @@ import { AuthController } from './auth.controller';
 import type { AuthControllerConfig } from './auth.controller';
 import { GoogleOAuthController } from './google-oauth.controller';
 import type { GoogleOAuthService } from './google-oauth.service';
+import type { SessionTracker } from '../users/sessions.types';
+import type { AuthAuditService } from '../audit/audit.service';
 import {
   emailSchemaBody,
   emailVerificationSchema,
   googleCallbackQuerySchema,
   loginSchema,
+  reactivateSchema,
   resetPasswordSchema,
   signupSchema,
 } from './auth.validation';
@@ -21,9 +24,11 @@ export function createAuthRouter(
   config: AuthControllerConfig,
   googleOAuthService?: GoogleOAuthService,
   frontendUrl?: string,
+  sessionTracker?: SessionTracker,
+  audit?: AuthAuditService,
 ): Router {
   const router = Router();
-  const controller = new AuthController(service, config);
+  const controller = new AuthController(service, { ...config, sessionTracker });
 
   router.post('/signup', ...endpointRateLimiters.auth, validateBody(signupSchema), controller.signup);
   router.post(
@@ -39,6 +44,12 @@ export function createAuthRouter(
     controller.resendVerification,
   );
   router.post('/login', ...endpointRateLimiters.auth, validateBody(loginSchema), controller.login);
+  router.post(
+    '/reactivate',
+    ...endpointRateLimiters.auth,
+    validateBody(reactivateSchema),
+    controller.reactivate,
+  );
   router.post('/logout', ...endpointRateLimiters.auth, authenticate, controller.logout);
   router.post(
     '/password/forgot',
@@ -53,7 +64,7 @@ export function createAuthRouter(
     controller.resetPassword,
   );
   if (googleOAuthService && frontendUrl) {
-    const google = new GoogleOAuthController(googleOAuthService, frontendUrl);
+    const google = new GoogleOAuthController(googleOAuthService, frontendUrl, { sessionTracker, audit });
     router.get('/google', ...endpointRateLimiters.oauth, google.startLogin);
     router.get(
       '/google/callback',

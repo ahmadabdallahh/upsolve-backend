@@ -71,7 +71,15 @@ export class GoogleOAuthService {
 
   private async loginIdentity(email: string, subject: string): Promise<GoogleOAuthResult> {
     const linked = await this.repository.findUserByGoogleSubject(subject);
-    if (linked) return { type: 'login', user: linked };
+    if (linked) {
+      if (linked.deactivatedAt) {
+        if (!this.repository.reactivateGoogleUser || !await this.repository.reactivateGoogleUser(linked.id)) {
+          throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it to log in.');
+        }
+        return { type: 'login', user: { ...linked, deactivatedAt: null } };
+      }
+      return { type: 'login', user: linked };
+    }
     if (await this.repository.findUserByEmail(email)) return { type: 'account_link_required' };
 
     const created = await this.repository.createGoogleAccount({

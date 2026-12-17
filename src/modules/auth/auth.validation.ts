@@ -41,6 +41,11 @@ export const loginSchema = z.strictObject({
 
 export const forgotPasswordSchema = emailSchemaBody;
 
+export const reactivateSchema = z.strictObject({
+  email: emailSchema,
+  password: loginPasswordSchema,
+});
+
 export const resetPasswordSchema = z.strictObject({
   email: emailSchema,
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -60,3 +65,4 @@ export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type EmailVerificationInput = z.infer<typeof emailVerificationSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+export type ReactivateInput = z.infer<typeof reactivateSchema>;

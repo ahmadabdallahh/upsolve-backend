@@ -1,4 +1,7 @@
 import type { RequestHandler } from 'express';
+import type { SessionTracker } from '../users/sessions.types';
+import { requestAuditContext } from '../../utils/request-context';
+import { logger } from '../../utils/logger';
 import type { AuthService } from './auth.service';
 import { publicUser } from './auth.mapper';
 import { destroySession, regenerateSession, saveSession } from './session.operations';
@@ -6,6 +9,7 @@ import { destroySession, regenerateSession, saveSession } from './session.operat
 export interface AuthControllerConfig {
   cookieSecure: boolean;
   cookieSameSite: 'lax' | 'none';
+  sessionTracker?: SessionTracker;
 }
 
 export class AuthController {
@@ -15,7 +19,7 @@ export class AuthController {
   ) {}
 
   readonly signup: RequestHandler = async (request, response) => {
-    await this.service.signup(request.body);
+    await this.service.signup(request.body, requestAuditContext(request));
     response.status(202).json({
       data: { message: 'If registration can proceed, verification instructions will be sent.' },
     });
@@ -34,7 +38,7 @@ export class AuthController {
   };
 
   readonly login: RequestHandler = async (request, response) => {
-    const user = await this.service.login(request.body);
+    const user = await this.service.login(request.body, requestAuditContext(request));
     const csrfToken = request.session.csrfToken;
     await regenerateSession(request);
     if (csrfToken) request.session.csrfToken = csrfToken;
@@ -42,10 +46,18 @@ export class AuthController {
     request.session.authenticatedAt = Date.now();
     request.auth = { userId: user.id };
     await saveSession(request);
+    if (this.config.sessionTracker) {
+      await this.config.sessionTracker.touch(request.sessionID, user.id, requestAuditContext(request))
+        .catch((error: unknown) => logger.error('session.tracking_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        }));
+    }
     response.status(200).json({ data: { user: publicUser(user) } });
   };
 
   readonly logout: RequestHandler = async (request, response) => {
+    const userId = request.auth?.userId ?? request.session.userId;
+    if (userId) await this.service.logout(userId, requestAuditContext(request));
     await destroySession(request);
     response.clearCookie('cfai.sid', {
       httpOnly: true,
@@ -54,6 +66,11 @@ export class AuthController {
       sameSite: this.config.cookieSameSite,
     });
     response.status(204).end();
+  };
+
+  readonly reactivate: RequestHandler = async (request, response) => {
+    const user = await this.service.reactivate(request.body, requestAuditContext(request));
+    response.status(200).json({ data: { user, message: 'Account reactivated. You can now log in.' } });
   };
 
   readonly forgotPassword: RequestHandler = async (request, response) => {
