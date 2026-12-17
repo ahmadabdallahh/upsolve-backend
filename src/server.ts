@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import type { RequestHandler } from 'express';
 import { createApp } from './app';
 import { env } from './config/env';
 import { pool } from './config/database';
@@ -40,6 +41,15 @@ import { PostgresAnalysisShareRepository } from './modules/analysis/analysis-sha
 import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/analysis/analysis.routes';
 import { ContestService } from './modules/contests/contest.service';
 import { createContestsRouter } from './modules/contests/contests.routes';
+import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
+import { RoleBootstrapService } from './modules/rbac/role-bootstrap.service';
+import { PostgresAdminRepository } from './modules/rbac/admin.repository';
+import { AdminService } from './modules/rbac/admin.service';
+import { createAdminRouter } from './modules/rbac/admin.routes';
+import { PostgresCoachRepository } from './modules/rbac/coach.repository';
+import { CoachService } from './modules/rbac/coach.service';
+import { createCoachRouter } from './modules/rbac/coach.routes';
+import { createRequireRole } from './middlewares/require-role.middleware';
 import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
@@ -119,6 +129,25 @@ const analysisShareService = new AnalysisShareService(
   new PostgresAnalysisShareRepository(pool),
 );
 const contestService = new ContestService(codeforcesClient, userRepository);
+const rbacRepository = new PostgresRbacRepository(pool);
+const requireRole = createRequireRole(rbacRepository);
+const roleBootstrapService = new RoleBootstrapService(rbacRepository, env.INITIAL_ADMIN_EMAIL);
+const adminService = new AdminService(new PostgresAdminRepository(pool));
+const coachService = new CoachService(new PostgresCoachRepository(pool), analysisHistoryService);
+const initialAdminMiddleware: RequestHandler = async (request, _response, next) => {
+  const needsBootstrapCheck = request.originalUrl.startsWith('/api/v1/auth/')
+    || request.originalUrl.startsWith('/api/v1/users/me');
+  if (!needsBootstrapCheck) {
+    next();
+    return;
+  }
+  try {
+    await roleBootstrapService.ensureInitialAdmin();
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
 
 export function createRuntimeApp() {
   const sessionCookie = {
@@ -157,6 +186,9 @@ export function createRuntimeApp() {
     analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
     contestsRouter: createContestsRouter(contestService),
+    adminRouter: createAdminRouter(adminService, requireRole('admin')),
+    coachRouter: createCoachRouter(coachService, requireRole('coach')),
+    initialAdminMiddleware,
   });
 }
 
@@ -192,6 +224,7 @@ function registerBackgroundJobs(): void {
 
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
+  await roleBootstrapService.ensureInitialAdmin();
   const stale = await analysisRepository.recoverStale();
   if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
   const server = await listen();

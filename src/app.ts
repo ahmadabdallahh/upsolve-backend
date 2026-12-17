@@ -29,6 +29,9 @@ interface AppDependencies {
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
   contestsRouter?: Router;
+  adminRouter?: Router;
+  coachRouter?: Router;
+  initialAdminMiddleware?: RequestHandler;
 }
 
 export function createApp(dependencies: AppDependencies): express.Express {
@@ -70,6 +73,9 @@ export function createApp(dependencies: AppDependencies): express.Express {
     createCsrfTokenHandler(dependencies.frontendUrl),
   );
   app.use('/api/v1', createCsrfProtection(dependencies.frontendUrl));
+  if (dependencies.initialAdminMiddleware) {
+    app.use('/api/v1', dependencies.initialAdminMiddleware);
+  }
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
   if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);
@@ -77,6 +83,8 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   if (dependencies.contestsRouter) app.use('/api/v1/contests', dependencies.contestsRouter);
+  if (dependencies.adminRouter) app.use('/api/v1/admin', dependencies.adminRouter);
+  if (dependencies.coachRouter) app.use('/api/v1/coach', dependencies.coachRouter);
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
