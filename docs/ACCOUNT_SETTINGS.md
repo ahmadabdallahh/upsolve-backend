@@ -10,8 +10,9 @@ Scope: backend only. No frontend source files changed for this feature.
 - [x] Profile identity fields: display name, bio, structured links, avatar URL.
 - [x] Live username availability endpoint.
 - [x] Default Codeforces handle support reused from existing `PATCH /users/me` (`codeforcesHandle`).
-- [x] Local avatar upload/remove + public avatar serving with 2 MB limit.
-- [x] Email change, password change, Google account listing/unlink reused with audit events.
+- [x] Local avatar upload/remove + public avatar serving with 2 MB limit and cross-origin CORP.
+- [x] Password reset + Google link/unlink security audit events.
+- [x] Email change, password change, password reset, Google link/unlink reused with audit events.
 - [x] Active sessions list, touch tracking, revoke single/other sessions.
 - [x] Login/security audit log with IP + user-agent and cursor pagination.
 - [x] Server-side preferences: theme, language, timezone, date format, app defaults, notification toggles, reset.
@@ -42,14 +43,14 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 | GET | `/api/v1/users/me/preferences` | A | – | `profile-read` | Returns preferences (defaults until saved). |
 | PATCH | `/api/v1/users/me/preferences` | A | yes | `profile-write` | Partial preferences update; strict unknown-key rejection. |
 | DELETE | `/api/v1/users/me/preferences` | A | yes | `profile-write` | Reset preferences to defaults; returns defaults. |
-| POST | `/api/v1/users/me/avatar` | A | yes | `profile-write` | Multipart field `avatar`. JPEG/PNG/WebP magic bytes, max 2 MB. `200` with updated user; `413 AVATAR_TOO_LARGE`; `422 AVATAR_INVALID_TYPE`. |
+| POST | `/api/v1/users/me/avatar` | A | yes | `profile-write` | Multipart field `avatar`. JPEG/PNG/WebP magic bytes, max 2 MB; multipart field/part limits enforced. `200` with updated user; `413 AVATAR_TOO_LARGE`; `422 AVATAR_INVALID_TYPE`. |
 | DELETE | `/api/v1/users/me/avatar` | A | yes | `profile-write` | Remove avatar file and clear `avatarUrl`. `200` with updated user. |
-| GET | `/api/v1/avatars/:userId` | – | – | `profile-read` | Public avatar bytes with detected `Content-Type`; `Cache-Control: public, max-age=300, stale-while-revalidate=60`; `404` if missing. `:userId` is UUID. |
+| GET | `/api/v1/avatars/:userId` | – | – | `profile-read` | Public avatar bytes with detected `Content-Type`, `Cross-Origin-Resource-Policy: cross-origin`; `Cache-Control: public, max-age=300, stale-while-revalidate=60`; `404` if missing. `:userId` is UUID. |
 | GET | `/api/v1/users/me/sessions` | A | – | `profile-read` | List active sessions with `id,current,ip,userAgent,createdAt,lastSeenAt`. |
 | DELETE | `/api/v1/users/me/sessions` | A | yes | `profile-write` | Revoke all sessions except current. `200 {revoked}`. |
 | DELETE | `/api/v1/users/me/sessions/:sessionId` | A | yes | `profile-write` | Revoke one owned session. `204`; if current session, destroys it and clears cookie; missing/not owned `404`. |
-| GET | `/api/v1/users/me/activity?limit=&cursor=` | A | – | `profile-read` | Paginated security events: `{events:[{id,event,ip,userAgent,createdAt}],nextCursor}`. `limit` 1–100 default 20. |
-| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`. JSON includes profile, preferences, analyses with `fullContent`; CSV has profile row + analysis metadata rows. |
+| GET | `/api/v1/users/me/activity?limit=&cursor=` | A | – | `profile-read` | Paginated security events: `{events:[{id,event,ip,userAgent,createdAt}],nextCursor}`. `limit` 1–100 default 20; cursor compares millisecond-truncated timestamps + UUID. |
+| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile, preferences, analyses with `fullContent`; CSV has profile row + analysis metadata rows with formula-leading cells prefixed by `'`. |
 
 ### Existing routes reused / extended
 
@@ -92,7 +93,7 @@ Allowed values:
 - `defaultAnalysisStatus`: `all | completed | failed | cancelled`
 - `notifications.*`: booleans
 
-PATCH merges top-level fields and merges `notifications` into existing values.
+PATCH merges top-level fields and merges `notifications` into existing values in one SQL upsert/merge (no read-modify-write lost updates).
 
 Notification enforcement:
 
@@ -110,16 +111,16 @@ Notification enforcement:
 
 ## Security events recorded
 
-`signup`, `login`, `login_failed`, `logout`, `password_changed`, `email_change_requested`, `email_changed`, `account_deactivated`, `account_reactivated`, `account_deleted`.
+`signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`.
 
-Events include IP and user-agent (truncated to 512 chars). Failed login is recorded for known accounts (wrong password or deactivated local account). No external geolocation lookup is done.
+Events include IP and user-agent (truncated to 512 chars). Failed login is recorded for known accounts (wrong password or deactivated local account). Password reset records `password_reset`; Google link/unlink record events; Google-only auto-reactivation records both `login` and `account_reactivated`. `account_deleted` is recorded after successful deletion with `user_id = null`. No external geolocation lookup is done. Pagination uses `date_trunc('milliseconds', created_at)` to match the millisecond cursor serialization and avoid skipped rows.
 
-## Database changes (migration 007)
+## Database changes (migrations 007, 008)
 
 - `users`: adds `display_name`, `bio`, `links jsonb`, `avatar_key`, `deactivated_at`.
 - `user_preferences`: one row per user with typed preference columns + `notifications jsonb`, `updated_at`.
 - `user_sessions`: tracks `sid` (FK to `session.sid` cascade), `user_id`, `ip`, `user_agent`, `created_at`, `last_seen_at`; index `(user_id, last_seen_at DESC)`.
-- `auth_events`: `id`, nullable `user_id` (FK `ON DELETE SET NULL` so deletion event survives), `event`, `ip`, `user_agent`, `created_at`; index `(user_id, created_at DESC, id DESC)`.
+- `auth_events`: `id`, nullable `user_id` (FK `ON DELETE SET NULL` so deletion event survives), `event`, `ip`, `user_agent`, `created_at`; index `(user_id, created_at DESC, id DESC)`. Migration 008 expands the event check to include `password_reset`, `google_linked`, and `google_unlinked`.
 
 ## Environment
 
@@ -128,16 +129,19 @@ Events include IP and user-agent (truncated to 512 chars). Failed login is recor
 
 ## Behavior notes
 
-- Avatar replacement removes the previous file after DB update; account deletion removes the avatar file after DB deletion; storage failures clean up the newly written file.
-- Session metadata is touched on authenticated requests through `session-tracking` middleware and explicitly after local/Google login. Current session identity comes from `request.sessionID`.
-- Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie.
-- Export excludes `password_hash`, provider API keys, session secrets, and raw cookies.
+- Avatar replacement removes the previous file after DB update and only cleans up the newly written file if the DB update fails; old/removed file unlink failures are logged, not fatal. Public avatar responses set `Cross-Origin-Resource-Policy: cross-origin`; avatarUrl is relative to the API origin and frontend must prefix its API base URL. Multipart upload limits: 1 file, 2 fields, 3 parts, 1 KB field size, 2 MB file.
+- Account deletion removes the avatar file after DB deletion; audit event `account_deleted` is inserted after successful deletion with `user_id = null`.
+- Session metadata is awaited/touched on authenticated requests through `session-tracking` middleware and after local/Google login; `GET /users/me/sessions` also upserts the current session before listing. Current session identity comes from `request.sessionID`.
+- Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie. Local accounts (including local accounts linked to Google) reactivate with `POST /auth/reactivate` email+password; only Google-only accounts auto-reactivate on Google sign-in (and record `account_reactivated`).
+- Export JSON/CSV sets `Cache-Control: no-store, private`; CSV cells starting with `= + - @` tab or CR are prefixed with `'` to prevent spreadsheet formula injection. Export excludes `password_hash`, provider API keys, session secrets, and raw cookies; export is unbounded in Phase 1 (all owned analyses loaded in memory).
+- Preferences `analysisEmails` and deactivation suppression is evaluated when analysis notification email is enqueued; already queued outbox rows may still deliver after a later preference change or deactivation.
 
 ## Verification
 
 - `npm run typecheck` — pass.
-- `npm test -- --runInBand` — **40 suites, 141 tests pass**.
+- `npm test -- --runInBand` — **40 suites, 145 tests pass**.
 - `npm run build` — pass.
-- `npm run db:seed` — migration `007_account_settings_security.sql` applied.
+- `npm run db:seed` — migrations `007_account_settings_security.sql` and `008_auth_event_types.sql` applied.
 - Live PostgreSQL + HTTP smoke on port `8000`: profile update, username availability, preferences get/patch/reset, avatar upload/get/delete, session list/revoke others, password change + audit event list, JSON/CSV export, deactivate, reactivate — all passed.
+- Review fixes verified: avatar CORP header test, avatar cleanup ordering test, audit millisecond cursor, CSV formula prefix, export no-store/Content-Disposition, password reset/Google audit events, Google-only reactivation scope, local reactivate verification check, session touch awaiting, atomic preferences patch.
 - Frontend untouched for this feature.

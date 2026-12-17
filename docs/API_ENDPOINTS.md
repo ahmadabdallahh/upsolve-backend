@@ -158,13 +158,13 @@ Handles Google's OAuth callback, validates state/PKCE/nonce and the verified ID 
 ```text
 /api/v1/auth/google/callback?code=authorization-code&state=one-time-state
 ```
-**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser.
+**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
 ```http
 HTTP/1.1 302 Found
 Location: https://frontend.example/auth/callback?status=success
 Set-Cookie: cfai.sid=...; HttpOnly; Path=/; SameSite=Lax
 ```
-**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
+**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
 
 ### `POST /api/v1/auth/google/link`
 
@@ -312,7 +312,7 @@ Removes the avatar file and sets `avatarUrl` to `null`. Authentication required.
 
 Public avatar bytes. `:userId` must be a UUID. Returns detected `Content-Type` (`image/jpeg`, `image/png`, or `image/webp`) and `Cache-Control: public, max-age=300, stale-while-revalidate=60`. No authentication required. Rate category: `profile-read`.
 
-**Success:** `200 OK` raw image bytes.
+**Success:** `200 OK` raw image bytes with `Content-Type`, `Cross-Origin-Resource-Policy: cross-origin`, and `Cache-Control: public, max-age=300, stale-while-revalidate=60`.
 **Errors:** `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/users/me/sessions`
@@ -342,7 +342,7 @@ Revokes one owned session. Revoking the current session destroys it and clears t
 Paginated security audit log for the authenticated account. Authentication required. Rate category: `profile-read`.
 
 **Query:** `limit` 1–100 (default 20), `cursor` opaque cursor from `nextCursor`.
-**Success:** `200 OK {"data":{"events":[{"id":"uuid","event":"login","ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":"..."}}`. Event values: `signup`, `login`, `login_failed`, `logout`, `password_changed`, `email_change_requested`, `email_changed`, `account_deactivated`, `account_reactivated`, `account_deleted`.
+**Success:** `200 OK {"data":{"events":[{"id":"uuid","event":"login","ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":"..."}}`. Event values: `signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`. Cursor compares millisecond-truncated timestamps plus event UUID.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/users/me/export`
@@ -350,9 +350,9 @@ Paginated security audit log for the authenticated account. Authentication requi
 Downloads the authenticated account data as an attachment. Authentication required. Rate category: `profile-read`.
 
 **Query:** `format` = `json` (default) or `csv`.
-**Success:** `200 OK` with `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"`.
+**Success:** `200 OK` with `Cache-Control: no-store, private` and `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"` (CORS exposes `Content-Disposition`).
 - JSON: `{exportedAt, profile, preferences, analyses}` where each analysis includes `fullContent` when present. Excludes password hashes, API keys, session secrets.
-- CSV: header `record_type,username,email,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; one `profile` row followed by one `analysis` row per owned analysis.
+- CSV: header `record_type,username,email,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; one `profile` row followed by one `analysis` row per owned analysis; cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'` to prevent spreadsheet formula injection.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ## Analysis

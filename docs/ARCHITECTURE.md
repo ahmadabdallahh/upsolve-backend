@@ -28,7 +28,7 @@ The backend is a modular monolith: one Node.js process, one deployable applicati
 
 ```text
 HTTP app
-  ├─ auth ─ users ─ mail
+  ├─ auth ─ users ─ audit ─ mail
   ├─ analysis (orchestration: create, stream, persist)
   │    ├─ codeforces (external adapter)
   │    ├─ analysis/engine (pure metrics)
@@ -42,9 +42,10 @@ HTTP app
 
 | Module | Responsibility |
 |---|---|
-| `auth` | Registration, verification, login/logout, password recovery, Google OAuth login/linking, session identity, CSRF token |
-| `users` | Authenticated account profile and ownership context |
-| `mail` | Email message composition and delivery boundary |
+| `auth` | Registration, verification, login/logout/reactivation, password recovery, Google OAuth login/linking, session identity, CSRF token |
+| `users` | Authenticated account profile, preferences, local avatars, active sessions, deactivation, data export, Google/email/password account operations |
+| `audit` | Security event recording and cursor-paginated activity log |
+| `mail` | Email message composition and durable outbox delivery boundary |
 | `codeforces` | HTTP client, response schemas, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`) |
 | `ai` | `AnalysisInterpreter` interface plus Gemini adapter, prompt versioning, structured-output parsing and validation |
 | `analysis` | Analysis lifecycle, stream orchestration, report persistence |
@@ -56,7 +57,7 @@ HTTP app
 ## Request lifecycle
 
 1. `server.ts` validates configuration, initializes dependencies, checks PostgreSQL connectivity, claims leftover `pending`/`processing` analyses for background resume, and starts Express.
-2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, and PostgreSQL-backed sessions.
+2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, PostgreSQL-backed sessions, and session metadata tracking.
 3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation.
 4. Controllers handle HTTP input/output; services coordinate use cases and adapters; repositories live in feature modules and own SQL. See [DEVELOPMENT.md](DEVELOPMENT.md) for layer conventions.
 
