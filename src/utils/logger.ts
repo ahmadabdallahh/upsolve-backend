@@ -10,6 +10,7 @@ interface LogFields {
   durationMs?: number;
   port?: number;
   count?: number;
+  authEvent?: string;
 }
 
 function write(level: LogLevel, event: string, fields: LogFields = {}): void {
