@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import { AuthenticationError, ForbiddenError } from '../utils/application-error';
+import { isActiveVerified } from '../modules/rbac/rbac.rules';
 import type { RoleLookup, UserRole } from '../modules/rbac/rbac.types';
 
 export function createRequireRole(lookup: RoleLookup): (role: UserRole) => RequestHandler {
@@ -9,7 +10,7 @@ export function createRequireRole(lookup: RoleLookup): (role: UserRole) => Reque
       if (!userId) throw new AuthenticationError();
       const state = await lookup.findAccessState(userId);
       if (!state) throw new AuthenticationError();
-      if (!state.isVerified || state.deactivatedAt !== null || state.role !== role) {
+      if (state.role !== role || !isActiveVerified(state)) {
         throw new ForbiddenError();
       }
       request.auth = { userId, role: state.role };

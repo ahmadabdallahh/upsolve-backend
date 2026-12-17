@@ -69,5 +69,20 @@ describe('RBAC validation', () => {
       Buffer.from(JSON.stringify({ username: 'UPPER', studentId: id })).toString('base64url'),
       'bad cursor',
     )).toThrow(HttpError);
+
+    const whitespaceId = Buffer.from(JSON.stringify(idCursor, null, 2)).toString('base64url');
+    expect(() => decodeIdCursor(whitespaceId, 'bad cursor')).toThrow(HttpError);
+    const reorderedId = Buffer.from(JSON.stringify({ id, createdAt: idCursor.createdAt }))
+      .toString('base64url');
+    expect(() => decodeIdCursor(reorderedId, 'bad cursor')).toThrow(HttpError);
+
+    const whitespaceUsername = Buffer.from(JSON.stringify(usernameCursor, null, 2))
+      .toString('base64url');
+    expect(() => decodeUsernameCursor(whitespaceUsername, 'bad cursor')).toThrow(HttpError);
+    const reorderedUsername = Buffer.from(JSON.stringify({
+      studentId: id,
+      username: usernameCursor.username,
+    })).toString('base64url');
+    expect(() => decodeUsernameCursor(reorderedUsername, 'bad cursor')).toThrow(HttpError);
   });
 });

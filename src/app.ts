@@ -67,15 +67,15 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
   app.use(createSessionTrackingMiddleware(dependencies.sessionTracker));
+  if (dependencies.initialAdminMiddleware) {
+    app.use('/api/v1', dependencies.initialAdminMiddleware);
+  }
   app.get(
     '/api/v1/auth/csrf',
     ...endpointRateLimiters.csrf,
     createCsrfTokenHandler(dependencies.frontendUrl),
   );
   app.use('/api/v1', createCsrfProtection(dependencies.frontendUrl));
-  if (dependencies.initialAdminMiddleware) {
-    app.use('/api/v1', dependencies.initialAdminMiddleware);
-  }
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
   if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);

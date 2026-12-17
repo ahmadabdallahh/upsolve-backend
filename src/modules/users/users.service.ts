@@ -21,12 +21,14 @@ export class UsersService {
     return this.repository.isUsernameAvailable(username, excludeUserId);
   }
 
-  listCoaches(userId: string): Promise<CoachSummary[]> {
-    return this.repository.listActiveCoachesForStudent(userId);
+  async getProfileOverview(userId: string): Promise<{ user: UserAccount; coachIds: string[] }> {
+    const user = await this.getProfile(userId);
+    const coachIds = await this.listCoachIds(user.id);
+    return { user, coachIds };
   }
 
-  findCoachSummaries(userId: string): Promise<CoachSummary[]> {
-    return this.listCoaches(userId);
+  listCoaches(userId: string): Promise<CoachSummary[]> {
+    return this.repository.listActiveCoachesForStudent(userId);
   }
 
   listCoachIds(userId: string): Promise<string[]> {

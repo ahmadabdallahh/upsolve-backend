@@ -1,7 +1,8 @@
 import type { AnalysisRecord, AnalysisStatus } from '../analysis/analysis.types';
-import type { AnalysisView } from '../analysis/analysis-history.service';
+import type { AnalysisView } from '../analysis/analysis-report-access';
 import type { UserLinks } from '../users/profile.types';
 import type { AdminAuditAction, AdminAuditEvent, RequestAuditContext, UserRole } from './rbac.types';
+import type { IdCursor } from './rbac.cursor';
 import type { StudentUsernameCursor } from './coach.types';
 
 export type AdminUserStatusFilter = 'active' | 'deactivated';
@@ -30,23 +31,21 @@ export interface AdminUserDetail extends AdminUserSummary {
   coachLinks: AdminCoachLinks;
 }
 
-export interface AdminIdCursor {
-  createdAt: string;
-  id: string;
-}
-
 export interface AdminUserListFilter {
   query?: string;
   role?: UserRole;
   status?: AdminUserStatusFilter;
   limit: number;
-  cursor?: AdminIdCursor;
+  cursor?: IdCursor;
 }
 
-export interface AdminUserMutationInput {
+export interface AdminActorContextInput {
   actorUserId: string;
-  targetUserId: string;
   context: RequestAuditContext;
+}
+
+export interface AdminUserMutationInput extends AdminActorContextInput {
+  targetUserId: string;
 }
 
 export interface AdminRoleChangeInput extends AdminUserMutationInput {
@@ -60,11 +59,7 @@ export type AdminUserMutationOutcome =
   | { status: 'unchanged'; user: AdminUserSummary }
   | { status: 'changed'; user: AdminUserSummary };
 
-export interface AdminRevokeSessionsInput {
-  actorUserId: string;
-  targetUserId: string;
-  context: RequestAuditContext;
-}
+export interface AdminRevokeSessionsInput extends AdminUserMutationInput {}
 
 export type AdminRevokeSessionsOutcome =
   | { status: 'not_found' }
@@ -95,24 +90,19 @@ export interface AdminCoachStudentsPage {
   hasMore: boolean;
 }
 
-export interface AdminAssignCoachLinkInput {
-  actorUserId: string;
+export interface AdminCoachLinkMutationInput extends AdminActorContextInput {
   coachId: string;
   studentId: string;
-  context: RequestAuditContext;
 }
+
+export interface AdminAssignCoachLinkInput extends AdminCoachLinkMutationInput {}
 
 export type AdminAssignCoachLinkOutcome =
   | { status: 'not_found' }
   | { status: 'not_eligible' }
-  | { status: 'linked'; link: CoachLinkRecord; created: boolean };
+  | { status: 'linked'; link: CoachLinkRecord };
 
-export interface AdminUnassignCoachLinkInput {
-  actorUserId: string;
-  coachId: string;
-  studentId: string;
-  context: RequestAuditContext;
-}
+export interface AdminUnassignCoachLinkInput extends AdminCoachLinkMutationInput {}
 
 export type AdminUnassignCoachLinkOutcome =
   | { status: 'not_found' }
@@ -140,7 +130,7 @@ export interface AdminAnalysisListFilter {
   userId?: string;
   status?: AnalysisStatus;
   limit: number;
-  cursor?: AdminIdCursor;
+  cursor?: IdCursor;
 }
 
 export type AdminAnalysisView = AnalysisView & { userId: string };
@@ -170,12 +160,16 @@ export interface AdminAuditListFilter {
   targetUserId?: string;
   action?: AdminAuditAction;
   limit: number;
-  cursor?: AdminIdCursor;
+  cursor?: IdCursor;
 }
 
 export interface AdminAuditListResult {
   events: AdminAuditEvent[];
   hasMore: boolean;
+}
+
+export interface AdminAuditRepository {
+  list(filter: AdminAuditListFilter): Promise<AdminAuditListResult>;
 }
 
 export interface AdminRepository {

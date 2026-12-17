@@ -2,6 +2,8 @@ import type { Pool } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import type { UserAccount } from '../auth/auth.types';
+import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from '../rbac/rbac.constants';
+import { isLastActiveAdmin } from '../rbac/rbac.rules';
 import { toUserAccount, USER_COLUMNS, type UserRow } from '../auth/auth.mapper';
 import type {
   AccountCredentials,
@@ -67,6 +69,7 @@ export class PostgresAccountRepository implements AccountRepository {
   deactivateAccount(userId: string): Promise<AccountMutationOutcome> {
     return withDatabaseError('account_deactivate', () =>
       inTransaction(this.pool, async (client) => {
+        await client.query(RBAC_ADMIN_ADVISORY_LOCK_SQL);
         const activeAdmins = await client.query<{ id: string }>(
           "SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL FOR UPDATE",
         );
@@ -85,6 +88,7 @@ export class PostgresAccountRepository implements AccountRepository {
   deleteAccount(userId: string): Promise<AccountMutationOutcome> {
     return withDatabaseError('account_delete', () =>
       inTransaction(this.pool, async (client) => {
+        await client.query(RBAC_ADMIN_ADVISORY_LOCK_SQL);
         const activeAdmins = await client.query<{ id: string }>(
           "SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL FOR UPDATE",
         );
@@ -130,8 +134,4 @@ export class PostgresAccountRepository implements AccountRepository {
         return { status: 'unlinked' };
       }));
   }
-}
-
-function isLastActiveAdmin(activeAdmins: { id: string }[], userId: string): boolean {
-  return activeAdmins.length === 1 && activeAdmins[0]?.id === userId;
 }

@@ -1,6 +1,5 @@
-import type { AnalysisHistoryService } from '../../modules/analysis/analysis-history.service';
 import { CoachService } from '../../modules/rbac/coach.service';
-import type { CoachRepository, CoachStudentProfile } from '../../modules/rbac/coach.types';
+import type { AnalysisHistoryReader, CoachRepository, CoachStudentProfile } from '../../modules/rbac/coach.types';
 
 const coachId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const studentId = 'b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d';
@@ -33,7 +32,7 @@ function createService() {
   };
   const service = new CoachService(
     repository,
-    history as unknown as AnalysisHistoryService,
+    history as unknown as AnalysisHistoryReader,
   );
   return { service, repository, history };
 }

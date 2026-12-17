@@ -1,6 +1,5 @@
 import type { UserAccount } from '../auth/auth.types';
-import type { UserRole } from '../rbac/rbac.types';
-import type { UserLinks } from './profile.types';
+import type { BasicUserProfile, UserLinks } from './profile.types';
 
 export interface UpdateProfileInput {
   username?: string;
@@ -10,18 +9,7 @@ export interface UpdateProfileInput {
   links?: Partial<UserLinks>;
 }
 
-export interface CoachSummary {
-  id: string;
-  username: string;
-  role: UserRole;
-  codeforcesHandle: string | null;
-  isVerified: boolean;
-  createdAt: string;
-  displayName: string | null;
-  bio: string | null;
-  links: UserLinks;
-  avatarUrl: string | null;
-}
+export interface CoachSummary extends BasicUserProfile {}
 
 export interface UserRepository {
   findById(userId: string): Promise<UserAccount | null>;

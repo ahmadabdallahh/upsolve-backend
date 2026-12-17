@@ -25,7 +25,7 @@ CREATE TABLE admin_audit_events (
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   ip text,
   user_agent text,
-  created_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT date_trunc('milliseconds', now()),
   CONSTRAINT admin_audit_events_action_check CHECK (action IN (
     'admin_bootstrapped',
     'role_changed',

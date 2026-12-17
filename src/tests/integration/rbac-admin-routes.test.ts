@@ -49,7 +49,6 @@ describe('admin RBAC routes', () => {
       }),
       assignCoachLink: jest.fn().mockResolvedValue({
         status: 'linked',
-        created: true,
         link: {
           coachId: adminId,
           studentId: targetId,

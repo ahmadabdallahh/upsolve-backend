@@ -7,7 +7,7 @@ import {
   toHistoryItem,
   type AnalysisExportResult,
   type AnalysisVisualizations,
-} from '../analysis/analysis-history.service';
+} from '../analysis/analysis-report-access';
 import type { AnalysisStatus } from '../analysis/analysis.types';
 import type {
   AdminAnalysisStatus,
@@ -78,12 +78,10 @@ export class AdminService {
       cursor,
     };
     const page = await this.repository.listUsers(filter);
-    const last = page.users.at(-1);
     return {
       users: page.users,
-      nextCursor: page.hasMore && last
-        ? encodeIdCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
+      nextCursor: nextCursor(page.hasMore, page.users, (last) =>
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
     };
   }
 
@@ -161,16 +159,14 @@ export class AdminService {
       cursor,
     });
     if (!page) throw new NotFoundError();
-    const last = page.links.at(-1);
     return {
       coachId,
       students: page.links,
-      nextCursor: page.hasMore && last
-        ? encodeUsernameCursor({
+      nextCursor: nextCursor(page.hasMore, page.links, (last) =>
+        encodeUsernameCursor({
           username: last.student.username,
           studentId: last.student.id,
-        })
-        : null,
+        })),
     };
   }
 
@@ -225,12 +221,10 @@ export class AdminService {
       limit: options.limit,
       cursor,
     });
-    const last = page.analyses.at(-1);
     return {
       analyses: page.analyses,
-      nextCursor: page.hasMore && last
-        ? encodeIdCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
+      nextCursor: nextCursor(page.hasMore, page.analyses, (last) =>
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
     };
   }
 
@@ -281,12 +275,10 @@ export class AdminService {
       cursor,
     };
     const page = await this.repository.listAuditEvents(filter);
-    const last = page.events.at(-1);
     return {
       events: page.events,
-      nextCursor: page.hasMore && last
-        ? encodeIdCursor({ createdAt: last.createdAt, id: last.id })
-        : null,
+      nextCursor: nextCursor(page.hasMore, page.events, (last) =>
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
     };
   }
 
@@ -295,6 +287,15 @@ export class AdminService {
     if (!analysis) throw new NotFoundError();
     return analysis;
   }
+}
+
+function nextCursor<T>(
+  hasMore: boolean,
+  items: T[],
+  encode: (last: T) => string,
+): string | null {
+  const last = items.at(-1);
+  return hasMore && last ? encode(last) : null;
 }
 
 function unwrapUserMutation(outcome: AdminUserMutationOutcome): AdminUserSummary {

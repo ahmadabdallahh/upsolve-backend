@@ -72,8 +72,8 @@ export const coachAnalysisParamsSchema = z.strictObject({
 });
 
 export const coachStudentAnalysesQuerySchema = z.strictObject({
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  cursor: z.string().min(1).max(256).optional(),
+  limit: limitSchema,
+  cursor: cursorSchema,
 });
 
 export const coachExportQuerySchema = z.strictObject({

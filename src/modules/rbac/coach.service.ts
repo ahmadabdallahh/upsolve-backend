@@ -1,6 +1,5 @@
 import { NotFoundError } from '../../utils/application-error';
-import type { AnalysisHistoryService } from '../analysis/analysis-history.service';
-import type { CoachRepository, CoachStudentProfile } from './coach.types';
+import type { AnalysisHistoryReader, CoachRepository, CoachStudentProfile } from './coach.types';
 import { decodeUsernameCursor, encodeUsernameCursor } from './rbac.cursor';
 
 export interface CoachListOptions {
@@ -11,7 +10,7 @@ export interface CoachListOptions {
 export class CoachService {
   constructor(
     private readonly repository: CoachRepository,
-    private readonly history: AnalysisHistoryService,
+    private readonly history: AnalysisHistoryReader,
   ) {}
 
   async listStudents(coachId: string, options: CoachListOptions): Promise<{

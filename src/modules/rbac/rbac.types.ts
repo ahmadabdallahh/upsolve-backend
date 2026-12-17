@@ -12,8 +12,10 @@ export interface RoleLookup {
   findAccessState(userId: string): Promise<UserAccessState | null>;
 }
 
+export type RoleBootstrapOutcome = 'promoted' | 'admin_exists' | 'no_candidate';
+
 export interface RoleBootstrapRepository {
-  bootstrapInitialAdmin(normalizedEmail: string): Promise<boolean>;
+  bootstrapInitialAdmin(normalizedEmail: string): Promise<RoleBootstrapOutcome>;
 }
 
 export const ADMIN_AUDIT_ACTIONS = [

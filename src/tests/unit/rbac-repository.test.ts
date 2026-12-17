@@ -2,12 +2,18 @@ import type { Pool, PoolClient } from 'pg';
 import { PostgresAdminAuditRepository } from '../../modules/rbac/admin-audit.repository';
 import { PostgresAdminRepository } from '../../modules/rbac/admin.repository';
 import { PostgresRbacRepository } from '../../modules/rbac/rbac.repository';
+import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from '../../modules/rbac/rbac.constants';
 import { RoleBootstrapService } from '../../modules/rbac/role-bootstrap.service';
+import { logger } from '../../utils/logger';
 
 const adminId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const targetId = 'b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d';
 const studentId = 'c1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d';
 const context = { ip: '127.0.0.1', userAgent: 'jest-agent' };
+
+const actorSnapshot = { id: adminId, username: 'admin_user', email: 'admin@example.com' };
+const targetSnapshot = { id: targetId, username: 'coder_17', email: 'coder@example.com' };
+const studentSnapshot = { id: studentId, username: 'student_17', email: 'student@example.com' };
 
 interface QueryCall {
   text: string;
@@ -29,6 +35,20 @@ function createClient(handler: (call: QueryCall) => { rows?: unknown[]; rowCount
   return { client, pool, calls };
 }
 
+function adminRepository(pool: Pool): PostgresAdminRepository {
+  return new PostgresAdminRepository(pool, {
+    list: jest.fn().mockResolvedValue({ events: [], hasMore: false }),
+  });
+}
+
+function isIdentityQuery(text: string): boolean {
+  return text.includes('SELECT id, username, email FROM users');
+}
+
+function identityRows(...rows: Array<{ id: string; username: string; email: string }>) {
+  return { rows };
+}
+
 function userRow(overrides: Record<string, unknown> = {}) {
   return {
     id: targetId,
@@ -45,6 +65,12 @@ function userRow(overrides: Record<string, unknown> = {}) {
     deactivated_at: null,
     ...overrides,
   };
+}
+
+function auditMetadata(calls: QueryCall[]): Record<string, unknown> {
+  const insert = calls.find((call) => call.text.includes('INSERT INTO admin_audit_events'));
+  expect(insert).toBeDefined();
+  return JSON.parse(String(insert?.values[3])) as Record<string, unknown>;
 }
 
 describe('PostgresRbacRepository', () => {
@@ -82,7 +108,7 @@ describe('PostgresRbacRepository', () => {
       return { rows: [] };
     });
     await expect(new PostgresRbacRepository(active.pool).bootstrapInitialAdmin('admin@example.com'))
-      .resolves.toBe(false);
+      .resolves.toBe('admin_exists');
     expect(active.calls.some((call) => call.text.includes('UPDATE users'))).toBe(false);
     expect(active.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(false);
@@ -93,7 +119,7 @@ describe('PostgresRbacRepository', () => {
       return { rows: [] };
     });
     await expect(new PostgresRbacRepository(noCandidate.pool)
-      .bootstrapInitialAdmin('admin@example.com')).resolves.toBe(false);
+      .bootstrapInitialAdmin('admin@example.com')).resolves.toBe('no_candidate');
     expect(noCandidate.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(false);
 
@@ -102,27 +128,28 @@ describe('PostgresRbacRepository', () => {
       if (call.text.includes('SELECT id') && call.text.includes('lower(email)')) {
         return { rows: [{ id: targetId }] };
       }
+      if (isIdentityQuery(call.text)) {
+        return identityRows({ id: targetId, username: 'coder_17', email: 'admin@example.com' });
+      }
       return { rows: [] };
     });
     await expect(new PostgresRbacRepository(promoted.pool)
-      .bootstrapInitialAdmin('admin@example.com')).resolves.toBe(true);
+      .bootstrapInitialAdmin('admin@example.com')).resolves.toBe('promoted');
     const update = promoted.calls.find((call) => call.text.includes('UPDATE users SET role'));
     expect(update?.values).toEqual([targetId]);
     const audit = promoted.calls.find((call) => call.text.includes('INSERT INTO admin_audit_events'));
-    expect(audit?.values).toEqual([
-      null,
-      targetId,
-      'admin_bootstrapped',
-      JSON.stringify({ email: 'admin@example.com' }),
-      null,
-      null,
-    ]);
+    expect(audit?.values.slice(0, 3)).toEqual([null, targetId, 'admin_bootstrapped']);
+    expect(auditMetadata(promoted.calls)).toEqual({
+      email: 'admin@example.com',
+      actor: null,
+      target: { id: targetId, username: 'coder_17', email: 'admin@example.com' },
+    });
   });
 });
 
 describe('RoleBootstrapService', () => {
   it('skips empty email and normalizes before delegating', async () => {
-    const repository = { bootstrapInitialAdmin: jest.fn().mockResolvedValue(true) };
+    const repository = { bootstrapInitialAdmin: jest.fn().mockResolvedValue('promoted') };
     await expect(new RoleBootstrapService(repository, '   ').ensureInitialAdmin())
       .resolves.toBe(false);
     expect(repository.bootstrapInitialAdmin).not.toHaveBeenCalled();
@@ -130,6 +157,45 @@ describe('RoleBootstrapService', () => {
     await expect(new RoleBootstrapService(repository, '  Admin@Example.COM ').ensureInitialAdmin())
       .resolves.toBe(true);
     expect(repository.bootstrapInitialAdmin).toHaveBeenCalledWith('admin@example.com');
+  });
+
+  it('caches admin_exists and promoted outcomes permanently', async () => {
+    const adminExists = { bootstrapInitialAdmin: jest.fn().mockResolvedValue('admin_exists') };
+    const adminExistsService = new RoleBootstrapService(adminExists, 'admin@example.com');
+    await expect(adminExistsService.ensureInitialAdmin()).resolves.toBe(false);
+    await expect(adminExistsService.ensureInitialAdmin()).resolves.toBe(false);
+    expect(adminExists.bootstrapInitialAdmin).toHaveBeenCalledTimes(1);
+
+    const promoted = { bootstrapInitialAdmin: jest.fn().mockResolvedValue('promoted') };
+    const promotedService = new RoleBootstrapService(promoted, 'admin@example.com');
+    await expect(promotedService.ensureInitialAdmin()).resolves.toBe(true);
+    await expect(promotedService.ensureInitialAdmin()).resolves.toBe(false);
+    expect(promoted.bootstrapInitialAdmin).toHaveBeenCalledTimes(1);
+  });
+
+  it('cools down no_candidate retries and warns once per attempt', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    let now = 1_000;
+    const repository = { bootstrapInitialAdmin: jest.fn().mockResolvedValue('no_candidate') };
+    const service = new RoleBootstrapService(repository, 'admin@example.com', {
+      now: () => now,
+      retryMs: 30_000,
+    });
+
+    await expect(service.ensureInitialAdmin()).resolves.toBe(false);
+    await expect(service.ensureInitialAdmin()).resolves.toBe(false);
+    expect(repository.bootstrapInitialAdmin).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    now += 29_999;
+    await expect(service.ensureInitialAdmin()).resolves.toBe(false);
+    expect(repository.bootstrapInitialAdmin).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    await expect(service.ensureInitialAdmin()).resolves.toBe(false);
+    expect(repository.bootstrapInitialAdmin).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 });
 
@@ -142,7 +208,7 @@ describe('PostgresAdminRepository', () => {
       if (call.text.includes('COUNT(*)')) return { rows: [{ count: 1 }] };
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(demote.pool).changeRole({
+    await expect(adminRepository(demote.pool).changeRole({
       actorUserId: adminId,
       targetUserId: adminId,
       toRole: 'user',
@@ -150,6 +216,23 @@ describe('PostgresAdminRepository', () => {
     })).resolves.toEqual({ status: 'last_admin' });
     expect(demote.calls.some((call) => call.text.includes('UPDATE users SET role'))).toBe(false);
     expect(demote.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
+      .toBe(false);
+    expect(demote.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(true);
+
+    const demoteUnverifiedToCoach = createClient((call) => {
+      if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
+        return { rows: [userRow({ id: adminId, role: 'admin', is_verified: false })] };
+      }
+      if (call.text.includes('COUNT(*)')) return { rows: [{ count: 1 }] };
+      return { rows: [] };
+    });
+    await expect(adminRepository(demoteUnverifiedToCoach.pool).changeRole({
+      actorUserId: adminId,
+      targetUserId: adminId,
+      toRole: 'coach',
+      context,
+    })).resolves.toEqual({ status: 'last_admin' });
+    expect(demoteUnverifiedToCoach.calls.some((call) => call.text.includes('UPDATE users SET role')))
       .toBe(false);
 
     const deactivate = createClient((call) => {
@@ -159,7 +242,7 @@ describe('PostgresAdminRepository', () => {
       if (call.text.includes('COUNT(*)')) return { rows: [{ count: 1 }] };
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(deactivate.pool).deactivateUser({
+    await expect(adminRepository(deactivate.pool).deactivateUser({
       actorUserId: adminId,
       targetUserId: adminId,
       context,
@@ -167,10 +250,11 @@ describe('PostgresAdminRepository', () => {
     expect(deactivate.calls.some((call) => call.text.includes('DELETE FROM session'))).toBe(false);
     expect(deactivate.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(false);
+    expect(deactivate.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(true);
   });
 
   it('records role change audit metadata and is idempotent for the same role', async () => {
-    const repository = new PostgresAdminRepository(createClient((call) => {
+    const repository = adminRepository(createClient((call) => {
       if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
         return { rows: [userRow({ role: 'user' })] };
       }
@@ -193,7 +277,7 @@ describe('PostgresAdminRepository', () => {
       }
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(noOp.pool).changeRole({
+    await expect(adminRepository(noOp.pool).changeRole({
       actorUserId: adminId,
       targetUserId: targetId,
       toRole: 'coach',
@@ -208,26 +292,26 @@ describe('PostgresAdminRepository', () => {
       if (call.text.includes('UPDATE users SET role')) {
         return { rows: [userRow({ role: 'coach' })] };
       }
-      if (call.text.includes('INSERT INTO admin_audit_events')) {
-        return { rows: [] };
+      if (isIdentityQuery(call.text)) {
+        return identityRows(actorSnapshot, targetSnapshot);
       }
       return { rows: [] };
     });
-    await new PostgresAdminRepository(audit.pool).changeRole({
+    await adminRepository(audit.pool).changeRole({
       actorUserId: adminId,
       targetUserId: targetId,
       toRole: 'coach',
       context,
     });
     const insert = audit.calls.find((call) => call.text.includes('INSERT INTO admin_audit_events'));
-    expect(insert?.values).toEqual([
-      adminId,
-      targetId,
-      'role_changed',
-      JSON.stringify({ fromRole: 'user', toRole: 'coach' }),
-      '127.0.0.1',
-      'jest-agent',
-    ]);
+    expect(insert?.values.slice(0, 3)).toEqual([adminId, targetId, 'role_changed']);
+    expect(insert?.values.slice(4)).toEqual(['127.0.0.1', 'jest-agent']);
+    expect(auditMetadata(audit.calls)).toEqual({
+      fromRole: 'user',
+      toRole: 'coach',
+      actor: actorSnapshot,
+      target: targetSnapshot,
+    });
 
     const ineligible = createClient((call) => {
       if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
@@ -235,7 +319,7 @@ describe('PostgresAdminRepository', () => {
       }
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(ineligible.pool).changeRole({
+    await expect(adminRepository(ineligible.pool).changeRole({
       actorUserId: adminId,
       targetUserId: targetId,
       toRole: 'admin',
@@ -243,8 +327,77 @@ describe('PostgresAdminRepository', () => {
     })).resolves.toEqual({ status: 'not_eligible' });
   });
 
+  it('records identity snapshots for deactivate and reactivate audits', async () => {
+    const deactivate = createClient((call) => {
+      if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
+        return { rows: [userRow()] };
+      }
+      if (call.text.includes('UPDATE users SET deactivated_at = now()')) {
+        return { rows: [userRow({ deactivated_at: '2026-01-04T00:00:00.000Z' })] };
+      }
+      if (isIdentityQuery(call.text)) {
+        return identityRows(actorSnapshot, targetSnapshot);
+      }
+      return { rows: [] };
+    });
+    await expect(adminRepository(deactivate.pool).deactivateUser({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toMatchObject({ status: 'changed' });
+    expect(deactivate.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(true);
+    expect(auditMetadata(deactivate.calls)).toEqual({
+      actor: actorSnapshot,
+      target: targetSnapshot,
+    });
+
+    const reactivate = createClient((call) => {
+      if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
+        return { rows: [userRow({ deactivated_at: '2026-01-04T00:00:00.000Z' })] };
+      }
+      if (call.text.includes('UPDATE users SET deactivated_at = NULL')) {
+        return { rows: [userRow()] };
+      }
+      if (isIdentityQuery(call.text)) {
+        return identityRows(actorSnapshot, targetSnapshot);
+      }
+      return { rows: [] };
+    });
+    await expect(adminRepository(reactivate.pool).reactivateUser({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toMatchObject({ status: 'changed' });
+    expect(reactivate.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(false);
+    expect(auditMetadata(reactivate.calls)).toEqual({
+      actor: actorSnapshot,
+      target: targetSnapshot,
+    });
+  });
+
+  it('revokes sessions without taking the admin advisory lock', async () => {
+    const revoke = createClient((call) => {
+      if (call.text === 'SELECT id FROM users WHERE id = $1') return { rows: [{ id: targetId }] };
+      if (call.text.includes("DELETE FROM session")) return { rowCount: 2 };
+      if (isIdentityQuery(call.text)) return identityRows(actorSnapshot, targetSnapshot);
+      return { rows: [] };
+    });
+    await expect(adminRepository(revoke.pool).revokeSessions({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toEqual({ status: 'revoked', revokedSessions: 2 });
+    expect(revoke.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(false);
+    expect(auditMetadata(revoke.calls)).toEqual({
+      revokedSessions: 2,
+      actor: actorSnapshot,
+      target: targetSnapshot,
+    });
+  });
+
   it('assigns and unassigns coach links with audit only on state change', async () => {
     const assignInserted = createClient((call) => {
+      if (isIdentityQuery(call.text)) return identityRows(actorSnapshot, studentSnapshot);
       if (call.text.includes('WHERE id = ANY($1::uuid[])')) {
         return {
           rows: [
@@ -265,14 +418,13 @@ describe('PostgresAdminRepository', () => {
       }
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(assignInserted.pool).assignCoachLink({
+    await expect(adminRepository(assignInserted.pool).assignCoachLink({
       actorUserId: adminId,
       coachId: adminId,
       studentId,
       context,
     })).resolves.toEqual({
       status: 'linked',
-      created: true,
       link: {
         coachId: adminId,
         studentId,
@@ -282,6 +434,13 @@ describe('PostgresAdminRepository', () => {
     });
     expect(assignInserted.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(true);
+    expect(assignInserted.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(false);
+    expect(auditMetadata(assignInserted.calls)).toEqual({
+      coachId: adminId,
+      studentId,
+      actor: actorSnapshot,
+      target: studentSnapshot,
+    });
 
     const assignExisting = createClient((call) => {
       if (call.text.includes('WHERE id = ANY($1::uuid[])')) {
@@ -305,23 +464,24 @@ describe('PostgresAdminRepository', () => {
       }
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(assignExisting.pool).assignCoachLink({
+    await expect(adminRepository(assignExisting.pool).assignCoachLink({
       actorUserId: adminId,
       coachId: adminId,
       studentId,
       context,
-    })).resolves.toMatchObject({ status: 'linked', created: false });
+    })).resolves.toMatchObject({ status: 'linked' });
     expect(assignExisting.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(false);
 
     const removed = createClient((call) => {
+      if (isIdentityQuery(call.text)) return identityRows(actorSnapshot, studentSnapshot);
       if (call.text.includes('FROM users WHERE id = ANY($1::uuid[])')) {
         return { rows: [{ id: adminId }, { id: studentId }] };
       }
       if (call.text.includes('DELETE FROM coach_students')) return { rows: [], rowCount: 1 };
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(removed.pool).unassignCoachLink({
+    await expect(adminRepository(removed.pool).unassignCoachLink({
       actorUserId: adminId,
       coachId: adminId,
       studentId,
@@ -329,6 +489,13 @@ describe('PostgresAdminRepository', () => {
     })).resolves.toEqual({ status: 'removed' });
     expect(removed.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(true);
+    expect(removed.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(false);
+    expect(auditMetadata(removed.calls)).toEqual({
+      coachId: adminId,
+      studentId,
+      actor: actorSnapshot,
+      target: studentSnapshot,
+    });
 
     const absent = createClient((call) => {
       if (call.text.includes('FROM users WHERE id = ANY($1::uuid[])')) {
@@ -337,7 +504,7 @@ describe('PostgresAdminRepository', () => {
       if (call.text.includes('DELETE FROM coach_students')) return { rows: [], rowCount: 0 };
       return { rows: [] };
     });
-    await expect(new PostgresAdminRepository(absent.pool).unassignCoachLink({
+    await expect(adminRepository(absent.pool).unassignCoachLink({
       actorUserId: adminId,
       coachId: adminId,
       studentId,
@@ -397,5 +564,8 @@ describe('PostgresAdminAuditRepository', () => {
       'd1d2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d',
       2,
     ]);
+    expect(queries[0]?.text).toContain('(created_at, id) <');
+    expect(queries[0]?.text).toContain('ORDER BY created_at DESC, id DESC');
+    expect(queries[0]?.text).not.toContain('date_trunc');
   });
 });

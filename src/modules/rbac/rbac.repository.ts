@@ -4,6 +4,7 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { insertAdminAuditEvent } from './admin-audit.repository';
 import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from './rbac.constants';
 import type {
+  RoleBootstrapOutcome,
   RoleBootstrapRepository,
   RoleLookup,
   UserAccessState,
@@ -35,17 +36,17 @@ export class PostgresRbacRepository implements RoleLookup, RoleBootstrapReposito
     });
   }
 
-  bootstrapInitialAdmin(normalizedEmail: string): Promise<boolean> {
+  bootstrapInitialAdmin(normalizedEmail: string): Promise<RoleBootstrapOutcome> {
     return withDatabaseError('rbac_admin_bootstrap', () => inTransaction(
       this.pool,
-      async (client) => {
+      async (client): Promise<RoleBootstrapOutcome> => {
         await client.query(RBAC_ADMIN_ADVISORY_LOCK_SQL);
         const active = await client.query<{ has_active_admin: boolean }>(
           `SELECT EXISTS(
              SELECT 1 FROM users WHERE role = 'admin' AND deactivated_at IS NULL
            ) AS has_active_admin`,
         );
-        if (active.rows[0]?.has_active_admin) return false;
+        if (active.rows[0]?.has_active_admin) return 'admin_exists';
         const candidate = await client.query<{ id: string }>(
           `SELECT id
            FROM users
@@ -54,7 +55,7 @@ export class PostgresRbacRepository implements RoleLookup, RoleBootstrapReposito
           [normalizedEmail],
         );
         const id = candidate.rows[0]?.id;
-        if (!id) return false;
+        if (!id) return 'no_candidate';
         await client.query(
           `UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1`,
           [id],
@@ -67,7 +68,7 @@ export class PostgresRbacRepository implements RoleLookup, RoleBootstrapReposito
           ip: null,
           userAgent: null,
         });
-        return true;
+        return 'promoted';
       },
     ));
   }

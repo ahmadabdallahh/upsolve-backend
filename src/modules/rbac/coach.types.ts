@@ -1,22 +1,32 @@
-import type { UserRole } from './rbac.types';
-import type { UserLinks } from '../users/profile.types';
+import type {
+  AnalysisExportResult,
+  AnalysisHistoryItem,
+  AnalysisListOptions,
+  AnalysisView,
+  AnalysisVisualizations,
+} from '../analysis/analysis-report-access';
+import type { BasicUserProfile } from '../users/profile.types';
 
-export interface CoachStudentProfile {
-  id: string;
-  username: string;
-  role: UserRole;
-  codeforcesHandle: string | null;
-  isVerified: boolean;
-  createdAt: string;
-  displayName: string | null;
-  bio: string | null;
-  links: UserLinks;
-  avatarUrl: string | null;
-}
+export interface CoachStudentProfile extends BasicUserProfile {}
 
 export interface StudentUsernameCursor {
   username: string;
   studentId: string;
+}
+
+export interface AnalysisHistoryReader {
+  list(userId: string, options: AnalysisListOptions): Promise<{
+    analyses: AnalysisHistoryItem[];
+    nextCursor: string | null;
+  }>;
+  get(userId: string, analysisId: string): Promise<AnalysisView>;
+  status(userId: string, analysisId: string): Promise<AnalysisHistoryItem & { errorCode: string | null }>;
+  visualizations(userId: string, analysisId: string): Promise<AnalysisVisualizations>;
+  export(
+    userId: string,
+    analysisId: string,
+    format: 'markdown' | 'csv',
+  ): Promise<AnalysisExportResult>;
 }
 
 export interface CoachRepository {

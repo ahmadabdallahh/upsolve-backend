@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HttpError } from '../../utils/application-error';
+import { decodeJsonCursor, encodeJsonCursor } from '../../utils/json-cursor';
 
 const idCursorSchema = z.strictObject({
   createdAt: z.string().datetime({ offset: true }),
@@ -12,20 +12,14 @@ export interface IdCursor {
 }
 
 export function encodeIdCursor(cursor: IdCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+  return encodeJsonCursor({ createdAt: cursor.createdAt, id: cursor.id });
 }
 
 export function decodeIdCursor(cursor: string, message: string): IdCursor {
-  try {
-    const json = Buffer.from(cursor, 'base64url').toString('utf8');
-    const parsed = idCursorSchema.safeParse(JSON.parse(json));
-    if (!parsed.success || Buffer.from(json).toString('base64url') !== cursor) {
-      throw new Error('Invalid cursor.');
-    }
-    return parsed.data;
-  } catch {
-    throw new HttpError(422, 'VALIDATION_ERROR', message);
-  }
+  return decodeJsonCursor(cursor, idCursorSchema, message, (value) => ({
+    createdAt: value.createdAt,
+    id: value.id,
+  }));
 }
 
 const usernameCursorSchema = z.strictObject({
@@ -39,18 +33,12 @@ export interface UsernameCursor {
 }
 
 export function encodeUsernameCursor(cursor: UsernameCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+  return encodeJsonCursor({ username: cursor.username, studentId: cursor.studentId });
 }
 
 export function decodeUsernameCursor(cursor: string, message: string): UsernameCursor {
-  try {
-    const json = Buffer.from(cursor, 'base64url').toString('utf8');
-    const parsed = usernameCursorSchema.safeParse(JSON.parse(json));
-    if (!parsed.success || Buffer.from(json).toString('base64url') !== cursor) {
-      throw new Error('Invalid cursor.');
-    }
-    return parsed.data;
-  } catch {
-    throw new HttpError(422, 'VALIDATION_ERROR', message);
-  }
+  return decodeJsonCursor(cursor, usernameCursorSchema, message, (value) => ({
+    username: value.username,
+    studentId: value.studentId,
+  }));
 }

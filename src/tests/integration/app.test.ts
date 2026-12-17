@@ -42,6 +42,28 @@ describe('application HTTP boundary', () => {
     expect(oversized.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
   });
 
+  it('runs initial admin middleware before the CSRF token route', async () => {
+    const calls: string[] = [];
+    const appWithBootstrap = createApp({
+      frontendUrl: FRONTEND_ORIGIN,
+      trustProxyHops: 0,
+      sessionMiddleware: session({
+        secret: 'integration-test-session-secret-with-more-than-32-characters',
+        resave: false,
+        saveUninitialized: false,
+      }),
+      initialAdminMiddleware: (_request, _response, next) => {
+        calls.push('bootstrap');
+        next();
+      },
+    });
+    const response = await request(appWithBootstrap)
+      .get('/api/v1/auth/csrf')
+      .set('Origin', FRONTEND_ORIGIN);
+    expect(response.status).toBe(200);
+    expect(calls).toEqual(['bootstrap']);
+  });
+
   it('wires a session-bound CSRF token endpoint and protects API mutations', async () => {
     const client = request.agent(app);
     const tokenResponse = await client

@@ -175,7 +175,7 @@ describe('AdminService', () => {
       createdBy: adminId,
       createdAt: '2026-01-04T10:00:00.000Z',
     };
-    repository.assignCoachLink.mockResolvedValueOnce({ status: 'linked', link, created: true });
+    repository.assignCoachLink.mockResolvedValueOnce({ status: 'linked', link });
     await expect(service.assignCoachStudent(adminId, adminId, targetId, context))
       .resolves.toEqual(link);
 

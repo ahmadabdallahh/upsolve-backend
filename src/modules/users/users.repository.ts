@@ -2,9 +2,10 @@ import type { Pool } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { isUniqueViolation, withDatabaseError } from '../../database/with-database-error';
 import { ConflictError } from '../../utils/application-error';
+import { ELIGIBLE_COACH_SQL } from '../rbac/rbac.rules';
 import type { UserAccount } from '../auth/auth.types';
 import { ALIASED_USER_COLUMNS, toUserAccount, USER_COLUMNS, type UserRow } from '../auth/auth.mapper';
-import { normalizeUserLinks } from './profile.types';
+import { toBasicUserProfile } from './profile.types';
 import type {
   AvatarKeyUpdate,
   AvatarRepository,
@@ -108,13 +109,11 @@ export class PostgresUserRepository implements UserRepository, AvatarRepository 
          FROM coach_students cs
          JOIN users u ON u.id = cs.coach_id
          WHERE cs.student_id = $1
-           AND u.role = 'coach'
-           AND u.is_verified = true
-           AND u.deactivated_at IS NULL
+           AND ${ELIGIBLE_COACH_SQL('u')}
          ORDER BY u.username ASC`,
         [studentId],
       );
-      return result.rows.map((row) => toCoachSummary(toUserAccount(row)));
+      return result.rows.map(toBasicUserProfile);
     });
   }
 
@@ -122,19 +121,4 @@ export class PostgresUserRepository implements UserRepository, AvatarRepository 
     const coaches = await this.listActiveCoachesForStudent(studentId);
     return coaches.map((coach) => coach.id);
   }
-}
-
-function toCoachSummary(user: UserAccount): CoachSummary {
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role,
-    codeforcesHandle: user.codeforcesHandle,
-    isVerified: user.isVerified,
-    createdAt: user.createdAt,
-    displayName: user.displayName ?? null,
-    bio: user.bio ?? null,
-    links: user.links ?? normalizeUserLinks(undefined),
-    avatarUrl: user.avatarUrl ?? null,
-  };
 }

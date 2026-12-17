@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { PostgresAccountRepository } from '../../modules/users/account.repository';
+import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from '../../modules/rbac/rbac.constants';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 
@@ -23,6 +24,9 @@ describe('PostgresAccountRepository last-admin guard', () => {
     });
 
     await expect(new PostgresAccountRepository(pool).deactivateAccount(userId)).resolves.toBe('last_admin');
+    expect(queries).toContain(RBAC_ADMIN_ADVISORY_LOCK_SQL);
+    expect(queries.indexOf(RBAC_ADMIN_ADVISORY_LOCK_SQL))
+      .toBeLessThan(queries.findIndex((text) => text.includes("role = 'admin'") && text.includes('FOR UPDATE')));
     expect(queries.some((text) => text.includes("role = 'admin'") && text.includes('FOR UPDATE'))).toBe(true);
     expect(queries.some((text) => text.startsWith('UPDATE users'))).toBe(false);
     expect(queries.some((text) => text.includes('DELETE FROM session'))).toBe(false);
@@ -47,6 +51,7 @@ describe('PostgresAccountRepository last-admin guard', () => {
     });
 
     await expect(new PostgresAccountRepository(pool).deleteAccount(userId)).resolves.toBe('last_admin');
+    expect(queries).toContain(RBAC_ADMIN_ADVISORY_LOCK_SQL);
     expect(queries.some((text) => text.includes('DELETE FROM session'))).toBe(false);
     expect(queries.some((text) => text.startsWith('DELETE FROM users'))).toBe(false);
   });

@@ -43,6 +43,7 @@ import { ContestService } from './modules/contests/contest.service';
 import { createContestsRouter } from './modules/contests/contests.routes';
 import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
 import { RoleBootstrapService } from './modules/rbac/role-bootstrap.service';
+import { PostgresAdminAuditRepository } from './modules/rbac/admin-audit.repository';
 import { PostgresAdminRepository } from './modules/rbac/admin.repository';
 import { AdminService } from './modules/rbac/admin.service';
 import { createAdminRouter } from './modules/rbac/admin.routes';
@@ -132,15 +133,10 @@ const contestService = new ContestService(codeforcesClient, userRepository);
 const rbacRepository = new PostgresRbacRepository(pool);
 const requireRole = createRequireRole(rbacRepository);
 const roleBootstrapService = new RoleBootstrapService(rbacRepository, env.INITIAL_ADMIN_EMAIL);
-const adminService = new AdminService(new PostgresAdminRepository(pool));
+const adminAuditRepository = new PostgresAdminAuditRepository(pool);
+const adminService = new AdminService(new PostgresAdminRepository(pool, adminAuditRepository));
 const coachService = new CoachService(new PostgresCoachRepository(pool), analysisHistoryService);
-const initialAdminMiddleware: RequestHandler = async (request, _response, next) => {
-  const needsBootstrapCheck = request.originalUrl.startsWith('/api/v1/auth/')
-    || request.originalUrl.startsWith('/api/v1/users/me');
-  if (!needsBootstrapCheck) {
-    next();
-    return;
-  }
+const initialAdminMiddleware: RequestHandler = async (_request, _response, next) => {
   try {
     await roleBootstrapService.ensureInitialAdmin();
     next();

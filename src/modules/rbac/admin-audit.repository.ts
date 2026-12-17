@@ -14,10 +14,50 @@ interface AdminAuditRow {
   created_at: Date | string;
 }
 
+export interface AdminAuditIdentitySnapshot {
+  id: string;
+  username: string;
+  email: string;
+}
+
+export interface AdminAuditAttributionSnapshot {
+  actor: AdminAuditIdentitySnapshot | null;
+  target: AdminAuditIdentitySnapshot | null;
+}
+
+interface AdminAuditIdentityRow {
+  id: string;
+  username: string;
+  email: string;
+}
+
+export async function loadAdminAuditAttribution(
+  client: PoolClient,
+  actorUserId: string | null,
+  targetUserId: string | null,
+): Promise<AdminAuditAttributionSnapshot> {
+  const ids = Array.from(new Set(
+    [actorUserId, targetUserId].filter((id): id is string => id !== null),
+  ));
+  if (ids.length === 0) return { actor: null, target: null };
+  const result = await client.query<AdminAuditIdentityRow>(
+    `SELECT id, username, email FROM users WHERE id = ANY($1::uuid[])`,
+    [ids],
+  );
+  const snapshots = new Map<string, AdminAuditIdentitySnapshot>(
+    result.rows.map((row) => [row.id, { id: row.id, username: row.username, email: row.email }]),
+  );
+  return {
+    actor: actorUserId ? snapshots.get(actorUserId) ?? null : null,
+    target: targetUserId ? snapshots.get(targetUserId) ?? null : null,
+  };
+}
+
 export async function insertAdminAuditEvent(
   client: PoolClient,
   input: AdminAuditInsertInput,
 ): Promise<void> {
+  const attribution = await loadAdminAuditAttribution(client, input.actorUserId, input.targetUserId);
   await client.query(
     `INSERT INTO admin_audit_events
        (actor_user_id, target_user_id, action, metadata, ip, user_agent)
@@ -26,7 +66,7 @@ export async function insertAdminAuditEvent(
       input.actorUserId,
       input.targetUserId,
       input.action,
-      JSON.stringify(input.metadata),
+      JSON.stringify({ ...input.metadata, ...attribution }),
       input.ip,
       input.userAgent,
     ],
@@ -36,24 +76,6 @@ export async function insertAdminAuditEvent(
 export class PostgresAdminAuditRepository {
   constructor(private readonly pool: Pool) {}
 
-  record(input: AdminAuditInsertInput): Promise<void> {
-    return withDatabaseError('admin_audit_record', async () => {
-      await this.pool.query(
-        `INSERT INTO admin_audit_events
-           (actor_user_id, target_user_id, action, metadata, ip, user_agent)
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6)`,
-        [
-          input.actorUserId,
-          input.targetUserId,
-          input.action,
-          JSON.stringify(input.metadata),
-          input.ip,
-          input.userAgent,
-        ],
-      );
-    });
-  }
-
   list(filter: AdminAuditListFilter): Promise<AdminAuditListResult> {
     return withDatabaseError('admin_audit_list', async () => {
       const result = await this.pool.query<AdminAuditRow>(
@@ -62,9 +84,8 @@ export class PostgresAdminAuditRepository {
          WHERE ($1::uuid IS NULL OR actor_user_id = $1::uuid)
            AND ($2::uuid IS NULL OR target_user_id = $2::uuid)
            AND ($3::text IS NULL OR action = $3::text)
-           AND ($4::timestamptz IS NULL OR (date_trunc('milliseconds', created_at), id)
-             < (date_trunc('milliseconds', $4::timestamptz), $5::uuid))
-         ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
+           AND ($4::timestamptz IS NULL OR (created_at, id) < ($4::timestamptz, $5::uuid))
+         ORDER BY created_at DESC, id DESC
          LIMIT $6`,
         [
           filter.actorUserId ?? null,
@@ -95,16 +116,16 @@ function toAdminAuditEvent(row: AdminAuditRow): AdminAuditEvent {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function normalizeMetadata(value: unknown): Record<string, unknown> {
-  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
+  if (isRecord(value)) return value;
   if (typeof value === 'string') {
     try {
       const parsed: unknown = JSON.parse(value);
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
+      if (isRecord(parsed)) return parsed;
     } catch {
       return {};
     }
