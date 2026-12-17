@@ -120,14 +120,14 @@ const analysisShareService = new AnalysisShareService(
 );
 const contestService = new ContestService(codeforcesClient, userRepository);
 
-async function listen(): Promise<Server> {
+export function createRuntimeApp() {
   const sessionCookie = {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
     sameSite: env.SESSION_COOKIE_SAME_SITE,
     path: '/',
   } as const;
-  const app = createApp({
+  return createApp({
     frontendUrl: env.FRONTEND_URL,
     trustProxyHops: env.TRUST_PROXY_HOPS,
     sessionMiddleware: createSessionMiddleware(pool, env),
@@ -158,7 +158,10 @@ async function listen(): Promise<Server> {
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
     contestsRouter: createContestsRouter(contestService),
   });
+}
 
+async function listen(): Promise<Server> {
+  const app = createRuntimeApp();
   return new Promise((resolve, reject) => {
     const server = app.listen(env.PORT, () => resolve(server));
     server.once('error', reject);
@@ -205,11 +208,13 @@ async function startServer(): Promise<void> {
   registerServerLifecycle(server);
 }
 
-void startServer().catch(async (error: unknown) => {
-  const errorName = error instanceof Error ? error.name : 'UnknownError';
-  logger.error('server.startup_failed', { errorName });
-  await pool.end().catch(() => {
-    logger.error('server.database_shutdown_failed');
+if (process.env.VERCEL !== '1') {
+  void startServer().catch(async (error: unknown) => {
+    const errorName = error instanceof Error ? error.name : 'UnknownError';
+    logger.error('server.startup_failed', { errorName });
+    await pool.end().catch(() => {
+      logger.error('server.database_shutdown_failed');
+    });
+    process.exitCode = 1;
   });
-  process.exitCode = 1;
-});
+}
