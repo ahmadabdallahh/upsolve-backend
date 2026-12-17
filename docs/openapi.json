@@ -171,6 +171,385 @@
                         "nullable": true
                     }
                 }
+            },
+            "ContestWindowSource": {
+                "type": "string",
+                "enum": [
+                    "contest_metadata",
+                    "rating_update_cutoff"
+                ],
+                "description": "contest_metadata when exact contest metadata window is used; rating_update_cutoff when approximate fallback is used."
+            },
+            "ContestListItem": {
+                "type": "object",
+                "required": [
+                    "contestId",
+                    "contestName",
+                    "date",
+                    "ratingBefore",
+                    "ratingAfter",
+                    "ratingChange",
+                    "rank",
+                    "windowSource",
+                    "attemptedProblems",
+                    "solvedProblems",
+                    "upsolvedProblems",
+                    "stillUnsolvedProblems",
+                    "missedOpportunityCount",
+                    "highPriorityMissedCount",
+                    "mediumPriorityMissedCount",
+                    "submissionCount",
+                    "failedSubmissionCount"
+                ],
+                "properties": {
+                    "contestId": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "contestName": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ratingBefore": {
+                        "type": "integer"
+                    },
+                    "ratingAfter": {
+                        "type": "integer"
+                    },
+                    "ratingChange": {
+                        "type": "integer"
+                    },
+                    "rank": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "windowSource": {
+                        "$ref": "#/components/schemas/ContestWindowSource"
+                    },
+                    "attemptedProblems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "solvedProblems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "upsolvedProblems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "stillUnsolvedProblems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "missedOpportunityCount": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "highPriorityMissedCount": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "mediumPriorityMissedCount": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "submissionCount": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "failedSubmissionCount": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                }
+            },
+            "ContestListResponse": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "handle": {
+                                "type": "string"
+                            },
+                            "contests": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/ContestListItem"
+                                }
+                            },
+                            "nextCursor": {
+                                "type": "string",
+                                "nullable": true
+                            }
+                        }
+                    }
+                }
+            },
+            "ContestProblem": {
+                "type": "object",
+                "properties": {
+                    "problemIdentity": {
+                        "type": "string"
+                    },
+                    "problemIndex": {
+                        "type": "string"
+                    },
+                    "rating": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "solved_in_contest",
+                            "upsolved",
+                            "unsolved"
+                        ]
+                    },
+                    "attemptedInContest": {
+                        "type": "boolean"
+                    },
+                    "solvedInContest": {
+                        "type": "boolean"
+                    },
+                    "missedOpportunity": {
+                        "type": "boolean"
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": [
+                            "high",
+                            "medium"
+                        ],
+                        "nullable": true
+                    },
+                    "wrongAttempts": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "verdictCounts": {
+                        "type": "object",
+                        "properties": {
+                            "accepted": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "failed": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "unjudged": {
+                                "type": "integer",
+                                "minimum": 0
+                            }
+                        }
+                    },
+                    "firstAttemptAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "lastAttemptAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "firstAcceptedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "solveDurationSeconds": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "nullable": true
+                    }
+                }
+            },
+            "ContestMissedOpportunity": {
+                "type": "object",
+                "properties": {
+                    "problemIdentity": {
+                        "type": "string"
+                    },
+                    "problemIndex": {
+                        "type": "string"
+                    },
+                    "rating": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": [
+                            "high",
+                            "medium"
+                        ]
+                    },
+                    "wrongAttempts": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "firstAttemptAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "lastAttemptAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "upsolved": {
+                        "type": "boolean"
+                    },
+                    "firstAcceptedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    }
+                }
+            },
+            "ContestDetailResponse": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "handle": {
+                                "type": "string"
+                            },
+                            "contest": {
+                                "type": "object",
+                                "properties": {
+                                    "contestId": {
+                                        "type": "integer",
+                                        "minimum": 1
+                                    },
+                                    "contestName": {
+                                        "type": "string"
+                                    },
+                                    "date": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    },
+                                    "ratingBefore": {
+                                        "type": "integer"
+                                    },
+                                    "ratingAfter": {
+                                        "type": "integer"
+                                    },
+                                    "ratingChange": {
+                                        "type": "integer"
+                                    },
+                                    "rank": {
+                                        "type": "integer",
+                                        "nullable": true
+                                    },
+                                    "startAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "nullable": true
+                                    },
+                                    "durationSeconds": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "nullable": true
+                                    },
+                                    "windowSource": {
+                                        "$ref": "#/components/schemas/ContestWindowSource"
+                                    },
+                                    "summary": {
+                                        "type": "object",
+                                        "properties": {
+                                            "attemptedProblems": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "solvedProblems": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "missedOpportunityCount": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "highPriorityMissedCount": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "mediumPriorityMissedCount": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "upsolvedProblems": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "stillUnsolvedProblems": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "submissionCount": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "failedSubmissionCount": {
+                                                "type": "integer",
+                                                "minimum": 0
+                                            },
+                                            "acceptanceRate": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1,
+                                                "nullable": true
+                                            },
+                                            "solveRate": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1,
+                                                "nullable": true
+                                            },
+                                            "averageSolveDurationSeconds": {
+                                                "type": "number",
+                                                "nullable": true
+                                            },
+                                            "medianSolveDurationSeconds": {
+                                                "type": "number",
+                                                "nullable": true
+                                            }
+                                        }
+                                    },
+                                    "problems": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/ContestProblem"
+                                        }
+                                    },
+                                    "missedOpportunities": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/ContestMissedOpportunity"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     },
@@ -1536,16 +1915,38 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "rated contest list with nextCursor"
+                        "description": "rated contest list with nextCursor; each item includes windowSource enum (contest_metadata or rating_update_cutoff; fallback approximate)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContestListResponse"
+                                }
+                            }
+                        }
                     },
                     "401": {
-                        "description": "auth required"
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "404": {
+                        "description": "CODEFORCES_PROFILE_NOT_FOUND when Codeforces does not know the handle"
                     },
                     "422": {
-                        "description": "validation error or missing/invalid handle"
+                        "description": "VALIDATION_ERROR (invalid query/cursor; malformed query handle), CODEFORCES_HANDLE_REQUIRED, CODEFORCES_INVALID_HANDLE (validated/saved handle), or CODEFORCES_HISTORY_LIMIT_EXCEEDED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     },
                     "502": {
-                        "description": "codeforces upstream error"
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE (including malformed contest metadata), CODEFORCES_RESPONSE_TOO_LARGE, or CONFLICTING_SUBMISSION_ID"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY (pending handle-load cap reached)"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT (75-second cold-load deadline exceeded)"
                     }
                 }
             }
@@ -1581,19 +1982,38 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "contest detail with problems and missed opportunities"
+                        "description": "contest detail with windowSource enum (contest_metadata or rating_update_cutoff; fallback approximate), problems with participant-aware status, and missed opportunities",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ContestDetailResponse"
+                                }
+                            }
+                        }
                     },
                     "401": {
-                        "description": "auth required"
+                        "description": "AUTH_REQUIRED"
                     },
                     "404": {
-                        "description": "contest not found in rated history or codeforces profile not found"
+                        "description": "CONTEST_NOT_FOUND when contestId is not in rated history, or CODEFORCES_PROFILE_NOT_FOUND when Codeforces does not know the handle"
                     },
                     "422": {
-                        "description": "validation error or missing/invalid handle"
+                        "description": "VALIDATION_ERROR (invalid query/params; malformed query handle), CODEFORCES_HANDLE_REQUIRED, CODEFORCES_INVALID_HANDLE (validated/saved handle), or CODEFORCES_HISTORY_LIMIT_EXCEEDED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     },
                     "502": {
-                        "description": "codeforces upstream error"
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE (including malformed contest metadata), CODEFORCES_RESPONSE_TOO_LARGE, or CONFLICTING_SUBMISSION_ID"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY (pending handle-load cap reached)"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT (75-second cold-load deadline exceeded)"
                     }
                 }
             }

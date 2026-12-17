@@ -79,7 +79,7 @@ History routes (list, status, export, visualizations, get, delete) are registere
 | GET | `/contests` | A | – | `analysis-read` | `ContestsController.list` |
 | GET | `/contests/:contestId` | A | – | `analysis-read` | `ContestsController.get` |
 
-Both endpoints accept optional `handle` (falling back to the saved `codeforcesHandle`) and read only rated contests from Codeforces `user.rating`. Results are cached in memory for 15 minutes; `:contestId` is a positive integer. Full contract: [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
+Both endpoints accept optional `handle` (public Codeforces data; any authenticated user may query any valid handle; falls back to saved `codeforcesHandle`) and read only rated contests from Codeforces `user.rating`. Analysis is deterministic and participant-aware: submissions preserve `author.participantType`, only `CONTESTANT` is official, non-official or post-window acceptances are `upsolved`, and fallback timestamp classification is marked with `windowSource` on list and detail responses. Results are cached in memory for 15 minutes with max 100 handles, max 200,000 cached submissions, max 4 pending handle loads, single-flight per key, insertion-oldest eviction, a 75-second cold-load deadline (`504 CODEFORCES_TIMEOUT`), `503 CODEFORCES_BUSY` at the pending cap, and caller cancellation isolated from shared loads. Conflicting duplicate submission IDs return `502 CONFLICTING_SUBMISSION_ID`; no database schema changes are made. `:contestId` is a positive integer. Full contract: [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
 
 ## Middleware order (src/app.ts)
 
