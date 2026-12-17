@@ -1,6 +1,6 @@
-import { z } from 'zod';
-import { HttpError, NotFoundError } from '../../utils/application-error';
+import { CodeforcesError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
+import { uniqueSubmissions } from '../analysis/engine/problem-index';
 import type { CodeforcesClient } from '../codeforces/codeforces.client';
 import type {
   NormalizedContestMetadata,
@@ -15,13 +15,10 @@ import type {
   ContestDetailResult,
   ContestListResult,
 } from './contest.analysis.types';
+import { decodeCursor, encodeCursor } from './contests.validation';
+import type { ContestCursor } from './contests.validation';
 
-const cursorSchema = z.strictObject({
-  ratingUpdateTimeSeconds: z.number().safe().int().nonnegative(),
-  contestId: z.number().safe().int().positive(),
-});
-
-type ContestCursor = z.infer<typeof cursorSchema>;
+export const CONTEST_LOAD_TIMEOUT_MS = 75_000;
 
 export type ContestCodeforcesClient = Pick<
   CodeforcesClient,
@@ -55,8 +52,8 @@ export class ContestService {
     const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
     const handle = await this.resolveHandle(userId, options.handle);
     const [data, metadata] = await Promise.all([
-      this.loadHandleData(handle, signal),
-      this.loadMetadata(signal),
+      this.waitFor(this.loadHandleData(handle), signal),
+      this.waitFor(this.loadMetadata(), signal),
     ]);
     const sorted = [...data.ratingChanges].sort(compareRatingChanges);
     const remaining = cursor
@@ -77,7 +74,7 @@ export class ContestService {
       contests,
       nextCursor: hasMore && last
         ? encodeCursor({
-          ratingUpdateTimeSeconds: ratingUpdateSeconds(last),
+          ratingUpdateTimeSeconds: last.ratingUpdateTimeSeconds,
           contestId: last.contestId,
         })
         : null,
@@ -92,8 +89,8 @@ export class ContestService {
   ): Promise<ContestDetailResult> {
     const handle = await this.resolveHandle(userId, options.handle);
     const [data, metadata] = await Promise.all([
-      this.loadHandleData(handle, signal),
-      this.loadMetadata(signal),
+      this.waitFor(this.loadHandleData(handle), signal),
+      this.waitFor(this.loadMetadata(), signal),
     ]);
     const ratingChange = data.ratingChanges.find((change) => change.contestId === contestId);
     if (!ratingChange) {
@@ -122,46 +119,88 @@ export class ContestService {
     return user.codeforcesHandle;
   }
 
-  private loadHandleData(handle: string, signal: AbortSignal): Promise<HandleContestData> {
+  private loadHandleData(handle: string): Promise<HandleContestData> {
     return this.cache.loadHandle(handle, async () => {
-      const [profile, ratingChanges, submissions] = await Promise.all([
-        this.codeforces.getUserInfo(handle, signal),
-        this.codeforces.getUserRating(handle, signal),
-        this.codeforces.getUserStatus(handle, signal),
-      ]);
-      return { handle: profile.handle, ratingChanges, submissions };
+      const timeoutSignal = AbortSignal.timeout(CONTEST_LOAD_TIMEOUT_MS);
+      const controller = new AbortController();
+      const fetchSignal = AbortSignal.any([timeoutSignal, controller.signal]);
+      try {
+        const [profile, ratingChanges, rawSubmissions] = await Promise.all([
+          this.codeforces.getUserInfo(handle, fetchSignal),
+          this.codeforces.getUserRating(handle, fetchSignal),
+          this.codeforces.getUserStatus(handle, fetchSignal),
+        ]);
+        const submissions = uniqueSubmissions(rawSubmissions);
+        return { handle: profile.handle, ratingChanges, submissions };
+      } catch (error) {
+        controller.abort(error);
+        if (timeoutSignal.aborted) {
+          throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces history load timed out.');
+        }
+        if (error instanceof HttpError && error.code === 'CONFLICTING_SUBMISSION_ID') {
+          throw new HttpError(502, 'CONFLICTING_SUBMISSION_ID', 'Codeforces returned conflicting submission ids.');
+        }
+        throw error;
+      }
     });
   }
 
-  private async loadMetadata(signal: AbortSignal): Promise<Map<number, NormalizedContestMetadata>> {
+  private async loadMetadata(): Promise<Map<number, NormalizedContestMetadata>> {
     try {
       return await this.cache.loadMetadata(async () => {
-        const contests = await this.codeforces.getContestList(signal);
-        return new Map(contests.map((contest) => [contest.contestId, contest]));
+        const timeoutSignal = AbortSignal.timeout(CONTEST_LOAD_TIMEOUT_MS);
+        try {
+          const contests = await this.codeforces.getContestList(timeoutSignal);
+          return new Map(contests.map((contest) => [contest.contestId, contest]));
+        } catch (error) {
+          if (timeoutSignal.aborted) {
+            throw new CodeforcesError('CODEFORCES_TIMEOUT', 504);
+          }
+          throw error;
+        }
       });
     } catch (error) {
-      if (signal.aborted) throw error;
-      logger.warn('contests.metadata_unavailable', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-      return new Map();
+      if (error instanceof CodeforcesError) {
+        if (error.code === 'CODEFORCES_INVALID_RESPONSE') throw error;
+        const stale = this.cache.getStaleMetadata();
+        if (stale) return stale;
+        logger.warn('contests.metadata_unavailable', {
+          errorName: error.name,
+        });
+        return new Map();
+      }
+      throw error;
     }
+  }
+
+  private waitFor<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
   }
 }
 
 function compareRatingChanges(left: NormalizedRatingChange, right: NormalizedRatingChange): number {
-  const timeDifference = ratingUpdateSeconds(right) - ratingUpdateSeconds(left);
+  const timeDifference = right.ratingUpdateTimeSeconds - left.ratingUpdateTimeSeconds;
   return timeDifference !== 0 ? timeDifference : right.contestId - left.contestId;
 }
 
 function isAfterCursor(change: NormalizedRatingChange, cursor: ContestCursor): boolean {
-  const seconds = ratingUpdateSeconds(change);
+  const seconds = change.ratingUpdateTimeSeconds;
   return seconds < cursor.ratingUpdateTimeSeconds
     || (seconds === cursor.ratingUpdateTimeSeconds && change.contestId < cursor.contestId);
-}
-
-function ratingUpdateSeconds(change: NormalizedRatingChange): number {
-  return Math.floor(Date.parse(change.date) / 1000);
 }
 
 function groupSubmissionsByContest(submissions: NormalizedSubmission[]): Map<number, NormalizedSubmission[]> {
@@ -173,21 +212,4 @@ function groupSubmissionsByContest(submissions: NormalizedSubmission[]): Map<num
     grouped.set(submission.contestId, entries);
   }
   return grouped;
-}
-
-function decodeCursor(cursor: string): ContestCursor {
-  try {
-    const json = Buffer.from(cursor, 'base64url').toString('utf8');
-    const parsed = cursorSchema.safeParse(JSON.parse(json));
-    if (!parsed.success || Buffer.from(json).toString('base64url') !== cursor) {
-      throw new Error('Invalid cursor.');
-    }
-    return parsed.data;
-  } catch {
-    throw new HttpError(422, 'VALIDATION_ERROR', 'The contest cursor is invalid.');
-  }
-}
-
-function encodeCursor(cursor: ContestCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
 }

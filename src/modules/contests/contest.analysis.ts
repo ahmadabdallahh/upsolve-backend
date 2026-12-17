@@ -1,4 +1,5 @@
 import { mean, median, ratio } from '../analysis/engine/numeric';
+import { uniqueSubmissions } from '../analysis/engine/problem-index';
 import type { NormalizedSubmission } from '../codeforces/normalizer';
 import type {
   ContestAnalysisDetail,
@@ -95,6 +96,7 @@ export function toContestListItem(detail: ContestAnalysisDetail): ContestListIte
     ratingAfter: detail.ratingAfter,
     ratingChange: detail.ratingChange,
     rank: detail.rank,
+    windowSource: detail.windowSource,
     attemptedProblems: detail.summary.attemptedProblems,
     solvedProblems: detail.summary.solvedProblems,
     upsolvedProblems: detail.summary.upsolvedProblems,
@@ -119,11 +121,14 @@ function analyzeProblem(input: {
   if (!firstInContest || firstInContest.problemIndex === null) return null;
 
   const firstInContestAccepted = inContest.find((submission) => submission.verdict === 'accepted');
-  const firstAccepted = submissions.find((submission) => submission.verdict === 'accepted');
-  const lastSubmission = submissions[submissions.length - 1]!;
+  const acceptedSubmissions = submissions.filter((submission) => submission.verdict === 'accepted');
+  const firstAccepted = acceptedSubmissions[0];
+  const hasUpsolveAcceptance = acceptedSubmissions.some((submission) =>
+    !isOfficialParticipation(submission) || window.isAfterWindow(submission));
+  const lastSubmission = submissions[submissions.length - 1] ?? firstInContest;
   const status = firstInContestAccepted
     ? 'solved_in_contest'
-    : firstAccepted && window.isAfterWindow(firstAccepted)
+    : hasUpsolveAcceptance
       ? 'upsolved'
       : 'unsolved';
   const missedOpportunity = status !== 'solved_in_contest';
@@ -154,7 +159,7 @@ function analyzeProblem(input: {
 }
 
 function resolveWindow(input: ContestAnalysisInput): ContestWindow {
-  const ratingUpdateSeconds = Math.floor(Date.parse(input.ratingChange.date) / 1000);
+  const ratingUpdateSeconds = input.ratingChange.ratingUpdateTimeSeconds;
   const metadata = input.metadata;
   if (metadata && metadata.startTimeSeconds !== null) {
     const startSeconds = metadata.startTimeSeconds;
@@ -163,7 +168,8 @@ function resolveWindow(input: ContestAnalysisInput): ContestWindow {
       source: 'contest_metadata',
       startAt: toIso(startSeconds),
       durationSeconds: metadata.durationSeconds,
-      isInContest: (submission) => submission.creationTimeSeconds >= startSeconds
+      isInContest: (submission) => isOfficialParticipation(submission)
+        && submission.creationTimeSeconds >= startSeconds
         && submission.creationTimeSeconds <= endSeconds,
       isAfterWindow: (submission) => submission.creationTimeSeconds > endSeconds,
     };
@@ -172,7 +178,8 @@ function resolveWindow(input: ContestAnalysisInput): ContestWindow {
     source: 'rating_update_cutoff',
     startAt: null,
     durationSeconds: null,
-    isInContest: (submission) => submission.creationTimeSeconds <= ratingUpdateSeconds,
+    isInContest: (submission) => isOfficialParticipation(submission)
+      && submission.creationTimeSeconds <= ratingUpdateSeconds,
     isAfterWindow: (submission) => submission.creationTimeSeconds > ratingUpdateSeconds,
   };
 }
@@ -181,17 +188,14 @@ function uniqueContestSubmissions(
   submissions: NormalizedSubmission[],
   contestId: number,
 ): NormalizedSubmission[] {
-  const sorted = submissions
-    .filter((submission) => submission.contestId === contestId
-      && submission.problemIndex !== null
-      && submission.problemIdentity !== null)
-    .sort((left, right) => left.creationTimeSeconds - right.creationTimeSeconds || left.id - right.id);
-  const seen = new Set<number>();
-  return sorted.filter((submission) => {
-    if (seen.has(submission.id)) return false;
-    seen.add(submission.id);
-    return true;
-  });
+  const filtered = submissions.filter((submission) => submission.contestId === contestId
+    && submission.problemIndex !== null
+    && submission.problemIdentity !== null);
+  return uniqueSubmissions(filtered);
+}
+
+function isOfficialParticipation(submission: NormalizedSubmission): boolean {
+  return submission.participantType === 'CONTESTANT' || submission.participantType === null;
 }
 
 function groupByProblem(

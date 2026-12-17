@@ -85,6 +85,7 @@ export interface ContestListItem {
   ratingAfter: number;
   ratingChange: number;
   rank: number | null;
+  windowSource: ContestWindowSource;
   attemptedProblems: number;
   solvedProblems: number;
   upsolvedProblems: number;
