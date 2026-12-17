@@ -39,6 +39,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `FRONTEND_URL`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Browser origin, cookie policy, and trusted proxy hop count |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
 | `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET` | Gemini credentials, selected model, and daily request quota (default 1000) |
+| `UPLOAD_DIR` | Local avatar upload directory (default `uploads`, gitignored) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
 
 ## Database setup
@@ -51,7 +52,7 @@ npm run db:seed
 npm run dev
 ```
 
-`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
 
 ## Development commands
 
@@ -86,6 +87,7 @@ src/
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [User stories](docs/USER_STORIES.md)
+- [Account settings & security delivery](docs/ACCOUNT_SETTINGS.md)
 - [API contracts](docs/API_ENDPOINTS.md)
 - [Route summary](docs/ROUTES.md)
 - [Database schema](docs/DATABASE_SCHEMA.md)
