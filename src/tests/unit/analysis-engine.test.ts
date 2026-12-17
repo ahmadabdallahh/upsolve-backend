@@ -40,6 +40,7 @@ function submission(
     tags,
     verdict,
     language,
+    participantType: null,
   };
 }
 
@@ -47,9 +48,11 @@ const ratingChanges: NormalizedRatingChange[] = [{
   contestId: 10,
   contestName: 'Round 10',
   date: '2024-01-03T00:00:00.000Z',
+  ratingUpdateTimeSeconds: 1_704_240_000,
   ratingBefore: 1500,
   ratingAfter: 1600,
   change: 100,
+  rank: null,
 }];
 
 describe('DeterministicAnalysisEngine', () => {

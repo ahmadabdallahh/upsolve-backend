@@ -79,7 +79,13 @@ export class CodeforcesApiRequester {
           headers: { Accept: 'application/json', 'User-Agent': 'codeforces-ai-analyzer/0.1.0' },
         });
         if (await this.retryableResponse(response, attempt, signal)) continue;
-        if (!response.ok) throw new CodeforcesError('CODEFORCES_HTTP_ERROR');
+        if (!response.ok) {
+          if (method.startsWith('user.') && response.status === 400
+            && await isMissingProfileResponse(response)) {
+            throw new CodeforcesError('CODEFORCES_PROFILE_NOT_FOUND', 404);
+          }
+          throw new CodeforcesError('CODEFORCES_HTTP_ERROR');
+        }
         return this.parseJson(await readBoundedText(response, MAX_RESPONSE_BYTES));
       } catch (error) {
         if (signal.aborted || error instanceof CodeforcesError) throw error;
@@ -110,6 +116,19 @@ export class CodeforcesApiRequester {
     } catch {
       throw new CodeforcesError('CODEFORCES_INVALID_RESPONSE');
     }
+  }
+}
+
+async function isMissingProfileResponse(response: Response): Promise<boolean> {
+  try {
+    const payload = envelopeSchema.safeParse(
+      JSON.parse(await readBoundedText(response, MAX_RESPONSE_BYTES)) as unknown,
+    );
+    return payload.success
+      && payload.data.status !== 'OK'
+      && /not found/i.test(payload.data.comment ?? '');
+  } catch {
+    return false;
   }
 }
 

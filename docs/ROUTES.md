@@ -72,6 +72,15 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 
 History routes (list, status, export, visualizations, get, delete) are registered only when an analysis history service is configured. Retry and cancel always mount from `AnalysisService`; share routes mount when a share service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
 
+## Contests — `/api/v1/contests`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|--------|------|------|------|---------------|---------|
+| GET | `/contests` | A | – | `analysis-read` | `ContestsController.list` |
+| GET | `/contests/:contestId` | A | – | `analysis-read` | `ContestsController.get` |
+
+Both endpoints accept optional `handle` (public Codeforces data; any authenticated user may query any valid handle; falls back to saved `codeforcesHandle`) and read only rated contests from Codeforces `user.rating`. Analysis is deterministic and participant-aware: submissions preserve `author.participantType`, only `CONTESTANT` is official, non-official or post-window acceptances are `upsolved`, and fallback timestamp classification is marked with `windowSource` on list and detail responses. Results are cached in memory for 15 minutes with max 100 handles, max 200,000 cached submissions, max 4 pending handle loads, single-flight per key, insertion-oldest eviction, a 75-second cold-load deadline (`504 CODEFORCES_TIMEOUT`), `503 CODEFORCES_BUSY` at the pending cap, and caller cancellation isolated from shared loads. Conflicting duplicate submission IDs return `502 CONFLICTING_SUBMISSION_ID`; no database schema changes are made. `:contestId` is a positive integer. Full contract: [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
+
 ## Middleware order (src/app.ts)
 
 `requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → session tracking touch → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
@@ -90,7 +99,7 @@ History routes (list, status, export, visualizations, get, delete) are registere
 | GET | `/readyz` | – | – | `app.ts` (DB readiness check) |
 | GET | `/metrics` | – | – | `app.ts` (Prometheus text) |
 
-Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`.
+Sources: `src/app.ts`, `src/modules/auth/auth.routes.ts`, `src/modules/users/users.routes.ts`, `src/modules/analysis/analysis.routes.ts`, `src/modules/contests/contests.routes.ts`.
 
 ## AI settings — `/api/v1/ai`
 

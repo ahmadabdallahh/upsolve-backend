@@ -1,6 +1,6 @@
 # Architecture
 
-Architecture overview for the Codeforces analysis backend. Related docs: [API endpoints](API_ENDPOINTS.md), [routes](ROUTES.md), [SSE protocol](SSE_PROTOCOL.md), [analysis data contract](ANALYSIS_DATA_CONTRACT.md), [AI prompts and outputs](AI_PROMPTS_AND_OUTPUTS.md), [database schema](DATABASE_SCHEMA.md), [security](SECURITY.md), [development conventions](DEVELOPMENT.md), and [user stories](USER_STORIES.md).
+Architecture overview for the Codeforces analysis backend. Related docs: [API endpoints](API_ENDPOINTS.md), [routes](ROUTES.md), [SSE protocol](SSE_PROTOCOL.md), [analysis data contract](ANALYSIS_DATA_CONTRACT.md), [contest performance analysis](CONTEST_PERFORMANCE_ANALYSIS.md), [AI prompts and outputs](AI_PROMPTS_AND_OUTPUTS.md), [database schema](DATABASE_SCHEMA.md), [security](SECURITY.md), [development conventions](DEVELOPMENT.md), and [user stories](USER_STORIES.md).
 
 ## Problem Statement
 
@@ -34,6 +34,8 @@ HTTP app
   │    ├─ analysis/engine (pure metrics)
   │    ├─ analysis/streaming (SSE framing)
   │    └─ ai (Gemini adapter via AnalysisInterpreter)
+  ├─ contests (deterministic contest performance, in-memory TTL cache)
+  │    └─ codeforces (external adapter)
   └─ database (PostgreSQL pool, migrations, transaction/error helpers)
        + repositories inside feature modules
 ```
@@ -46,11 +48,12 @@ HTTP app
 | `users` | Authenticated account profile, preferences, local avatars, active sessions, deactivation, data export, Google/email/password account operations |
 | `audit` | Security event recording and cursor-paginated activity log |
 | `mail` | Email message composition and durable outbox delivery boundary |
-| `codeforces` | HTTP client, response schemas, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`) |
+| `codeforces` | HTTP client, response schemas, request gate, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`, `contest.list`), preserving rating `rank` and submission `author.participantType` |
 | `ai` | `AnalysisInterpreter` interface plus Gemini adapter, prompt versioning, structured-output parsing and validation |
 | `analysis` | Analysis lifecycle, stream orchestration, report persistence |
 | `analysis/engine` | Deterministic, framework-independent metric calculations and report schemas |
 | `analysis/streaming` | SSE framing, section/progress events, explicit cancellation events |
+| `contests` | Deterministic participant-aware contest performance analysis, cursor-paginated rated contest list/detail with `windowSource`, bounded in-memory TTL cache (100 handles / 200,000 submissions / 4 pending loads / 75-second deadline / cancel-isolated single-flight) |
 | `database` | PostgreSQL pool, SQL migration runner, transaction/error helpers (repositories live in feature modules) |
 | `utils/logger` | Structured, allowlisted operational/security event logging |
 
@@ -71,20 +74,21 @@ Use typed application errors with stable machine codes. One final error middlewa
 
 ## External service boundaries
 
-- **Codeforces:** [`CodeforcesClient`](https://codeforces.com/apiHelp) is the only module that calls `user.info`, `user.rating`, and `user.status`. It applies request timeout, bounded transient retries, a shared minimum request interval, response-size caps, Zod parsing, and explicit unavailable-profile errors. Empty `user.status` is valid only after a successful API response. Responses are untrusted input and parsed before normalization; verdicts, tags, language, and `(contestId,index)` problem identity are normalized once. Exact adapter limits live in code.
+- **Codeforces:** [`CodeforcesClient`](https://codeforces.com/apiHelp) is the only module that calls `user.info`, `user.rating`, `user.status`, and `contest.list`. It applies request timeout, bounded transient retries, a shared minimum request interval, response-size caps, Zod parsing, and explicit unavailable-profile errors (including HTTP 400 missing-profile responses from `user.*`). Empty `user.status` is valid only after a successful API response. Responses are untrusted input and parsed before normalization; verdicts, tags, language, rating rank, `author.participantType`, contest metadata, and `(contestId,index)` problem identity are normalized once; conflicting duplicate submission IDs over full handle history return `502 CONFLICTING_SUBMISSION_ID`. Contest analysis preserves `author.participantType` (only `CONTESTANT` official; null/absent timestamp fallback is approximate), exposes `windowSource` on list and detail, caches per-handle rating/submission data and `contest.list` metadata independently in memory for 15 minutes (single-process baseline; max 100 handles, max 200,000 cached submissions, max 4 pending loads, insertion-oldest eviction, single-flight, caller cancellation isolated, 75-second cold-load deadline), reuses last-known-good metadata for non-malformed Codeforces metadata errors, fails `502` on malformed `CODEFORCES_INVALID_RESPONSE`, and otherwise falls back to the rating-update cutoff. Contest analysis adds no database schema changes. Exact adapter limits live in code.
 - **Google OAuth:** authorization code + PKCE (Proof Key for Code Exchange) and OIDC (OpenID Connect) ID tokens, with session-bound state/nonce, token signature/audience/issuer/expiry/`email_verified` checks, and a persisted `(provider, subject)` link. OAuth tokens are not stored. Linking an existing local account requires the user to be currently authenticated and hold a matching verified email.
 - **Gemini:** `AnalysisInterpreter` exposes Gemini section interpretation to the `analysis` service. The adapter accepts deterministic, validated statistics and returns section outputs validated by their own Zod schemas. Per-section calls use a timeout and bounded retry for transient/provider-output failures; a required section failure fails the whole analysis. Raw submissions, source code, email, password, and session data are not sent.
 - **Cancellation:** `CodeforcesClient` and Gemini adapter calls honor `AbortSignal`; explicit `POST /api/v1/analyses/:analysisId/cancel` aborts downstream work. Client disconnect stops SSE delivery while processing continues and can be polled via status endpoint.
 
 ## Database and migrations
 
-Use `pg` with parameterized SQL in a bounded connection pool. The `database` module owns pool management, the ordered SQL migration runner (under an advisory lock, tracked in `schema_migrations`, no separate migration framework yet), and transaction/error helpers; repositories live inside their feature modules. Save a report only after the entire report passes schema validation; a completed analysis has non-null `full_content`, while failed/cancelled analyses have no partial report. Conventions and schema details are in [DEVELOPMENT.md](DEVELOPMENT.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+Use `pg` with parameterized SQL in a bounded connection pool. The `database` module owns pool management, the ordered SQL migration runner (under an advisory lock, tracked in `schema_migrations`, no separate migration framework yet), and transaction/error helpers; repositories live inside their feature modules. Save a report only after the entire report passes schema validation; a completed analysis has non-null `full_content`, while failed/cancelled analyses have no partial report. Contest performance analysis is recomputed from cached Codeforces data and stores no database rows, so it adds no schema changes or migrations. Conventions and schema details are in [DEVELOPMENT.md](DEVELOPMENT.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ## Risks & Mitigations
 
 | Risk | Impact | Mitigation / current state | Trigger to revisit |
 |---|---|---|---|
 | Single-process rate limit and Codeforces request gate | Multiple replicas exceed Codeforces throttle or apply inconsistent quotas | Current deployment assumes one process; in-memory limiter and process-local request gate | Add replica: shared rate-limit store and shared Codeforces throttle, or trusted edge enforcement |
+| Process-local contest cache | Restart clears cache; replica data can differ; data can be up to 15 minutes old; metadata failures can change `windowSource` | Bounded cache (15-minute TTL, max 100 handles, max 200,000 submissions, max 4 pending loads, insertion-oldest eviction, cancel-isolated single-flight, 75-second deadline); public handle override shares lowercase-handle history; malformed metadata fails `502`, transient Codeforces errors reuse last-known-good metadata else log and fall back to rating-update cutoff; `windowSource` exposes fallback | Add replicas, need persisted contest reports, or memory/latency limits are exceeded |
 | Codeforces outage or throttling | Analysis fails or stalls before metrics | Bounded timeout, retry, request gate; explicit provider error maps to terminal analysis failure | Sustained provider error rate |
 | Gemini timeout/quota/outage or invalid output | Analysis fails after Codeforces work | Per-section timeout and retry budget; invalid/missing section fails whole analysis; sanitized error only | Production usage or spend |
 | SSE disconnect vs persistence race | Client misses terminal event after commit; cancelled run may still incur a completed Gemini call | `complete` sent only after commit; cancelled runs save no partial report; completed report remains retrievable by ID; no exactly-once replay | Client reconnect needs or cost growth |

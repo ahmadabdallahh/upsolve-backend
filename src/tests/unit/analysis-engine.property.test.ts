@@ -33,6 +33,7 @@ describe('DeterministicAnalysisEngine property checks', () => {
           tags: problem % 2 === 0 ? ['math'] : ['dp'],
           verdict,
           language: 'GNU C++20',
+          participantType: null,
         }));
         const accepted = fixtures.filter(({ verdict }) => verdict === 'accepted').length;
         const attemptedProblems = new Set(fixtures.map(({ problem }) => problem));

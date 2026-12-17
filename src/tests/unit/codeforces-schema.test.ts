@@ -22,4 +22,23 @@ describe('Codeforces response schemas', () => {
     expect(ratingChange.success).toBe(false);
     expect(submission.success).toBe(false);
   });
+
+  it('parses optional nullable author participantType on submissions', () => {
+    const base = {
+      id: 1,
+      creationTimeSeconds: 1_700_000_000,
+      problem: { contestId: 1, index: 'A' },
+    };
+
+    expect(codeforcesSubmissionSchema.parse({
+      ...base,
+      author: { participantType: 'VIRTUAL', extra: 'field' },
+    }).author?.participantType).toBe('VIRTUAL');
+    expect(codeforcesSubmissionSchema.parse({
+      ...base,
+      author: { participantType: null },
+    }).author?.participantType).toBeNull();
+    expect(codeforcesSubmissionSchema.parse({ ...base, author: null }).author).toBeNull();
+    expect(codeforcesSubmissionSchema.parse(base).author).toBeUndefined();
+  });
 });

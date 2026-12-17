@@ -8,6 +8,7 @@ The backend analyzes public Codeforces activity and produces validated, personal
 - Codeforces profile, submission, and rating-history analysis with normalized, validated source data.
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
 - Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with durable background processing.
+- Deterministic participant-aware contest performance analysis with cursor-paginated rated contest list/detail, official `CONTESTANT` vs non-official classification, `windowSource` fallback marker, missed opportunities and later upsolves, and duplicate-conflict `502 CONFLICTING_SUBMISSION_ID`; bounded 15-minute in-memory cache (100 handles / 200,000 submissions / 4 pending loads), 75-second cold-load timeout, cancel-isolated single-flight, and no database schema changes.
 - PostgreSQL transactions, session storage, request validation, CSRF defenses, and endpoint-specific rate limits.
 
 ## Technology
@@ -77,7 +78,7 @@ src/
   config/           Environment and external-client configuration
   database/         SQL migrations
   middlewares/      HTTP boundary and security middleware
-  modules/          Auth, users, mail, Codeforces, AI, analysis
+  modules/          Auth, users, mail, Codeforces, AI, analysis, contests
   types/            Express/session augmentation and shared types
   utils/            Small shared utilities
   tests/            Focused Jest unit and HTTP integration tests
@@ -88,6 +89,7 @@ src/
 - [Architecture](docs/ARCHITECTURE.md)
 - [User stories](docs/USER_STORIES.md)
 - [Account settings & security delivery](docs/ACCOUNT_SETTINGS.md)
+- [Contest performance analysis](docs/CONTEST_PERFORMANCE_ANALYSIS.md)
 - [API contracts](docs/API_ENDPOINTS.md)
 - [Route summary](docs/ROUTES.md)
 - [Database schema](docs/DATABASE_SCHEMA.md)

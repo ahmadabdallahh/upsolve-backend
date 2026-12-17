@@ -45,9 +45,17 @@ export const codeforcesUserSchema = z.object({
 export const codeforcesRatingChangeSchema = z.object({
   contestId: positiveInteger,
   contestName: z.string().trim().min(1),
+  rank: nonNegativeInteger.nullable().optional(),
   oldRating: z.number().safe().int(),
   newRating: z.number().safe().int(),
   ratingUpdateTimeSeconds: timestampSeconds,
+}).passthrough();
+
+export const codeforcesContestSchema = z.object({
+  id: positiveInteger,
+  name: z.string().trim().min(1),
+  durationSeconds: nonNegativeInteger,
+  startTimeSeconds: timestampSeconds.optional(),
 }).passthrough();
 
 export const codeforcesSubmissionSchema = z.object({
@@ -55,6 +63,9 @@ export const codeforcesSubmissionSchema = z.object({
   contestId: positiveInteger.optional(),
   creationTimeSeconds: timestampSeconds,
   problem: problemSchema,
+  author: z.object({
+    participantType: z.string().nullable().optional(),
+  }).passthrough().nullable().optional(),
   verdict: z.enum(CODEFORCES_VERDICTS).nullable().optional(),
   programmingLanguage: z.string().nullable().optional(),
 }).passthrough();

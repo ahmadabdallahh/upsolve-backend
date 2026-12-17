@@ -1,4 +1,5 @@
 import {
+  codeforcesContestSchema,
   codeforcesRatingChangeSchema,
   codeforcesSubmissionSchema,
   codeforcesUserSchema,
@@ -21,9 +22,17 @@ export interface NormalizedRatingChange {
   contestId: number;
   contestName: string;
   date: string;
+  ratingUpdateTimeSeconds: number;
   ratingBefore: number;
   ratingAfter: number;
   change: number;
+  rank: number | null;
+}
+
+export interface NormalizedContestMetadata {
+  contestId: number;
+  startTimeSeconds: number | null;
+  durationSeconds: number;
 }
 
 export interface NormalizedSubmission {
@@ -36,6 +45,7 @@ export interface NormalizedSubmission {
   tags: string[];
   verdict: SubmissionVerdict;
   language: string | null;
+  participantType: string | null;
 }
 
 export function normalizeProfile(input: unknown): NormalizedProfile {
@@ -58,9 +68,20 @@ export function normalizeRatingChange(input: unknown): NormalizedRatingChange {
     contestId: change.contestId,
     contestName: change.contestName,
     date: new Date(change.ratingUpdateTimeSeconds * 1000).toISOString(),
+    ratingUpdateTimeSeconds: change.ratingUpdateTimeSeconds,
     ratingBefore: change.oldRating,
     ratingAfter: change.newRating,
     change: change.newRating - change.oldRating,
+    rank: change.rank ?? null,
+  };
+}
+
+export function normalizeContestMetadata(input: unknown): NormalizedContestMetadata {
+  const contest = codeforcesContestSchema.parse(input);
+  return {
+    contestId: contest.id,
+    startTimeSeconds: contest.startTimeSeconds ?? null,
+    durationSeconds: contest.durationSeconds,
   };
 }
 
@@ -81,6 +102,7 @@ export function normalizeSubmission(input: unknown): NormalizedSubmission {
     tags: normalizeTags(submission.problem.tags ?? []),
     verdict: normalizeVerdict(submission.verdict),
     language: normalizeOptionalText(submission.programmingLanguage),
+    participantType: normalizeOptionalText(submission.author?.participantType),
   };
 }
 

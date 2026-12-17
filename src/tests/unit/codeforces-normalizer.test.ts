@@ -21,7 +21,24 @@ describe('normalizeSubmission', () => {
       tags: ['dp', 'implementation'],
       verdict: 'accepted',
       language: 'GNU C++20',
+      participantType: null,
     });
+  });
+
+  it('preserves author participantType and treats missing or null values as null', () => {
+    const base = {
+      id: 16,
+      creationTimeSeconds: 1_700_000_004,
+      problem: { index: 'A', tags: [] },
+    };
+
+    expect(normalizeSubmission({
+      ...base,
+      author: { participantType: 'PRACTICE', ghost: true },
+    }).participantType).toBe('PRACTICE');
+    expect(normalizeSubmission({ ...base, author: { participantType: null } }).participantType).toBeNull();
+    expect(normalizeSubmission({ ...base, author: null }).participantType).toBeNull();
+    expect(normalizeSubmission(base).participantType).toBeNull();
   });
 
   it('distinguishes known failed verdicts from unjudged submissions', () => {

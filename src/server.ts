@@ -38,6 +38,8 @@ import { AnalysisHistoryService } from './modules/analysis/analysis-history.serv
 import { AnalysisShareService } from './modules/analysis/analysis-share.service';
 import { PostgresAnalysisShareRepository } from './modules/analysis/analysis-share.repository';
 import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/analysis/analysis.routes';
+import { ContestService } from './modules/contests/contest.service';
+import { createContestsRouter } from './modules/contests/contests.routes';
 import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
@@ -102,8 +104,9 @@ const analysisRepository = new PostgresAnalysisRepository(pool);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
 const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
+const codeforcesClient = new CodeforcesHttpClient();
 const analysisPipeline = new AnalysisPipeline(
-  new CodeforcesHttpClient(),
+  codeforcesClient,
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
     new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, geminiBudget),
@@ -115,6 +118,7 @@ const analysisShareService = new AnalysisShareService(
   analysisRepository,
   new PostgresAnalysisShareRepository(pool),
 );
+const contestService = new ContestService(codeforcesClient, userRepository);
 
 async function listen(): Promise<Server> {
   const sessionCookie = {
@@ -152,6 +156,7 @@ async function listen(): Promise<Server> {
     aiSettingsRouter: createAiSettingsRouter(aiSettingsService),
     analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
+    contestsRouter: createContestsRouter(contestService),
   });
 
   return new Promise((resolve, reject) => {

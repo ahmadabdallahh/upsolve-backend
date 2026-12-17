@@ -34,6 +34,13 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [ ] Handle `>50k` submissions without failing full analysis
 - [ ] Bulk delete analyses
 
+## Contest performance
+
+- [x] Rated contest list endpoint with rating-change tracking and cursor pagination
+- [x] Deterministic participant-aware contest detail analysis (official `CONTESTANT` vs non-official types, attempted/solved/upsolved problems, solve durations, missed opportunities, `windowSource` fallback marker, conflicting duplicate ID `502`)
+- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 75-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback
+- [x] No database schema changes (contest analysis recomputed from cached Codeforces data)
+
 ## Sharing and output
 
 - [x] Public read-only share link for completed report
