@@ -50,6 +50,7 @@ const ratingChanges: NormalizedRatingChange[] = [{
   ratingBefore: 1500,
   ratingAfter: 1600,
   change: 100,
+  rank: null,
 }];
 
 describe('DeterministicAnalysisEngine', () => {

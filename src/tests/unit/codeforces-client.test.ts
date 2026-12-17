@@ -58,4 +58,36 @@ describe('CodeforcesHttpClient', () => {
     await expect(client.getUserInfo('unknown', new AbortController().signal))
       .rejects.toMatchObject({ status: 404, code: 'CODEFORCES_PROFILE_NOT_FOUND' });
   });
+
+  it('maps Codeforces HTTP 400 missing-profile responses to a not-found error', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>().mockResolvedValue(
+      new Response(JSON.stringify({
+        status: 'FAILED',
+        comment: 'handles: User with handle unknown not found',
+      }), { status: 400 }),
+    );
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    await expect(client.getUserInfo('unknown', new AbortController().signal))
+      .rejects.toMatchObject({ status: 404, code: 'CODEFORCES_PROFILE_NOT_FOUND' });
+  });
+
+  it('fetches and normalizes contest metadata', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValue(okEnvelope([{
+        id: 1900,
+        name: 'Codeforces Round 900',
+        durationSeconds: 7200,
+        startTimeSeconds: 1_700_000_000,
+        type: 'CF',
+      }]));
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    await expect(client.getContestList(new AbortController().signal)).resolves.toEqual([{
+      contestId: 1900,
+      startTimeSeconds: 1_700_000_000,
+      durationSeconds: 7200,
+    }]);
+    expect(String(fetcher.mock.calls[0]?.[0])).toContain('/contest.list');
+  });
 });

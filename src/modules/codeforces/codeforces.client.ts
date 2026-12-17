@@ -1,10 +1,25 @@
 import { z } from 'zod';
 import { CodeforcesError } from '../../utils/application-error';
-import { codeforcesRatingChangeSchema, codeforcesSubmissionSchema, codeforcesUserSchema } from './schemas';
+import {
+  codeforcesContestSchema,
+  codeforcesRatingChangeSchema,
+  codeforcesSubmissionSchema,
+  codeforcesUserSchema,
+} from './schemas';
 import { CodeforcesApiRequester } from './codeforces.request';
 import type { CodeforcesApiRequestOptions } from './codeforces.request';
-import { normalizeProfile, normalizeRatingChange, normalizeSubmission } from './normalizer';
-import type { NormalizedProfile, NormalizedRatingChange, NormalizedSubmission } from './normalizer';
+import {
+  normalizeContestMetadata,
+  normalizeProfile,
+  normalizeRatingChange,
+  normalizeSubmission,
+} from './normalizer';
+import type {
+  NormalizedContestMetadata,
+  NormalizedProfile,
+  NormalizedRatingChange,
+  NormalizedSubmission,
+} from './normalizer';
 
 const HANDLE_PATTERN = /^[A-Za-z0-9_-]{3,24}$/;
 const SUBMISSION_PAGE_SIZE = 2_000;
@@ -62,6 +77,16 @@ export class CodeforcesHttpClient implements CodeforcesClient {
     const extra = await this.fetchSubmissionPage(normalizedHandle, MAX_SUBMISSIONS + 1, 1, signal);
     if (extra.length > 0) throw new CodeforcesError('CODEFORCES_HISTORY_LIMIT_EXCEEDED', 422);
     return submissions;
+  }
+
+  async getContestList(signal: AbortSignal): Promise<NormalizedContestMetadata[]> {
+    const contests = await this.requester.getResult(
+      'contest.list',
+      {},
+      z.array(codeforcesContestSchema),
+      signal,
+    );
+    return contests.map(normalizeContestMetadata);
   }
 
   private fetchSubmissionPage(

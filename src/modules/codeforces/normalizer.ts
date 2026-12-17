@@ -1,4 +1,5 @@
 import {
+  codeforcesContestSchema,
   codeforcesRatingChangeSchema,
   codeforcesSubmissionSchema,
   codeforcesUserSchema,
@@ -24,6 +25,13 @@ export interface NormalizedRatingChange {
   ratingBefore: number;
   ratingAfter: number;
   change: number;
+  rank: number | null;
+}
+
+export interface NormalizedContestMetadata {
+  contestId: number;
+  startTimeSeconds: number | null;
+  durationSeconds: number;
 }
 
 export interface NormalizedSubmission {
@@ -61,6 +69,16 @@ export function normalizeRatingChange(input: unknown): NormalizedRatingChange {
     ratingBefore: change.oldRating,
     ratingAfter: change.newRating,
     change: change.newRating - change.oldRating,
+    rank: change.rank ?? null,
+  };
+}
+
+export function normalizeContestMetadata(input: unknown): NormalizedContestMetadata {
+  const contest = codeforcesContestSchema.parse(input);
+  return {
+    contestId: contest.id,
+    startTimeSeconds: contest.startTimeSeconds ?? null,
+    durationSeconds: contest.durationSeconds,
   };
 }
 
