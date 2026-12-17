@@ -2,12 +2,126 @@
 
 Summary of contest-analysis capabilities added on PR #2 (`feat/contest-performance-analysis`).
 
-## API endpoints
+## New routes
 
-- `GET /api/v1/contests` — authenticated, cursor-paginated list of rated contests newest first.
-- `GET /api/v1/contests/:contestId` — authenticated deterministic analysis for one rated contest.
+Base path: `/api/v1`. Both routes require session authentication, use `GET` (no CSRF token), return `{"data": ...}`, and use rate category `analysis-read`.
 
-Both endpoints accept an optional `handle` query override and fall back to the user's saved `codeforcesHandle`.
+### `GET /api/v1/contests`
+
+Returns rated contests newest first with cursor pagination.
+
+Query parameters:
+
+- `handle?: string` — optional Codeforces handle override, trimmed, 3–24 letters/digits/underscore/hyphen. Falls back to the user's saved `codeforcesHandle`. Missing both returns `422 CODEFORCES_HANDLE_REQUIRED`.
+- `limit?: integer` — 1–50, default 20.
+- `cursor?: string` — opaque base64url cursor from the previous response, max 256 characters. Malformed/non-canonical values return `422 VALIDATION_ERROR`.
+
+Success `200`:
+
+```json
+{
+  "data": {
+    "handle": "tourist",
+    "contests": [
+      {
+        "contestId": 1900,
+        "contestName": "Codeforces Round 900 (Div. 1)",
+        "date": "2023-09-28T15:35:00.000Z",
+        "ratingBefore": 3500,
+        "ratingAfter": 3490,
+        "ratingChange": -10,
+        "rank": 12,
+        "windowSource": "contest_metadata",
+        "attemptedProblems": 3,
+        "solvedProblems": 2,
+        "upsolvedProblems": 1,
+        "stillUnsolvedProblems": 0,
+        "missedOpportunityCount": 1,
+        "highPriorityMissedCount": 0,
+        "mediumPriorityMissedCount": 1,
+        "submissionCount": 6,
+        "failedSubmissionCount": 4
+      }
+    ],
+    "nextCursor": "eyJyYXRpbmdVcGRhdGVUaW1lU2Vjb25kcyI6MTY5NTkxNTMwMCwiY29udGVzdElkIjoxOTAwfQ"
+  }
+}
+```
+
+Errors: `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `422 CODEFORCES_HANDLE_REQUIRED`, `422 CODEFORCES_INVALID_HANDLE`, `404 CODEFORCES_PROFILE_NOT_FOUND`, `422 CODEFORCES_HISTORY_LIMIT_EXCEEDED`, `502 CODEFORCES_UNAVAILABLE` / `CODEFORCES_HTTP_ERROR` / `CODEFORCES_INVALID_RESPONSE` / `CODEFORCES_RESPONSE_TOO_LARGE` / `CONFLICTING_SUBMISSION_ID`, `503 CODEFORCES_BUSY`, `504 CODEFORCES_TIMEOUT`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/contests/:contestId`
+
+Returns full deterministic analysis for one rated contest.
+
+Path parameter:
+
+- `contestId` — positive safe integer.
+
+Query parameter:
+
+- `handle?: string` — same handle override and saved-profile fallback as list.
+
+Success `200`:
+
+```json
+{
+  "data": {
+    "handle": "tourist",
+    "contest": {
+      "contestId": 1900,
+      "contestName": "Codeforces Round 900 (Div. 1)",
+      "date": "2023-09-28T15:35:00.000Z",
+      "ratingBefore": 3500,
+      "ratingAfter": 3490,
+      "ratingChange": -10,
+      "rank": 12,
+      "startAt": "2023-09-28T13:35:00.000Z",
+      "durationSeconds": 7200,
+      "windowSource": "contest_metadata",
+      "summary": {
+        "attemptedProblems": 3,
+        "solvedProblems": 2,
+        "missedOpportunityCount": 1,
+        "highPriorityMissedCount": 0,
+        "mediumPriorityMissedCount": 1,
+        "upsolvedProblems": 1,
+        "stillUnsolvedProblems": 0,
+        "submissionCount": 6,
+        "failedSubmissionCount": 4,
+        "acceptanceRate": 0.3333333333333333,
+        "solveRate": 0.6666666666666666,
+        "averageSolveDurationSeconds": 1260,
+        "medianSolveDurationSeconds": 1260
+      },
+      "problems": [
+        {
+          "problemIdentity": "1900:A",
+          "problemIndex": "A",
+          "rating": 3200,
+          "tags": ["dp", "graphs"],
+          "status": "solved_in_contest",
+          "attemptedInContest": true,
+          "solvedInContest": true,
+          "missedOpportunity": false,
+          "priority": null,
+          "wrongAttempts": 1,
+          "verdictCounts": { "accepted": 1, "failed": 1, "unjudged": 0 },
+          "firstAttemptAt": "2023-09-28T13:40:00.000Z",
+          "lastAttemptAt": "2023-09-28T14:02:00.000Z",
+          "firstAcceptedAt": "2023-09-28T14:02:00.000Z",
+          "solveDurationSeconds": 1320
+        }
+      ],
+      "missedOpportunities": []
+    }
+  }
+}
+```
+
+Example is abbreviated for readability: complete `problems[]` contains one entry for every attempted problem, and complete `missedOpportunities[]` contains every missed problem ordered by priority then problem index.
+
+Errors: same as list, plus `404 CONTEST_NOT_FOUND` when `contestId` is not in the handle's rated contest history.
 
 ## Analysis features
 
