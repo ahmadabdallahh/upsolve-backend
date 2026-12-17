@@ -8,7 +8,7 @@ import type { AuthControllerConfig } from './auth.controller';
 import { GoogleOAuthController } from './google-oauth.controller';
 import type { GoogleOAuthService } from './google-oauth.service';
 import type { SessionTracker } from '../users/sessions.types';
-import type { AuthAuditService } from '../audit/audit.service';
+import type { AuthAuditRecorder } from '../audit/audit.types';
 import {
   emailSchemaBody,
   emailVerificationSchema,
@@ -25,7 +25,7 @@ export function createAuthRouter(
   googleOAuthService?: GoogleOAuthService,
   frontendUrl?: string,
   sessionTracker?: SessionTracker,
-  audit?: AuthAuditService,
+  audit?: AuthAuditRecorder,
 ): Router {
   const router = Router();
   const controller = new AuthController(service, { ...config, sessionTracker });

@@ -71,15 +71,7 @@ export class GoogleOAuthService {
 
   private async loginIdentity(email: string, subject: string): Promise<GoogleOAuthResult> {
     const linked = await this.repository.findUserByGoogleSubject(subject);
-    if (linked) {
-      if (linked.deactivatedAt) {
-        if (!this.repository.reactivateGoogleUser || !await this.repository.reactivateGoogleUser(linked.id)) {
-          throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it to log in.');
-        }
-        return { type: 'login', user: { ...linked, deactivatedAt: null } };
-      }
-      return { type: 'login', user: linked };
-    }
+    if (linked) return this.loginLinkedUser(linked);
     if (await this.repository.findUserByEmail(email)) return { type: 'account_link_required' };
 
     const created = await this.repository.createGoogleAccount({
@@ -91,9 +83,20 @@ export class GoogleOAuthService {
     if (created) return { type: 'login', user: created };
 
     const racedLink = await this.repository.findUserByGoogleSubject(subject);
-    if (racedLink) return { type: 'login', user: racedLink };
+    if (racedLink) return this.loginLinkedUser(racedLink);
     if (await this.repository.findUserByEmail(email)) return { type: 'account_link_required' };
     throw new HttpError(500, 'OAUTH_ACCOUNT_CREATE_FAILED', 'Google sign-in could not be completed.');
+  }
+
+  private async loginLinkedUser(linked: UserAccount): Promise<GoogleOAuthResult> {
+    if (!linked.deactivatedAt) return { type: 'login', user: linked };
+    if (linked.hasLocalPassword === true) {
+      throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it with your password.');
+    }
+    if (!this.repository.reactivateGoogleUser || !await this.repository.reactivateGoogleUser(linked.id)) {
+      throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it to log in.');
+    }
+    return { type: 'login', user: { ...linked, deactivatedAt: null }, reactivated: true };
   }
 
   private async linkIdentity(email: string, subject: string, userId?: string): Promise<GoogleOAuthResult> {

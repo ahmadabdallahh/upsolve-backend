@@ -81,7 +81,7 @@ export class AuthController {
   };
 
   readonly resetPassword: RequestHandler = async (request, response) => {
-    await this.service.resetPassword(request.body);
+    await this.service.resetPassword(request.body, requestAuditContext(request));
     response.status(204).end();
   };
 }

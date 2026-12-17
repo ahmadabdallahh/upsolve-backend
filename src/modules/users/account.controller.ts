@@ -46,7 +46,7 @@ export class AccountController {
   };
 
   readonly unlinkGoogle: RequestHandler = async (request, response) => {
-    await this.service.unlinkGoogle(getUserId(request), request.body.password);
+    await this.service.unlinkGoogle(getUserId(request), request.body.password, requestAuditContext(request));
     response.status(204).end();
   };
 }

@@ -3,7 +3,7 @@ import { inTransaction } from '../../database/transaction';
 import { isUniqueViolation, withDatabaseError } from '../../database/with-database-error';
 import { ConflictError } from '../../utils/application-error';
 import type { UserAccount } from './auth.types';
-import { toUserAccount, USER_COLUMNS, type UserRow } from './auth.mapper';
+import { toUserAccount, ALIASED_USER_COLUMNS, USER_COLUMNS, type UserRow } from './auth.mapper';
 import type { CreateGoogleAccountInput, GoogleOAuthRepository } from './google-oauth.types';
 
 export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
@@ -12,7 +12,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
   findUserByGoogleSubject(subject: string): Promise<UserAccount | null> {
     return withDatabaseError('google_account_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT ${USER_COLUMNS.split(',').map((column) => `u.${column.trim()}`).join(', ')}
+        `SELECT ${ALIASED_USER_COLUMNS}, (u.password_hash IS NOT NULL) AS has_password
          FROM oauth_accounts oa
          JOIN users u ON u.id = oa.user_id
          WHERE oa.provider = 'google' AND oa.provider_subject = $1`,
@@ -90,7 +90,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
     return withDatabaseError('google_account_reactivate', async () => {
       const result = await this.pool.query(
         `UPDATE users SET deactivated_at = NULL, updated_at = now()
-         WHERE id = $1 AND deactivated_at IS NOT NULL`,
+         WHERE id = $1`,
         [userId],
       );
       return result.rowCount === 1;

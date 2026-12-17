@@ -21,6 +21,7 @@ export interface UserAccount {
   links?: UserLinks;
   avatarUrl?: string | null;
   deactivatedAt?: string | null;
+  hasLocalPassword?: boolean;
 }
 
 export interface AuthAccount extends UserAccount {

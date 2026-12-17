@@ -55,7 +55,7 @@ export interface GoogleOAuthServiceConfig {
 }
 
 export type GoogleOAuthResult =
-  | { type: 'login'; user: UserAccount }
+  | { type: 'login'; user: UserAccount; reactivated?: true }
   | { type: 'linked'; user: UserAccount }
   | { type: 'account_link_required' }
   | { type: 'oauth_failed' };

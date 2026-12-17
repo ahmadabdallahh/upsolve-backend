@@ -4,8 +4,11 @@ export const AUTH_EVENT_TYPES = [
   'login_failed',
   'logout',
   'password_changed',
+  'password_reset',
   'email_change_requested',
   'email_changed',
+  'google_linked',
+  'google_unlinked',
   'account_deactivated',
   'account_reactivated',
   'account_deleted',
@@ -31,9 +34,21 @@ export interface AuthAuditCursor {
   id: string;
 }
 
+export interface AuthAuditRecorder {
+  record(userId: string | null, event: AuthEventType, context?: AuditContext): Promise<void>;
+}
+
+export interface AuthAuditReader {
+  list(
+    userId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<{ events: AuthAuditEvent[]; nextCursor: string | null }>;
+}
+
 export interface AuthAuditRepository {
   record(input: {
-    userId: string;
+    userId: string | null;
     event: AuthEventType;
     ip: string | null;
     userAgent: string | null;

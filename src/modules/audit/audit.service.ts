@@ -4,16 +4,18 @@ import type {
   AuditContext,
   AuthAuditCursor,
   AuthAuditEvent,
+  AuthAuditReader,
+  AuthAuditRecorder,
   AuthAuditRepository,
   AuthEventType,
 } from './audit.types';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export class AuthAuditService {
+export class AuthAuditService implements AuthAuditRecorder, AuthAuditReader {
   constructor(private readonly repository: AuthAuditRepository) {}
 
-  async record(userId: string, event: AuthEventType, context?: AuditContext): Promise<void> {
+  async record(userId: string | null, event: AuthEventType, context?: AuditContext): Promise<void> {
     try {
       await this.repository.record({
         userId,
@@ -54,7 +56,13 @@ function decodeCursor(cursor: string): AuthAuditCursor {
   if (separator <= 0) throw invalidCursor();
   const createdAt = decoded.slice(0, separator);
   const id = decoded.slice(separator + 1);
-  if (!UUID_PATTERN.test(id) || Number.isNaN(Date.parse(createdAt))) throw invalidCursor();
+  if (
+    !UUID_PATTERN.test(id)
+    || Number.isNaN(Date.parse(createdAt))
+    || new Date(createdAt).toISOString() !== createdAt
+  ) {
+    throw invalidCursor();
+  }
   return { createdAt, id };
 }
 

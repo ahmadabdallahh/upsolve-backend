@@ -7,8 +7,7 @@ import {
   generateVerificationCode,
 } from './auth-crypto';
 import type { AuthRepository, AuthServiceConfig, PasswordHasher, UserAccount } from './auth.types';
-import type { AuditContext } from '../audit/audit.types';
-import type { AuthAuditService } from '../audit/audit.service';
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { LoginRequest, ReactivateInput, ResetPasswordRequest, SignupRequest } from './auth.types';
 import { publicUser } from './auth.mapper';
 import type { MailDelivery } from '../mail/mail.types';
@@ -27,7 +26,7 @@ export class AuthService {
     private readonly mailer: MailDelivery,
     private readonly passwords: PasswordHasher,
     private readonly config: AuthServiceConfig,
-    private readonly audit?: AuthAuditService,
+    private readonly audit?: AuthAuditRecorder,
   ) {
     this.now = config.now ?? (() => new Date());
     this.verificationLifetimeMs = config.verificationLifetimeMs ?? DEFAULT_VERIFICATION_LIFETIME_MS;
@@ -108,6 +107,9 @@ export class AuthService {
     if (!await this.passwords.compare(input.password, account.passwordHash)) {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
     }
+    if (!account.isVerified) {
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before reactivating.');
+    }
     if (!account.deactivatedAt) {
       throw new ConflictError('ACCOUNT_NOT_DEACTIVATED', 'This account is already active.');
     }
@@ -130,7 +132,7 @@ export class AuthService {
     if (issued) this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
   }
 
-  async resetPassword(input: ResetPasswordRequest): Promise<void> {
+  async resetPassword(input: ResetPasswordRequest, context?: AuditContext): Promise<void> {
     const account = await this.repository.findByEmail(input.email);
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
     const updated = await this.repository.resetPassword({
@@ -140,6 +142,7 @@ export class AuthService {
       codeHash: this.protectedToken('password_reset', account?.id ?? UNKNOWN_USER_ID, input.token),
     });
     if (!updated) throw new HttpError(422, 'INVALID_RESET_TOKEN', 'The reset token is invalid or expired.');
+    if (account) await this.audit?.record(account.id, 'password_reset', context);
   }
 
   private protectedToken(

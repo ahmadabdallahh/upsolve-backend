@@ -19,7 +19,7 @@ export class PostgresAuthAuditRepository implements AuthAuditRepository {
   constructor(private readonly pool: Pool) {}
 
   record(input: {
-    userId: string;
+    userId: string | null;
     event: AuthEventType;
     ip: string | null;
     userAgent: string | null;
@@ -39,19 +39,18 @@ export class PostgresAuthAuditRepository implements AuthAuditRepository {
     cursor?: AuthAuditCursor,
   ): Promise<{ events: AuthAuditEvent[]; hasMore: boolean }> {
     return withDatabaseError('auth_audit_list', async () => {
-      const params: unknown[] = [userId, limit + 1];
-      let cursorClause = '';
-      if (cursor) {
-        params.push(cursor.createdAt, cursor.id);
-        cursorClause = 'AND (created_at, id) < ($3::timestamptz, $4::uuid)';
-      }
       const result = await this.pool.query<AuthAuditRow>(
         `SELECT id, event, ip, user_agent, created_at
          FROM auth_events
-         WHERE user_id = $1 ${cursorClause}
-         ORDER BY created_at DESC, id DESC
+         WHERE user_id = $1
+           AND ($3::timestamptz IS NULL OR (
+             date_trunc('milliseconds', created_at), id
+           ) < (
+             date_trunc('milliseconds', $3::timestamptz), $4::uuid
+           ))
+         ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
          LIMIT $2`,
-        params,
+        [userId, limit + 1, cursor?.createdAt ?? null, cursor?.id ?? null],
       );
       const hasMore = result.rows.length > limit;
       const events = result.rows.slice(0, limit).map((row) => ({

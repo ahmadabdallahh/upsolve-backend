@@ -4,6 +4,9 @@ import { normalizeUserLinks } from '../users/profile.types';
 export const USER_COLUMNS = `id, username, email, codeforces_handle, is_verified, created_at,
   display_name, bio, links, avatar_key, deactivated_at`;
 
+export const ALIASED_USER_COLUMNS = `u.id, u.username, u.email, u.codeforces_handle,
+  u.is_verified, u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at`;
+
 export interface UserRow {
   id: string;
   username: string;
@@ -18,6 +21,7 @@ export interface UserRow {
   links?: unknown;
   avatar_key?: string | null;
   deactivated_at?: Date | string | null;
+  has_password?: boolean;
 }
 
 export function toUserAccount(row: UserRow): UserAccount {
@@ -33,6 +37,7 @@ export function toUserAccount(row: UserRow): UserAccount {
     links: normalizeUserLinks(row.links),
     avatarUrl: avatarUrl(row.id, row.avatar_key ?? null),
     deactivatedAt: row.deactivated_at ? toIso(row.deactivated_at) : null,
+    ...(row.has_password !== undefined ? { hasLocalPassword: row.has_password } : {}),
   };
 }
 
@@ -49,6 +54,7 @@ export function publicUser(user: UserAccount): UserAccount {
     ...(user.links !== undefined ? { links: user.links } : {}),
     ...(user.avatarUrl !== undefined ? { avatarUrl: user.avatarUrl } : {}),
     ...(user.deactivatedAt !== undefined ? { deactivatedAt: user.deactivatedAt } : {}),
+    ...(user.hasLocalPassword !== undefined ? { hasLocalPassword: user.hasLocalPassword } : {}),
   };
 }
 

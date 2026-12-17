@@ -3,8 +3,7 @@ import { ConflictError, HttpError, NotFoundError } from '../../utils/application
 import { logger } from '../../utils/logger';
 import { createProtectedToken } from '../auth/auth-crypto';
 import type { PasswordHasher } from '../auth/auth.types';
-import type { AuditContext } from '../audit/audit.types';
-import type { AuthAuditService } from '../audit/audit.service';
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { MailDelivery } from '../mail/mail.types';
 import type {
   AccountRepository,
@@ -27,7 +26,7 @@ export class AccountService {
     private readonly passwords: PasswordHasher,
     private readonly emailChanges: EmailChangeRepository,
     private readonly config: AccountServiceConfig,
-    private readonly audit?: AuthAuditService,
+    private readonly audit?: AuthAuditRecorder,
   ) {
     this.now = config.now ?? (() => new Date());
     this.changeCodeLifetimeMs = config.changeCodeLifetimeMs ?? DEFAULT_CHANGE_CODE_LIFETIME_MS;
@@ -119,8 +118,8 @@ export class AccountService {
       'Sign in with Google again before deleting the account.',
     );
     const avatarKey = this.config.avatarCleanup ? await this.config.avatarCleanup.findAvatarKey(userId) : null;
-    await this.audit?.record(userId, 'account_deleted', context);
     if (!await this.repository.deleteAccount(userId)) throw new NotFoundError();
+    await this.audit?.record(null, 'account_deleted', context);
     if (avatarKey && this.config.avatarCleanup) {
       await this.config.avatarCleanup.remove(avatarKey).catch((error: unknown) => {
         logger.error('account.avatar_cleanup_failed', {
@@ -134,7 +133,7 @@ export class AccountService {
     return this.repository.listGoogleAccounts(userId);
   }
 
-  async unlinkGoogle(userId: string, password?: string): Promise<void> {
+  async unlinkGoogle(userId: string, password?: string, context?: AuditContext): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     if (account.passwordHash === null) {
@@ -146,6 +145,7 @@ export class AccountService {
     if (result.status === 'no_password') {
       throw new ConflictError('LOCAL_PASSWORD_REQUIRED', 'Set a password before unlinking Google.');
     }
+    await this.audit?.record(userId, 'google_unlinked', context);
   }
 
   private async assertReauth(
