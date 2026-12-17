@@ -28,6 +28,7 @@ interface AppDependencies {
   sessionTracker?: SessionTracker;
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
+  contestsRouter?: Router;
 }
 
 export function createApp(dependencies: AppDependencies): express.Express {
@@ -75,6 +76,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.aiSettingsRouter) app.use('/api/v1/ai', dependencies.aiSettingsRouter);
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
+  if (dependencies.contestsRouter) app.use('/api/v1/contests', dependencies.contestsRouter);
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
