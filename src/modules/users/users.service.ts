@@ -1,6 +1,6 @@
 import { NotFoundError } from '../../utils/application-error';
 import type { UserAccount } from '../auth/auth.types';
-import type { UpdateProfileInput, UserRepository } from './users.types';
+import type { CoachSummary, UpdateProfileInput, UserRepository } from './users.types';
 
 export class UsersService {
   constructor(private readonly repository: UserRepository) {}
@@ -19,5 +19,17 @@ export class UsersService {
 
   isUsernameAvailable(username: string, excludeUserId: string): Promise<boolean> {
     return this.repository.isUsernameAvailable(username, excludeUserId);
+  }
+
+  listCoaches(userId: string): Promise<CoachSummary[]> {
+    return this.repository.listActiveCoachesForStudent(userId);
+  }
+
+  findCoachSummaries(userId: string): Promise<CoachSummary[]> {
+    return this.listCoaches(userId);
+  }
+
+  listCoachIds(userId: string): Promise<string[]> {
+    return this.repository.listActiveCoachIdsForStudent(userId);
   }
 }

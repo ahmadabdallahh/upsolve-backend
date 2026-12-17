@@ -15,6 +15,7 @@ const user: UserAccount = {
   id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac',
   username: 'coder_17',
   email: 'coder@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
@@ -86,6 +87,7 @@ describe('authentication routes', () => {
 
     expect(login.status).toBe(200);
     expect(login.body).toMatchObject({ data: { user } });
+    expect(login.body.data.user.role).toBe('user');
     expect(login.body).not.toHaveProperty('data.user.passwordHash');
 
     const authenticated = await client.get('/me');

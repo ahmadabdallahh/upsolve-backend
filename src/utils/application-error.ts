@@ -16,6 +16,12 @@ export class AuthenticationError extends HttpError {
   }
 }
 
+export class ForbiddenError extends HttpError {
+  constructor(code = 'FORBIDDEN', message = 'You do not have permission to perform this action.') {
+    super(403, code, message);
+  }
+}
+
 export class ConflictError extends HttpError {
   constructor(code = 'CONFLICT', message = 'The requested operation conflicts with current state.') {
     super(409, code, message);

@@ -1,16 +1,18 @@
 import type { UserAccount } from './auth.types';
 import { normalizeUserLinks } from '../users/profile.types';
+import type { UserRole } from '../rbac/rbac.types';
 
-export const USER_COLUMNS = `id, username, email, codeforces_handle, is_verified, created_at,
+export const USER_COLUMNS = `id, username, email, role, codeforces_handle, is_verified, created_at,
   display_name, bio, links, avatar_key, deactivated_at`;
 
-export const ALIASED_USER_COLUMNS = `u.id, u.username, u.email, u.codeforces_handle,
+export const ALIASED_USER_COLUMNS = `u.id, u.username, u.email, u.role, u.codeforces_handle,
   u.is_verified, u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at`;
 
 export interface UserRow {
   id: string;
   username: string;
   email: string;
+  role: UserRole;
   is_verified: boolean;
   created_at: Date | string;
   codeforces_handle?: string | null;
@@ -29,6 +31,7 @@ export function toUserAccount(row: UserRow): UserAccount {
     id: row.id,
     username: row.username,
     email: row.email,
+    role: row.role ?? 'user',
     codeforcesHandle: row.codeforces_handle ?? null,
     isVerified: row.is_verified,
     createdAt: toIso(row.created_at),
@@ -46,6 +49,7 @@ export function publicUser(user: UserAccount): UserAccount {
     id: user.id,
     username: user.username,
     email: user.email,
+    role: user.role,
     codeforcesHandle: user.codeforcesHandle,
     isVerified: user.isVerified,
     createdAt: user.createdAt,

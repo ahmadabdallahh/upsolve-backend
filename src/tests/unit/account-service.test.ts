@@ -15,6 +15,7 @@ const user: UserAccount = {
   id: userId,
   username: 'coder_17',
   email: 'new@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
@@ -38,8 +39,8 @@ function createService(account: AccountCredentials = localAccount) {
     findUserAccount: jest.fn().mockResolvedValue(user),
     emailInUse: jest.fn().mockResolvedValue(false),
     updatePassword: jest.fn().mockResolvedValue(true),
-    deactivateAccount: jest.fn().mockResolvedValue(true),
-    deleteAccount: jest.fn().mockResolvedValue(true),
+    deactivateAccount: jest.fn().mockResolvedValue('ok'),
+    deleteAccount: jest.fn().mockResolvedValue('ok'),
     listGoogleAccounts: jest.fn().mockResolvedValue([]),
     unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'unlinked' }),
   };

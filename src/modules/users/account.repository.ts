@@ -5,6 +5,7 @@ import type { UserAccount } from '../auth/auth.types';
 import { toUserAccount, USER_COLUMNS, type UserRow } from '../auth/auth.mapper';
 import type {
   AccountCredentials,
+  AccountMutationOutcome,
   AccountRepository,
   LinkedOAuthAccount,
   UnlinkGoogleResult,
@@ -63,26 +64,34 @@ export class PostgresAccountRepository implements AccountRepository {
     });
   }
 
-  deactivateAccount(userId: string): Promise<boolean> {
+  deactivateAccount(userId: string): Promise<AccountMutationOutcome> {
     return withDatabaseError('account_deactivate', () =>
       inTransaction(this.pool, async (client) => {
+        const activeAdmins = await client.query<{ id: string }>(
+          "SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL FOR UPDATE",
+        );
+        if (isLastActiveAdmin(activeAdmins.rows, userId)) return 'last_admin';
         const updated = await client.query(
           `UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
            WHERE id = $1`,
           [userId],
         );
-        if (updated.rowCount !== 1) return false;
+        if (updated.rowCount !== 1) return 'not_found';
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [userId]);
-        return true;
+        return 'ok';
       }));
   }
 
-  deleteAccount(userId: string): Promise<boolean> {
+  deleteAccount(userId: string): Promise<AccountMutationOutcome> {
     return withDatabaseError('account_delete', () =>
       inTransaction(this.pool, async (client) => {
+        const activeAdmins = await client.query<{ id: string }>(
+          "SELECT id FROM users WHERE role = 'admin' AND deactivated_at IS NULL FOR UPDATE",
+        );
+        if (isLastActiveAdmin(activeAdmins.rows, userId)) return 'last_admin';
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [userId]);
         const result = await client.query('DELETE FROM users WHERE id = $1', [userId]);
-        return result.rowCount === 1;
+        return result.rowCount === 1 ? 'ok' : 'not_found';
       }));
   }
 
@@ -121,4 +130,8 @@ export class PostgresAccountRepository implements AccountRepository {
         return { status: 'unlinked' };
       }));
   }
+}
+
+function isLastActiveAdmin(activeAdmins: { id: string }[], userId: string): boolean {
+  return activeAdmins.length === 1 && activeAdmins[0]?.id === userId;
 }

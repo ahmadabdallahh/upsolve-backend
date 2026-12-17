@@ -10,6 +10,7 @@ const activeUser: UserAccount = {
   id: userId,
   username: 'coder_17',
   email: 'coder@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
@@ -97,8 +98,8 @@ describe('account deactivation and deletion', () => {
       findUserAccount: jest.fn(),
       emailInUse: jest.fn(),
       updatePassword: jest.fn().mockResolvedValue(true),
-      deactivateAccount: jest.fn().mockResolvedValue(true),
-      deleteAccount: jest.fn().mockResolvedValue(true),
+      deactivateAccount: jest.fn().mockResolvedValue('ok'),
+      deleteAccount: jest.fn().mockResolvedValue('ok'),
       listGoogleAccounts: jest.fn(),
       unlinkGoogleAccount: jest.fn(),
     };
@@ -144,5 +145,33 @@ describe('account deactivation and deletion', () => {
       repository.deleteAccount.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );
     expect(cleanup.remove).toHaveBeenCalledWith('avatar-1.png');
+  });
+
+  it('rejects deactivating or deleting the last active admin', async () => {
+    const deactivation = setupAccount();
+    deactivation.repository.deactivateAccount.mockResolvedValueOnce('last_admin');
+    await expect(deactivation.service.deactivateAccount(userId, {
+      password: 'current password value',
+      recentReauth: false,
+    })).rejects.toMatchObject({ status: 409, code: 'LAST_ADMIN_REQUIRED' });
+    expect(deactivation.audit.record).not.toHaveBeenCalled();
+
+    const deletion = setupAccount();
+    deletion.repository.deleteAccount.mockResolvedValueOnce('last_admin');
+    await expect(deletion.service.deleteAccount(userId, {
+      password: 'current password value',
+      recentReauth: false,
+    })).rejects.toMatchObject({ status: 409, code: 'LAST_ADMIN_REQUIRED' });
+    expect(deletion.audit.record).not.toHaveBeenCalled();
+    expect(deletion.cleanup.remove).not.toHaveBeenCalled();
+  });
+
+  it('maps a missing account mutation to not found', async () => {
+    const { service, repository } = setupAccount();
+    repository.deactivateAccount.mockResolvedValueOnce('not_found');
+    await expect(service.deactivateAccount(userId, {
+      password: 'current password value',
+      recentReauth: false,
+    })).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
   });
 });

@@ -39,13 +39,15 @@ export interface UnlinkGoogleResult {
   status: 'unlinked' | 'not_linked' | 'no_password' | 'user_not_found';
 }
 
+export type AccountMutationOutcome = 'ok' | 'not_found' | 'last_admin';
+
 export interface AccountRepository {
   findAccount(userId: string): Promise<AccountCredentials | null>;
   findUserAccount(userId: string): Promise<UserAccount | null>;
   emailInUse(email: string, excludeUserId: string): Promise<boolean>;
   updatePassword(userId: string, passwordHash: string): Promise<boolean>;
-  deactivateAccount(userId: string): Promise<boolean>;
-  deleteAccount(userId: string): Promise<boolean>;
+  deactivateAccount(userId: string): Promise<AccountMutationOutcome>;
+  deleteAccount(userId: string): Promise<AccountMutationOutcome>;
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]>;
   unlinkGoogleAccount(userId: string): Promise<UnlinkGoogleResult>;
 }

@@ -1,5 +1,6 @@
 import type { GoogleSessionState } from '../modules/auth/google-oauth.types';
 import type { SessionCookieConfig } from '../middlewares/authenticate.middleware';
+import type { UserRole } from '../modules/rbac/rbac.types';
 
 declare global {
   namespace Express {
@@ -7,6 +8,7 @@ declare global {
       requestId: string;
       auth?: {
         userId: string;
+        role?: UserRole;
       };
     }
 
