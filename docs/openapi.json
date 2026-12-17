@@ -25,6 +25,12 @@
         },
         {
             "name": "contests"
+        },
+        {
+            "name": "admin"
+        },
+        {
+            "name": "coach"
         }
     ],
     "components": {
@@ -125,6 +131,9 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true
+                    },
+                    "role": {
+                        "$ref": "#/components/schemas/UserRole"
                     }
                 }
             },
@@ -550,6 +559,289 @@
                         }
                     }
                 }
+            },
+            "UserRole": {
+                "type": "string",
+                "enum": [
+                    "user",
+                    "admin",
+                    "coach"
+                ],
+                "default": "user",
+                "description": "Single global role; fixed capabilities."
+            },
+            "CoachSummary": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "username",
+                    "role",
+                    "isVerified",
+                    "createdAt",
+                    "links"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "role": {
+                        "$ref": "#/components/schemas/UserRole"
+                    },
+                    "codeforcesHandle": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "isVerified": {
+                        "type": "boolean"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "displayName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bio": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "links": {
+                        "type": "object",
+                        "properties": {
+                            "website": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "github": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "linkedin": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "twitter": {
+                                "type": "string",
+                                "nullable": true
+                            },
+                            "codeforces": {
+                                "type": "string",
+                                "nullable": true
+                            }
+                        }
+                    },
+                    "avatarUrl": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                },
+                "description": "Basic coach/student profile without email or deactivatedAt."
+            },
+            "GetMeResponse": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "user": {
+                                "$ref": "#/components/schemas/User"
+                            },
+                            "coachIds": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "AdminUserSummary": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "role": {
+                        "$ref": "#/components/schemas/UserRole"
+                    },
+                    "isVerified": {
+                        "type": "boolean"
+                    },
+                    "codeforcesHandle": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "displayName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bio": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "links": {
+                        "type": "object"
+                    },
+                    "avatarUrl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "deactivatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "AdminUserDetail": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/AdminUserSummary"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "coachLinks": {
+                                "type": "object",
+                                "properties": {
+                                    "students": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/AdminUserSummary"
+                                        }
+                                    },
+                                    "coaches": {
+                                        "type": "array",
+                                        "items": {
+                                            "$ref": "#/components/schemas/AdminUserSummary"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "AdminAnalysisSummary": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "userId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "owner": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            "username": {
+                                "type": "string"
+                            },
+                            "email": {
+                                "type": "string",
+                                "format": "email"
+                            }
+                        }
+                    },
+                    "codeforcesUsername": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "processing",
+                            "completed",
+                            "failed",
+                            "cancelled"
+                        ]
+                    },
+                    "startedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "completedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "AdminAuditEvent": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "actorUserId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "nullable": true
+                    },
+                    "targetUserId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "nullable": true
+                    },
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "admin_bootstrapped",
+                            "role_changed",
+                            "user_deactivated",
+                            "user_reactivated",
+                            "user_sessions_revoked",
+                            "coach_link_assigned",
+                            "coach_link_unassigned"
+                        ]
+                    },
+                    "metadata": {
+                        "type": "object"
+                    },
+                    "ip": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "userAgent": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
             }
         }
     },
@@ -689,7 +981,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "logged in"
+                        "description": "logged in; user publicUser includes role (user|admin|coach)"
                     },
                     "401": {
                         "description": "invalid credentials"
@@ -824,7 +1116,14 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "profile"
+                        "description": "profile with role and active assigned coachIds",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GetMeResponse"
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -903,6 +1202,9 @@
                     },
                     "403": {
                         "description": "reauth required"
+                    },
+                    "409": {
+                        "description": "LAST_ADMIN_REQUIRED (caller is the only active admin)"
                     }
                 }
             }
@@ -1488,7 +1790,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "reactivated"
+                        "description": "reactivated; user publicUser includes role"
                     },
                     "401": {
                         "description": "invalid credentials"
@@ -1701,6 +2003,9 @@
                     },
                     "403": {
                         "description": "reauth required"
+                    },
+                    "409": {
+                        "description": "LAST_ADMIN_REQUIRED (caller is the only active admin)"
                     }
                 }
             }
@@ -1844,7 +2149,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "attachment"
+                        "description": "attachment; JSON profile includes role and CSV includes role column"
                     }
                 }
             }
@@ -2014,6 +2319,1612 @@
                     },
                     "504": {
                         "description": "CODEFORCES_TIMEOUT (75-second cold-load deadline exceeded)"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/coaches": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "List active assigned coaches for current user",
+                "description": "Returns basic active verified assigned coach profiles (no email, no deactivatedAt), ordered by username.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "coaches",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "coaches": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/CoachSummary"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "List/search users (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "query",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                        }
+                    },
+                    {
+                        "name": "role",
+                        "in": "query",
+                        "schema": {
+                            "$ref": "#/components/schemas/UserRole"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "active",
+                                "deactivated"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "users page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "users": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/AdminUserSummary"
+                                                    }
+                                                },
+                                                "nextCursor": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users/{userId}": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get user detail with coach links (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "user detail",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "$ref": "#/components/schemas/AdminUserDetail"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users/{userId}/role": {
+            "patch": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Assign role user/admin/coach (admin only)",
+                "description": "Precedence: missing target 404; same-role 200 no-op before eligibility/last-admin (no audit); active admin demotion last-admin guard 409 LAST_ADMIN_REQUIRED before eligibility; setting admin/coach on a real change requires active verified target else 422 ROLE_NOT_ELIGIBLE; demotion to user allowed. Successful change audits role_changed with actor/target identity snapshots.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "role"
+                                ],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "role": {
+                                        "$ref": "#/components/schemas/UserRole"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "updated user (same-role returns 200 no-op with no audit)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "$ref": "#/components/schemas/AdminUserSummary"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "LAST_ADMIN_REQUIRED (active admin demotion guard runs before eligibility)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or ROLE_NOT_ELIGIBLE (active verified target required for admin/coach)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users/{userId}/deactivate": {
+            "post": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Deactivate user, revoke all sessions, preserve fields (admin only)",
+                "description": "Missing target 404; already deactivated is idempotent 200 no-op before last-admin/session deletion/audit (no session deletion/audit); otherwise sets deactivated_at, revokes all serialized sessions, preserves fields; last active admin -> 409 LAST_ADMIN_REQUIRED; audits user_deactivated with actor/target snapshots; uses advisory lock 740001.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "updated user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "$ref": "#/components/schemas/AdminUserSummary"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "LAST_ADMIN_REQUIRED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users/{userId}/reactivate": {
+            "post": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Reactivate user, clear deactivation only (admin only)",
+                "description": "Missing target 404; already active is idempotent 200 no-op with no audit; otherwise clears deactivated_at only (+ updated_at); preserves role/profile/fields; sessions not restored; audits user_reactivated with actor/target snapshots; no advisory lock.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "updated user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "$ref": "#/components/schemas/AdminUserSummary"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/users/{userId}/sessions": {
+            "delete": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Revoke all sessions for user (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "revoked sessions",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "userId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                },
+                                                "revokedSessions": {
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/coaches/{coachId}/students": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "List students linked to a coach (admin only)",
+                "description": "Coach user must exist else 404. Returns all stored links with eligible flag (true only for active verified coach + active verified user pair), ordered student username asc; canonical cursor {username,studentId}. Links persist across role/status changes.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "coachId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "coach student links",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "coachId": {
+                                                    "type": "string",
+                                                    "format": "uuid"
+                                                },
+                                                "students": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "student": {
+                                                                "$ref": "#/components/schemas/AdminUserSummary"
+                                                            },
+                                                            "eligible": {
+                                                                "type": "boolean"
+                                                            },
+                                                            "createdAt": {
+                                                                "type": "string",
+                                                                "format": "date-time"
+                                                            },
+                                                            "createdBy": {
+                                                                "type": "string",
+                                                                "format": "uuid",
+                                                                "nullable": true
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                "nextCursor": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/coaches/{coachId}/students/{studentId}": {
+            "put": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Assign student to coach (admin only)",
+                "description": "Precedence: missing either user 404; distinct and eligibility (active verified role=coach coach + active verified role=user student) else 422 COACH_LINK_NOT_ELIGIBLE; existing eligible link idempotent 200 no audit (existing ineligible link returns 422); new link audits coach_link_assigned {coachId,studentId} targeting the student with actor/target snapshots.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "coachId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "coach link",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "link": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "coachId": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "studentId": {
+                                                            "type": "string",
+                                                            "format": "uuid"
+                                                        },
+                                                        "createdBy": {
+                                                            "type": "string",
+                                                            "format": "uuid",
+                                                            "nullable": true
+                                                        },
+                                                        "createdAt": {
+                                                            "type": "string",
+                                                            "format": "date-time"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or COACH_LINK_NOT_ELIGIBLE"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Unassign student from coach (admin only)",
+                "description": "Missing either user 404; absent link idempotent 204 no audit; existing link removal audited as coach_link_unassigned {coachId,studentId} targeting the student with actor/target snapshots; no eligibility check.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "coachId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "unassigned (or absent link)"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/analyses": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "List all analyses read-only (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "pending",
+                                "processing",
+                                "completed",
+                                "failed",
+                                "cancelled"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "analyses page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "analyses": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/AdminAnalysisSummary"
+                                                    }
+                                                },
+                                                "nextCursor": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/analyses/{analysisId}": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get any analysis read-only (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "analysis with userId"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/analyses/{analysisId}/status": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get any analysis status read-only (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "analysis status with userId"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/analyses/{analysisId}/visualizations": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get any completed analysis visualizations (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "visualization series"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/analyses/{analysisId}/export": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Export any completed analysis (admin only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "markdown",
+                                "csv"
+                            ],
+                            "default": "markdown"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "raw report attachment (text/markdown or text/csv)"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/audit-events": {
+            "get": {
+                "tags": [
+                    "admin"
+                ],
+                "summary": "List admin audit events (admin only)",
+                "description": "Read-only newest-first by raw (created_at, id) matching index (created_at DESC, id DESC). Strict filters actorUserId/targetUserId/action + canonical cursor {createdAt,id}; whitespace or reordered-key encodings return 422 VALIDATION_ERROR. State-changing admin mutations record metadata with actor/target {id,username,email} snapshots plus action fields; bootstrap actor is null with promoted-user target and {email}; link events target the student; no-op mutations record no row. Rows append-only, retained indefinitely (1M-row/volume revisit threshold). Admin reads are not audited.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "actorUserId",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "targetUserId",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "action",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "admin_bootstrapped",
+                                "role_changed",
+                                "user_deactivated",
+                                "user_reactivated",
+                                "user_sessions_revoked",
+                                "coach_link_assigned",
+                                "coach_link_unassigned"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "audit events page; canonical cursor {createdAt,id} (whitespace or reordered-key encodings rejected 422 VALIDATION_ERROR)",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "events": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/AdminAuditEvent"
+                                                    }
+                                                },
+                                                "nextCursor": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "List active assigned eligible students (coach only)",
+                "description": "Coach-side ineligibility (demoted/deactivated/unverified) returns 403 FORBIDDEN from guard; missing coach row 401 AUTH_REQUIRED. Lists only linked active verified role=user students, ordered username asc, id asc; canonical cursor {username,studentId}. Excludes ineligible students.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 300
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "students page",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "students": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "$ref": "#/components/schemas/CoachSummary"
+                                                    }
+                                                },
+                                                "nextCursor": {
+                                                    "type": "string",
+                                                    "nullable": true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "Get assigned eligible student basic profile (coach only)",
+                "description": "Coach-facing profile fields (role included; no email or deactivatedAt). Eligible coach receives hidden 404 for unassigned/student-side-ineligible/missing student; coach-side ineligibility returns 403 FORBIDDEN from guard (missing coach row 401 AUTH_REQUIRED).",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "student profile without email",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "student": {
+                                                    "$ref": "#/components/schemas/CoachSummary"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned or student-side-ineligible student hidden to eligible coach; coach-side ineligibility is 403 FORBIDDEN, missing coach row 401 AUTH_REQUIRED)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}/analyses": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "List assigned student analyses (coach only)",
+                "description": "Eligible coach only; unassigned/student-side-ineligible student returns hidden 404 NOT_FOUND; analysis history is scoped to studentId.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "student analyses history"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned or student-side-ineligible student hidden to eligible coach; coach-side ineligibility is 403 FORBIDDEN, missing coach row 401 AUTH_REQUIRED)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}/analyses/{analysisId}": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "Get assigned student analysis (coach only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "student analysis response"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}/analyses/{analysisId}/status": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "Get assigned student analysis status (coach only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "student analysis response"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}/analyses/{analysisId}/visualizations": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "Get assigned student analysis visualizations (coach only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "student analysis response"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    }
+                }
+            }
+        },
+        "/api/v1/coach/students/{studentId}/analyses/{analysisId}/export": {
+            "get": {
+                "tags": [
+                    "coach"
+                ],
+                "summary": "Export assigned student analysis (coach only)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "studentId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    },
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "markdown",
+                                "csv"
+                            ],
+                            "default": "markdown"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "raw report attachment"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "FORBIDDEN"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or stored report invalid"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
                     }
                 }
             }

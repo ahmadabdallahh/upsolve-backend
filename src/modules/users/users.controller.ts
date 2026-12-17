@@ -7,8 +7,13 @@ export class UsersController {
   constructor(private readonly service: UsersService) {}
 
   readonly getProfile: RequestHandler = async (request, response) => {
-    const user = await this.service.getProfile(getUserId(request));
-    response.status(200).json({ data: { user } });
+    const data = await this.service.getProfileOverview(getUserId(request));
+    response.status(200).json({ data });
+  };
+
+  readonly listCoaches: RequestHandler = async (request, response) => {
+    const coaches = await this.service.listCoaches(getUserId(request));
+    response.status(200).json({ data: { coaches } });
   };
 
   readonly updateProfile: RequestHandler = async (request, response) => {

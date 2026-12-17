@@ -6,6 +6,7 @@ import type { PasswordHasher } from '../auth/auth.types';
 import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { MailDelivery } from '../mail/mail.types';
 import type {
+  AccountMutationOutcome,
   AccountRepository,
   AccountServiceConfig,
   EmailChangeRepository,
@@ -105,7 +106,7 @@ export class AccountService {
       proof,
       'Sign in with Google again before deactivating the account.',
     );
-    if (!await this.repository.deactivateAccount(userId)) throw new NotFoundError();
+    this.assertMutationOutcome(await this.repository.deactivateAccount(userId));
     await this.audit?.record(userId, 'account_deactivated', context);
   }
 
@@ -118,7 +119,7 @@ export class AccountService {
       'Sign in with Google again before deleting the account.',
     );
     const avatarKey = this.config.avatarCleanup ? await this.config.avatarCleanup.findAvatarKey(userId) : null;
-    if (!await this.repository.deleteAccount(userId)) throw new NotFoundError();
+    this.assertMutationOutcome(await this.repository.deleteAccount(userId));
     await this.audit?.record(null, 'account_deleted', context);
     if (avatarKey && this.config.avatarCleanup) {
       await this.config.avatarCleanup.remove(avatarKey).catch((error: unknown) => {
@@ -146,6 +147,11 @@ export class AccountService {
       throw new ConflictError('LOCAL_PASSWORD_REQUIRED', 'Set a password before unlinking Google.');
     }
     await this.audit?.record(userId, 'google_unlinked', context);
+  }
+
+  private assertMutationOutcome(outcome: AccountMutationOutcome): void {
+    if (outcome === 'last_admin') throw new ConflictError('LAST_ADMIN_REQUIRED');
+    if (outcome === 'not_found') throw new NotFoundError();
   }
 
   private async assertReauth(

@@ -29,6 +29,9 @@ interface AppDependencies {
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
   contestsRouter?: Router;
+  adminRouter?: Router;
+  coachRouter?: Router;
+  initialAdminMiddleware?: RequestHandler;
 }
 
 export function createApp(dependencies: AppDependencies): express.Express {
@@ -64,6 +67,9 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
   app.use(createSessionTrackingMiddleware(dependencies.sessionTracker));
+  if (dependencies.initialAdminMiddleware) {
+    app.use('/api/v1', dependencies.initialAdminMiddleware);
+  }
   app.get(
     '/api/v1/auth/csrf',
     ...endpointRateLimiters.csrf,
@@ -77,6 +83,8 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   if (dependencies.contestsRouter) app.use('/api/v1/contests', dependencies.contestsRouter);
+  if (dependencies.adminRouter) app.use('/api/v1/admin', dependencies.adminRouter);
+  if (dependencies.coachRouter) app.use('/api/v1/coach', dependencies.coachRouter);
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;

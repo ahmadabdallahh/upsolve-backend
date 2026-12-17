@@ -50,14 +50,15 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 | DELETE | `/api/v1/users/me/sessions` | A | yes | `profile-write` | Revoke all sessions except current. `200 {revoked}`. |
 | DELETE | `/api/v1/users/me/sessions/:sessionId` | A | yes | `profile-write` | Revoke one owned session. `204`; if current session, destroys it and clears cookie; missing/not owned `404`. |
 | GET | `/api/v1/users/me/activity?limit=&cursor=` | A | – | `profile-read` | Paginated security events: `{events:[{id,event,ip,userAgent,createdAt}],nextCursor}`. `limit` 1–100 default 20; cursor compares millisecond-truncated timestamps + UUID. |
-| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile, preferences, analyses with `fullContent`; CSV has profile row + analysis metadata rows with formula-leading cells prefixed by `'`. |
+| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile (including `role`), preferences, analyses with `fullContent`; CSV has `role` column on profile/analysis rows plus formula-leading cells prefixed by `'`. |
 
 ### Existing routes reused / extended
 
-- `GET /api/v1/users/me` now also returns `displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`.
+- `GET /api/v1/users/me` now also returns `displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`, `role`, and `coachIds` (shape `{user,coachIds}`); `GET /api/v1/users/me/coaches` lists active assigned coach basic profiles.
 - `PATCH /api/v1/users/me` now accepts `displayName`, `bio`, `links` alongside `username`, `codeforcesHandle`.
 - `POST /api/v1/users/me/email`, `/email/confirm`, `/password`, `DELETE /users/me`, `/oauth-accounts/google` keep existing contracts and now record audit events.
-- `POST /api/v1/auth/login` returns `403 ACCOUNT_DEACTIVATED` for deactivated accounts; Google login auto-reactivates a deactivated Google-linked account.
+- `POST /api/v1/auth/login` returns `403 ACCOUNT_DEACTIVATED` for deactivated accounts; Google login auto-reactivates a deactivated Google-linked account; `publicUser` includes `role`.
+- `DELETE /api/v1/users/me` and `POST /api/v1/users/me/deactivate` return `409 LAST_ADMIN_REQUIRED` for the sole active admin and share transaction advisory lock `pg_advisory_xact_lock(740001)` with admin role/deactivation and bootstrap; admin reactivation is `POST /api/v1/admin/users/:userId/reactivate` (idempotent no-op when already active). `GET /api/v1/users/me/coaches` returns active verified assigned coach profiles without `email`/`deactivatedAt`. Migration 009 adds RBAC (`users.role`, `coach_students`, `admin_audit_events`); migration 010 normalizes admin audit timestamps to milliseconds and recreates the created_at cursor index. See [SECURITY.md](SECURITY.md), [ROUTES.md](ROUTES.md), and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ## Preferences schema
 

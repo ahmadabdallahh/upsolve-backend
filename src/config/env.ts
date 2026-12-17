@@ -34,6 +34,14 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_ID: z.string().min(1),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().min(1),
   GOOGLE_OAUTH_REDIRECT_URL: googleRedirectSchema,
+  INITIAL_ADMIN_EMAIL: z.preprocess(
+    (value) => {
+      if (typeof value !== 'string') return value;
+      const email = value.trim().toLowerCase();
+      return email === '' ? undefined : email;
+    },
+    z.string().email().max(254).optional(),
+  ),
   GEMINI_DAILY_REQUEST_BUDGET: z.coerce.number().int().positive().default(1_000),
   BYOK_ENCRYPTION_KEY: z.string().refine(
     (value) => Buffer.from(value, 'base64').length === 32,

@@ -11,6 +11,8 @@ users 1 ─── * oauth_accounts
 users 1 ─── 0..1 user_preferences
 users 1 ─── * user_sessions (also references session.sid)
 users 1 ─── * auth_events
+users 1 ─── * coach_students (as coach and as student; link creator is nullable SET NULL)
+users 1 ─── * admin_audit_events (as actor/target; nullable SET NULL)
 session (independent connect-pg-simple store; user identity is in sess JSON)
 ```
 
@@ -34,8 +36,9 @@ Most user-owned tables use `ON DELETE CASCADE`; `auth_events.user_id` uses `ON D
 | `links` | `jsonb` | Not null default `{}`; object check (migration 007) |
 | `avatar_key` | `text` | Nullable; local upload filename max 160 chars (migration 007) |
 | `deactivated_at` | `timestamptz` | Nullable soft-deactivation marker (migration 007) |
+| `role` | `text` | Not null default `'user'`; check `role IN ('user','admin','coach')` (migration 009) |
 
-Indexes: unique username constraint; unique functional index `users_email_unique_idx` on `lower(email)`.
+Indexes: unique username constraint; unique functional index `users_email_unique_idx` on `lower(email)`; `users_role_idx` on `(role)` (migration 009).
 
 Migration 002 makes `password_hash` nullable for Google-only accounts. Local-password login treats a null hash as a generic invalid-credentials result.
 
@@ -99,17 +102,47 @@ Created by migration 002.
 
 Constraints/indexes: unique `(provider, provider_subject)` and unique `(user_id, provider)`; the former prevents one Google identity being attached to multiple users, the latter permits one Google account per local user. No Google access or refresh tokens are persisted.
 
+### `coach_students`
+
+Created by migration 009.
+
+| Column | PostgreSQL type | Constraints |
+|---|---|---|
+| `coach_id` | `uuid` | Not null, FK to `users(id)` with `ON DELETE CASCADE` |
+| `student_id` | `uuid` | Not null, FK to `users(id)` with `ON DELETE CASCADE` |
+| `created_by` | `uuid` | Nullable, FK to `users(id)` with `ON DELETE SET NULL` |
+| `created_at` | `timestamptz` | Not null default `now()` |
+
+Constraints/indexes: composite primary key `(coach_id, student_id)` (also serves coach lookup); check `coach_students_distinct_users` (`coach_id <> student_id`); index `coach_students_student_id_idx` on `(student_id)`. Links persist through role/deactivation changes; admin link listing shows all stored links with an `eligible` flag, while coach lists exclude ineligible students. Coach access requires current eligibility (active verified `coach` + active verified `user`) at read time; student-side ineligibility/unassigned returns hidden `404 NOT_FOUND` to an eligible coach, while coach-side ineligibility fails the role guard with `403 FORBIDDEN` (missing coach row `401 AUTH_REQUIRED`). Deleting either user cascades the link; deleting the creating admin leaves the link with `created_by` null. Routes and audit semantics are canonical in [API_ENDPOINTS.md](API_ENDPOINTS.md), [ROUTES.md](ROUTES.md), and [SECURITY.md](SECURITY.md).
+
+### `admin_audit_events`
+
+Created by migration 009.
+
+| Column | PostgreSQL type | Constraints |
+|---|---|---|
+| `id` | `uuid` | Primary key, `gen_random_uuid()` default |
+| `actor_user_id` | `uuid` | Nullable, FK to `users(id)` with `ON DELETE SET NULL` |
+| `target_user_id` | `uuid` | Nullable, FK to `users(id)` with `ON DELETE SET NULL` |
+| `action` | `text` | Not null, check in `admin_bootstrapped`, `role_changed`, `user_deactivated`, `user_reactivated`, `user_sessions_revoked`, `coach_link_assigned`, `coach_link_unassigned` |
+| `metadata` | `jsonb` | Not null default `{}`; includes actor/target identity snapshots `{id,username,email}` plus action fields (migration 010 normalizes timestamps; snapshots persist after user deletion) |
+| `ip` | `text` | Nullable |
+| `user_agent` | `text` | Nullable |
+| `created_at` | `timestamptz` | Not null default `date_trunc('milliseconds', now())` after migration 010 |
+
+Indexes: `admin_audit_events_created_idx` on `(created_at DESC, id DESC)` (raw column, no expression); `admin_audit_events_actor_idx` on `(actor_user_id, created_at DESC)`; `admin_audit_events_target_idx` on `(target_user_id, created_at DESC)`. Cursor queries compare raw `(created_at, id)` against the created index; migration 010 normalizes existing `created_at` values to millisecond precision, sets the millisecond default, and recreates `admin_audit_events_created_idx` to match `(created_at DESC, id DESC)`. Rows are append-only in application usage and retained indefinitely (revisit threshold 1,000,000 rows or table-volume trigger; daily cleanup does not delete them); actor/target FK columns become null when a user is deleted (`ON DELETE SET NULL`), while metadata actor/target snapshots preserve attribution. State-changing admin mutations only add rows (no-op mutations add none); both coach-link events target the student; bootstrap has actor `null` and target = promoted user with `{email}` metadata. Admin audit contract: [API_ENDPOINTS.md](API_ENDPOINTS.md), [ROUTES.md](ROUTES.md), [SECURITY.md](SECURITY.md).
+
 ## Transaction conventions
 
 Use explicit PostgreSQL transactions for multi-step changes: user + verification issuance, verification attempt/consume, password reset + session revocation, analysis state changes, and final report persistence. Never span a transaction across SMTP, Codeforces, or Gemini network calls. Repositories accept a `PoolClient` when participating in a caller-owned transaction.
 
 ## Migration order and operation
 
-Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Migration 006 creates `user_ai_credentials` and saves `ai_provider`/`ai_model` on users. Migration 007 adds profile/avatar/deactivation columns, `user_preferences`, `user_sessions`, and `auth_events`. Migration 008 expands the `auth_events.event` check with `password_reset`, `google_linked`, and `google_unlinked`. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
+Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Migration 006 creates `user_ai_credentials` and saves `ai_provider`/`ai_model` on users. Migration 007 adds profile/avatar/deactivation columns, `user_preferences`, `user_sessions`, and `auth_events`. Migration 008 expands the `auth_events.event` check with `password_reset`, `google_linked`, and `google_unlinked`. Migration 009 adds `users.role` with check/index and creates `coach_students` and `admin_audit_events`. Migration 010 normalizes existing `admin_audit_events.created_at` to millisecond precision, changes its default to `date_trunc('milliseconds', now())`, and recreates `admin_audit_events_created_idx` to match the raw `(created_at DESC, id DESC)` cursor query. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
 
 ## Deletion and retention
 
-Deleting a user cascades verification tokens, OAuth links, analyses, and their shares; `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs daily and removes already-expired verification rows and session rows (`expires_at`/`expire` before now), plus terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days.
+Deleting a user cascades verification tokens, OAuth links, analyses, shares, `coach_students` links (where the user is either coach or student), and cascades/nullifies session-related rows; `admin_audit_events` actor/target refs and `coach_students.created_by` use `ON DELETE SET NULL` so audit history and remaining links survive. `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs daily and removes already-expired verification rows and session rows (`expires_at`/`expire` before now), plus terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days. Cleanup does not delete `admin_audit_events` or `coach_students`.
 
 ### Migration 004 additions
 
@@ -134,3 +167,11 @@ Deleting a user cascades verification tokens, OAuth links, analyses, and their s
 - `user_preferences(user_id uuid PK FK CASCADE, theme text, language text, timezone text, date_format text, default_landing_page text, table_density text, default_analysis_status text, notifications jsonb, updated_at timestamptz)` stores server-side preferences with check constraints for every enum field; absence means defaults. Notification keys are `securityAlerts`, `analysisEmails`, `weeklySummary`, `productUpdates`, `mentions`.
 - `user_sessions(sid text PK FK session(sid) ON DELETE CASCADE, user_id uuid FK users(id) ON DELETE CASCADE, ip text, user_agent text, created_at timestamptz default now(), last_seen_at timestamptz default now())` tracks active session metadata; index `(user_id, last_seen_at DESC)`. Deleting a session row cascades its metadata.
 - `auth_events(id uuid PK, user_id uuid nullable FK users(id) ON DELETE SET NULL, event text check enum, ip text, user_agent text, created_at timestamptz default now())` stores security audit events; index `(user_id, created_at DESC, id DESC)`. `ON DELETE SET NULL` preserves `account_deleted` events after user deletion. Migration 008 adds `password_reset`, `google_linked`, and `google_unlinked` to the allowed event check.
+
+
+### Migration 009 additions
+
+- `users.role` (`text NOT NULL DEFAULT 'user'`, check `user|admin|coach`) with `users_role_idx` on `(role)`; global role model, fixed capabilities.
+- `coach_students(coach_id uuid FK users ON DELETE CASCADE, student_id uuid FK users ON DELETE CASCADE, created_by uuid nullable FK users ON DELETE SET NULL, created_at timestamptz default now(), PRIMARY KEY (coach_id, student_id), CHECK (coach_id <> student_id))` with `coach_students_student_id_idx` on `(student_id)`. Admin-managed coach/student links; persisted through role/status changes but access gated by eligibility.
+- `admin_audit_events(id uuid PK, actor_user_id uuid nullable FK users ON DELETE SET NULL, target_user_id uuid nullable FK users ON DELETE SET NULL, action text check enum of seven admin actions, metadata jsonb default '{}', ip text, user_agent text, created_at timestamptz default date_trunc('milliseconds', now()))` with created/actor/target indexes (created cursor index recreated by migration 010 to match raw `(created_at DESC, id DESC)`). Stores bootstrap (`admin_bootstrapped`), role changes, deactivation/reactivation/session revocation, and coach-link assign/unassign events. Action metadata includes actor/target `{id,username,email}` snapshots plus action fields: bootstrap `{email}` (actor snapshot null, target promoted user), role change `{fromRole,toRole}`, session revocation `{revokedSessions}`, lifecycle deactivation/reactivation actor/target snapshots, link events `{coachId,studentId}` (target student).
+- Migration 010 normalizes `admin_audit_events.created_at` to millisecond precision (`date_trunc('milliseconds', created_at)`), sets the default to `date_trunc('milliseconds', now())`, and recreates the created_at cursor index to match raw `(created_at DESC, id DESC)` queries. Last-admin/audit locking uses `pg_advisory_xact_lock(740001)` on admin role changes/deactivation, bootstrap, and self deactivation/deletion; reactivate, session revocation, and coach-link mutations do not take that lock. Audit rows are append-only and retained indefinitely (revisit threshold 1M rows/volume).

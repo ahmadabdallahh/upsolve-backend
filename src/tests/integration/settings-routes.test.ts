@@ -27,6 +27,7 @@ const baseUser: UserAccount = {
   id: userId,
   username: 'coder_17',
   email: 'coder@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
@@ -57,6 +58,8 @@ describe('account settings routes', () => {
         return user;
       }),
       isUsernameAvailable: jest.fn().mockResolvedValue(true),
+      listActiveCoachesForStudent: jest.fn().mockResolvedValue([]),
+      listActiveCoachIdsForStudent: jest.fn().mockResolvedValue([]),
       updateAvatarKey: jest.fn().mockImplementation(async (_id, key) => {
         const previousKey = user.avatarUrl ? user.avatarUrl.split('?v=')[1] ?? null : null;
         user = { ...user, avatarUrl: key ? `/api/v1/avatars/${userId}?v=${key}` : null };
@@ -181,6 +184,7 @@ describe('account settings routes', () => {
       });
     expect(updated.status).toBe(200);
     expect(updated.body.data.user.displayName).toBe('New Name');
+    expect(updated.body.data.user.role).toBe('user');
     expect(userRepository.updateProfile).toHaveBeenCalledWith(userId, expect.objectContaining({
       displayName: 'New Name',
       bio: 'Hello',
@@ -259,6 +263,7 @@ describe('account settings routes', () => {
     expect(json.headers['content-disposition']).toContain('upsolve-export-2026-01-04.json');
     expect(json.headers['cache-control']).toContain('no-store');
     expect(JSON.parse(json.text).profile.username).toBe('coder_17');
+    expect(JSON.parse(json.text).profile.role).toBe('user');
 
     const csv = await client.get('/users/me/export?format=csv');
     expect(csv.status).toBe(200);

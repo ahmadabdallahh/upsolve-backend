@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictError, NotFoundError } from '../../utils/application-error';
 import type { AnalysisRecord, AnalysisRepository, AnalysisShareRepository } from './analysis.types';
-import { parseStoredReport, toAnalysisView, type AnalysisView } from './analysis-history.service';
+import { parseStoredReport, toAnalysisView, type AnalysisView } from './analysis-report-access';
 
 export class AnalysisShareService {
   constructor(

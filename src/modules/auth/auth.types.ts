@@ -8,11 +8,13 @@ import type { VerificationPurpose } from './auth-crypto';
 import type { MailDelivery } from '../mail/mail.types';
 
 import type { UserLinks } from '../users/profile.types';
+import type { UserRole } from '../rbac/rbac.types';
 
 export interface UserAccount {
   id: string;
   username: string;
   email: string;
+  role: UserRole;
   codeforcesHandle: string | null;
   isVerified: boolean;
   createdAt: string;

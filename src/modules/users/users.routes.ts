@@ -45,6 +45,7 @@ export function createUsersRouter(
 
   router.get('/username-available', authenticate, ...endpointRateLimiters['profile-read'], validateQuery(usernameAvailabilityQuerySchema), controller.checkUsername);
   router.get('/me', authenticate, ...endpointRateLimiters['profile-read'], controller.getProfile);
+  router.get('/me/coaches', authenticate, ...endpointRateLimiters['profile-read'], controller.listCoaches);
   router.patch(
     '/me',
     authenticate,

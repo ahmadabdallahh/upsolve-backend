@@ -5,7 +5,7 @@ import { createCsrfProtection, createCsrfTokenHandler } from '../../middlewares/
 import { errorMiddleware } from '../../middlewares/error.middleware';
 import { createUsersRouter } from '../../modules/users/users.routes';
 import { UsersService } from '../../modules/users/users.service';
-import type { UserRepository } from '../../modules/users/users.types';
+import type { CoachSummary, UserRepository } from '../../modules/users/users.types';
 import type { UserAccount } from '../../modules/auth/auth.types';
 
 const FRONTEND_ORIGIN = 'http://localhost:5173';
@@ -13,9 +13,22 @@ const user: UserAccount = {
   id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac',
   username: 'coder_17',
   email: 'coder@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
+};
+const coach: CoachSummary = {
+  id: '0f8c7a2e-9d6f-4b3a-b2d1-9d5e6f1a2b3c',
+  username: 'coach_1',
+  role: 'coach',
+  codeforcesHandle: 'coach_cf',
+  isVerified: true,
+  createdAt: '2026-01-02T10:15:00.000Z',
+  displayName: 'Coach One',
+  bio: 'Helps students',
+  links: { website: null, github: null, linkedin: null, twitter: null, codeforces: null },
+  avatarUrl: null,
 };
 
 describe('user profile routes', () => {
@@ -30,6 +43,8 @@ describe('user profile routes', () => {
         ...input,
       })),
       isUsernameAvailable: jest.fn().mockResolvedValue(true),
+      listActiveCoachesForStudent: jest.fn().mockResolvedValue([]),
+      listActiveCoachIdsForStudent: jest.fn().mockResolvedValue([]),
     };
     app = express();
     app.use(express.json());
@@ -57,8 +72,10 @@ describe('user profile routes', () => {
     const csrfToken = csrfResponse.body.data.csrfToken as string;
 
     const profile = await client.get('/users/me');
-    expect(profile.body).toEqual({ data: { user } });
+    expect(profile.body).toEqual({ data: { user, coachIds: [] } });
+    expect(profile.body.data.user.role).toBe('user');
     expect(repository.findById).toHaveBeenCalledWith(user.id);
+    expect(repository.listActiveCoachIdsForStudent).toHaveBeenCalledWith(user.id);
 
     const invalidUpdate = await client
       .patch('/users/me')
@@ -74,6 +91,24 @@ describe('user profile routes', () => {
       .set('X-CSRF-Token', csrfToken)
       .send({ username: ' New_Name ' });
     expect(update.status).toBe(200);
+    expect(update.body.data.user.role).toBe('user');
+    expect(update.body).not.toHaveProperty('data.coachIds');
     expect(repository.updateProfile).toHaveBeenCalledWith(user.id, { username: 'new_name' });
+  });
+
+  it('returns active assigned coach IDs on profile and lists active coach summaries', async () => {
+    repository.listActiveCoachIdsForStudent.mockResolvedValueOnce([coach.id]);
+    repository.listActiveCoachesForStudent.mockResolvedValueOnce([coach]);
+    const client = request.agent(app);
+    await client.get('/authenticate-test-session');
+
+    const profile = await client.get('/users/me');
+    expect(profile.status).toBe(200);
+    expect(profile.body).toEqual({ data: { user, coachIds: [coach.id] } });
+
+    const coaches = await client.get('/users/me/coaches');
+    expect(coaches.status).toBe(200);
+    expect(coaches.body).toEqual({ data: { coaches: [coach] } });
+    expect(repository.listActiveCoachesForStudent).toHaveBeenCalledWith(user.id);
   });
 });

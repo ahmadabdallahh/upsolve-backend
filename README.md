@@ -5,6 +5,7 @@ The backend analyzes public Codeforces activity and produces validated, personal
 ## Features
 
 - Signup, email verification, login/logout, password recovery, Google sign-in/account linking, and profile management.
+- Global role-based access control (`user`/`admin`/`coach`, default `user`): DB-backed immediate role checks, optional `INITIAL_ADMIN_EMAIL` bootstrap (cached `admin_exists`/`promoted`; `no_candidate` retries every 30s with a warning; runs at startup and on all `/api/v1` requests including `/api/v1/auth/csrf`), unified last-active-admin protection locked by `pg_advisory_xact_lock(740001)`, admin user/role/session/coach-link management, admin read-only `/api/v1/admin/analyses*` (self-service `/api/v1/analyses*` retained) and audit log (append-only, actor/target snapshots), and read-only coach access to active verified assigned students' profiles and analyses (no coach email/deactivatedAt exposure; links persist but access is gated at read time).
 - Codeforces profile, submission, and rating-history analysis with normalized, validated source data.
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
 - Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with durable background processing.
@@ -43,6 +44,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `BYOK_ENCRYPTION_KEY` | Base64 encoded 32-byte key for encrypting user AI provider keys at rest |
 | `UPLOAD_DIR` | Local avatar upload directory (default `uploads`, gitignored) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
+| `INITIAL_ADMIN_EMAIL` | Optional email of an active verified user to promote to admin while no active admin exists (startup on non-Vercel and all `/api/v1` request bootstrap; empty = disabled) |
 
 ## Database setup
 
@@ -54,7 +56,7 @@ npm run db:seed
 npm run dev
 ```
 
-`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types; migration 009 adds global `users.role` (`user|admin|coach`), `coach_students` links, and `admin_audit_events`; migration 010 normalizes admin audit timestamps to milliseconds, sets the millisecond default, and recreates the created_at cursor index for raw `(created_at DESC, id DESC)` reads. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
 
 ## Vercel demo deployment
 
@@ -77,7 +79,7 @@ npm run test:unit # Run unit tests without HTTP server binding
 npm run test:mutation # Run the configured StrykerJS mutation suite
 ```
 
-See [API_ENDPOINTS.md](docs/API_ENDPOINTS.md) and [SSE_PROTOCOL.md](docs/SSE_PROTOCOL.md) for the implemented HTTP and streaming contracts. See [TODO.md](TODO.md) for the planned feature checklist.
+See [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md) and [docs/SSE_PROTOCOL.md](docs/SSE_PROTOCOL.md) for the implemented HTTP and streaming contracts. See [TODO.md](TODO.md) for the feature checklist and [docs/SECURITY.md](docs/SECURITY.md) for RBAC alternatives, risks, and readiness details.
 
 ## Project structure
 
@@ -87,7 +89,7 @@ src/
   config/           Environment and external-client configuration
   database/         SQL migrations
   middlewares/      HTTP boundary and security middleware
-  modules/          Auth, users, mail, Codeforces, AI, analysis, contests
+  modules/          Auth, users, mail, Codeforces, AI, analysis, contests, rbac (admin/coach/roles)
   types/            Express/session augmentation and shared types
   utils/            Small shared utilities
   tests/            Focused Jest unit and HTTP integration tests

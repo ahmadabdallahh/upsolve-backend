@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HttpError } from '../../utils/application-error';
+import { decodeJsonCursor, encodeJsonCursor } from '../../utils/json-cursor';
 import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
 
 const handleQuerySchema = codeforcesHandleSchema.optional();
@@ -26,18 +26,15 @@ export const contestCursorSchema = z.strictObject({
 export type ContestCursor = z.infer<typeof contestCursorSchema>;
 
 export function decodeCursor(cursor: string): ContestCursor {
-  try {
-    const json = Buffer.from(cursor, 'base64url').toString('utf8');
-    const parsed = contestCursorSchema.safeParse(JSON.parse(json));
-    if (!parsed.success || Buffer.from(json).toString('base64url') !== cursor) {
-      throw new Error('Invalid cursor.');
-    }
-    return parsed.data;
-  } catch {
-    throw new HttpError(422, 'VALIDATION_ERROR', 'The contest cursor is invalid.');
-  }
+  return decodeJsonCursor(cursor, contestCursorSchema, 'The contest cursor is invalid.', (value) => ({
+    ratingUpdateTimeSeconds: value.ratingUpdateTimeSeconds,
+    contestId: value.contestId,
+  }));
 }
 
 export function encodeCursor(cursor: ContestCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+  return encodeJsonCursor({
+    ratingUpdateTimeSeconds: cursor.ratingUpdateTimeSeconds,
+    contestId: cursor.contestId,
+  });
 }

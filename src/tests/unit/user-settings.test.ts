@@ -18,6 +18,7 @@ const user: UserAccount = {
   id: userId,
   username: 'coder_17',
   email: 'coder@example.com',
+  role: 'user',
   codeforcesHandle: null,
   isVerified: true,
   createdAt: '2026-01-03T10:15:00.000Z',
@@ -237,13 +238,14 @@ describe('export service', () => {
     const json = await service.json(userId);
     expect(json.filename).toBe('upsolve-export-2026-01-04.json');
     expect(json.data.profile.username).toBe('coder_17');
+    expect(json.data.profile.role).toBe('user');
     expect(json.data.analyses[0]?.fullContent).toEqual({ schemaVersion: '1.0.0' });
     expect(JSON.stringify(json.data)).not.toContain('passwordHash');
 
     const csv = await service.csv(userId);
     expect(csv.filename).toBe('upsolve-export-2026-01-04.csv');
-    expect(csv.data).toContain('profile,coder_17,coder@example.com,Coder,Competitive programmer');
-    expect(csv.data).toContain('analysis,coder_17,coder@example.com,,,');
+    expect(csv.data).toContain('profile,coder_17,coder@example.com,user,Coder,Competitive programmer');
+    expect(csv.data).toContain('analysis,coder_17,coder@example.com,user,,,');
     expect(csv.data).toContain('AmShZ,completed');
   });
 
