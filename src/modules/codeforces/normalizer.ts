@@ -22,6 +22,7 @@ export interface NormalizedRatingChange {
   contestId: number;
   contestName: string;
   date: string;
+  ratingUpdateTimeSeconds: number;
   ratingBefore: number;
   ratingAfter: number;
   change: number;
@@ -44,6 +45,7 @@ export interface NormalizedSubmission {
   tags: string[];
   verdict: SubmissionVerdict;
   language: string | null;
+  participantType: string | null;
 }
 
 export function normalizeProfile(input: unknown): NormalizedProfile {
@@ -66,6 +68,7 @@ export function normalizeRatingChange(input: unknown): NormalizedRatingChange {
     contestId: change.contestId,
     contestName: change.contestName,
     date: new Date(change.ratingUpdateTimeSeconds * 1000).toISOString(),
+    ratingUpdateTimeSeconds: change.ratingUpdateTimeSeconds,
     ratingBefore: change.oldRating,
     ratingAfter: change.newRating,
     change: change.newRating - change.oldRating,
@@ -99,6 +102,7 @@ export function normalizeSubmission(input: unknown): NormalizedSubmission {
     tags: normalizeTags(submission.problem.tags ?? []),
     verdict: normalizeVerdict(submission.verdict),
     language: normalizeOptionalText(submission.programmingLanguage),
+    participantType: normalizeOptionalText(submission.author?.participantType),
   };
 }
 

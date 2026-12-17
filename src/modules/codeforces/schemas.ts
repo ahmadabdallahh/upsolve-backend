@@ -63,6 +63,9 @@ export const codeforcesSubmissionSchema = z.object({
   contestId: positiveInteger.optional(),
   creationTimeSeconds: timestampSeconds,
   problem: problemSchema,
+  author: z.object({
+    participantType: z.string().nullable().optional(),
+  }).passthrough().nullable().optional(),
   verdict: z.enum(CODEFORCES_VERDICTS).nullable().optional(),
   programmingLanguage: z.string().nullable().optional(),
 }).passthrough();

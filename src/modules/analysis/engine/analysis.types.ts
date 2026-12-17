@@ -92,7 +92,7 @@ export interface DeterministicAnalysis {
   difficultyStatistics: DifficultyStatistic[];
   consistencyMetrics: ConsistencyMetrics;
   languageStatistics: LanguageStatistic[];
-  ratingProgression: Omit<NormalizedRatingChange, 'rank'>[];
+  ratingProgression: Omit<NormalizedRatingChange, 'rank' | 'ratingUpdateTimeSeconds'>[];
   strengths: EvidenceSignal[];
   weaknesses: EvidenceSignal[];
 }

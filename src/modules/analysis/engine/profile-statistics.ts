@@ -34,9 +34,12 @@ export function calculateLanguages(submissions: NormalizedSubmission[]): Languag
     }));
 }
 
-export function sortRatingProgression(changes: NormalizedRatingChange[]): Omit<NormalizedRatingChange, 'rank'>[] {
+export function sortRatingProgression(
+  changes: NormalizedRatingChange[],
+): Omit<NormalizedRatingChange, 'rank' | 'ratingUpdateTimeSeconds'>[] {
   return [...changes]
-    .sort((left, right) => left.date.localeCompare(right.date) || left.contestId - right.contestId)
+    .sort((left, right) => left.ratingUpdateTimeSeconds - right.ratingUpdateTimeSeconds
+      || left.contestId - right.contestId)
     .map(({ contestId, contestName, date, ratingBefore, ratingAfter, change }) => ({
       contestId,
       contestName,

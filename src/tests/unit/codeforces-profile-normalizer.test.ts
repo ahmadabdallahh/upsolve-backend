@@ -28,6 +28,7 @@ describe('normalizeRatingChange', () => {
       contestId: 1234,
       contestName: 'Round #1234',
       date: new Date(1_767_225_600 * 1000).toISOString(),
+      ratingUpdateTimeSeconds: 1_767_225_600,
       ratingBefore: 1500,
       ratingAfter: 1580,
       change: 80,
