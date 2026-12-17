@@ -3,7 +3,7 @@ import type { AnalysisRecord } from '../analysis/analysis.types';
 import type { UserAccount } from '../auth/auth.types';
 import type { PreferencesService } from './preferences.service';
 import type { UserPreferences } from './preferences.types';
-import type { PostgresUserExportRepository } from './export.repository';
+import type { UserExportRepository } from './export.repository';
 import type { UserRepository } from './users.types';
 
 export interface UserExportData {
@@ -19,7 +19,7 @@ export class ExportService {
   constructor(
     private readonly users: Pick<UserRepository, 'findById'>,
     private readonly preferences: PreferencesService,
-    private readonly analyses: Pick<PostgresUserExportRepository, 'listAnalyses'>,
+    private readonly analyses: UserExportRepository,
     now: () => Date = () => new Date(),
   ) {
     this.now = now;
@@ -100,8 +100,9 @@ function toCsv(exported: UserExportData): string {
 }
 
 function csvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
-  return value;
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
+  return safe;
 }
 
 function dateStamp(value: Date): string {

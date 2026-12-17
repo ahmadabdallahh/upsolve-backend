@@ -4,10 +4,14 @@ import type { AnalysisRecord } from '../analysis/analysis.types';
 import { toAnalysisRecord } from '../analysis/analysis.mapper';
 import type { AnalysisRecordRow } from '../analysis/analysis.mapper';
 
+export interface UserExportRepository {
+  listAnalyses(userId: string): Promise<AnalysisRecord[]>;
+}
+
 export const EXPORT_ANALYSIS_COLUMNS = `id, user_id, codeforces_username, status, full_content, error_code,
   started_at, completed_at, created_at`;
 
-export class PostgresUserExportRepository {
+export class PostgresUserExportRepository implements UserExportRepository {
   constructor(private readonly pool: Pool) {}
 
   listAnalyses(userId: string): Promise<AnalysisRecord[]> {
