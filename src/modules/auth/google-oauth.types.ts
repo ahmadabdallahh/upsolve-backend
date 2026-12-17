@@ -46,6 +46,7 @@ export interface GoogleOAuthRepository {
   hasGoogleAccount(userId: string): Promise<boolean>;
   createGoogleAccount(input: CreateGoogleAccountInput): Promise<UserAccount | null>;
   linkGoogleAccount(userId: string, subject: string, verifiedEmail: string): Promise<void>;
+  reactivateGoogleUser?(userId: string): Promise<boolean>;
 }
 
 export interface GoogleOAuthServiceConfig {
@@ -54,7 +55,7 @@ export interface GoogleOAuthServiceConfig {
 }
 
 export type GoogleOAuthResult =
-  | { type: 'login'; user: UserAccount }
+  | { type: 'login'; user: UserAccount; reactivated?: true }
   | { type: 'linked'; user: UserAccount }
   | { type: 'account_link_required' }
   | { type: 'oauth_failed' };

@@ -28,6 +28,7 @@ function createService(
     issueVerification: jest.fn().mockResolvedValue(true),
     confirmEmail: jest.fn().mockResolvedValue(true),
     resetPassword: jest.fn().mockResolvedValue(true),
+    reactivateAccount: jest.fn().mockResolvedValue(true),
     ...repositoryOverrides,
   };
   const mailer: MailDelivery = {

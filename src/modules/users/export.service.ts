@@ -1,0 +1,110 @@
+import { NotFoundError } from '../../utils/application-error';
+import type { AnalysisRecord } from '../analysis/analysis.types';
+import type { UserAccount } from '../auth/auth.types';
+import type { PreferencesService } from './preferences.service';
+import type { UserPreferences } from './preferences.types';
+import type { UserExportRepository } from './export.repository';
+import type { UserRepository } from './users.types';
+
+export interface UserExportData {
+  exportedAt: string;
+  profile: UserAccount;
+  preferences: UserPreferences;
+  analyses: AnalysisRecord[];
+}
+
+export class ExportService {
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly users: Pick<UserRepository, 'findById'>,
+    private readonly preferences: PreferencesService,
+    private readonly analyses: UserExportRepository,
+    now: () => Date = () => new Date(),
+  ) {
+    this.now = now;
+  }
+
+  async json(userId: string): Promise<{ data: UserExportData; filename: string }> {
+    const data = await this.build(userId);
+    return { data, filename: `upsolve-export-${dateStamp(this.now())}.json` };
+  }
+
+  async csv(userId: string): Promise<{ data: string; filename: string }> {
+    const exported = await this.build(userId);
+    return { data: toCsv(exported), filename: `upsolve-export-${dateStamp(this.now())}.csv` };
+  }
+
+  private async build(userId: string): Promise<UserExportData> {
+    const profile = await this.users.findById(userId);
+    if (!profile) throw new NotFoundError();
+    const [preferences, analyses] = await Promise.all([
+      this.preferences.get(userId),
+      this.analyses.listAnalyses(userId),
+    ]);
+    return { exportedAt: this.now().toISOString(), profile, preferences, analyses };
+  }
+}
+
+const CSV_COLUMNS = [
+  'record_type',
+  'username',
+  'email',
+  'display_name',
+  'bio',
+  'codeforces_handle',
+  'analysis_id',
+  'analysis_handle',
+  'status',
+  'error_code',
+  'started_at',
+  'completed_at',
+  'created_at',
+];
+
+function toCsv(exported: UserExportData): string {
+  const lines = [CSV_COLUMNS.join(',')];
+  lines.push([
+    'profile',
+    exported.profile.username,
+    exported.profile.email,
+    exported.profile.displayName ?? '',
+    exported.profile.bio ?? '',
+    exported.profile.codeforcesHandle ?? '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    exported.profile.createdAt,
+  ].map(csvCell).join(','));
+  for (const analysis of exported.analyses) {
+    lines.push([
+      'analysis',
+      exported.profile.username,
+      exported.profile.email,
+      '',
+      '',
+      '',
+      analysis.id,
+      analysis.codeforcesUsername,
+      analysis.status,
+      analysis.errorCode ?? '',
+      analysis.startedAt ?? '',
+      analysis.completedAt ?? '',
+      analysis.createdAt,
+    ].map(csvCell).join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+function csvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
+  return safe;
+}
+
+function dateStamp(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}

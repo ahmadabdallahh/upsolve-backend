@@ -23,6 +23,7 @@ describe('application HTTP boundary', () => {
     );
     expect(response.headers['access-control-allow-origin']).toBe(FRONTEND_ORIGIN);
     expect(response.headers['access-control-expose-headers']).toContain('Retry-After');
+    expect(response.headers['access-control-expose-headers']).toContain('Content-Disposition');
     expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND' } });
   });
 

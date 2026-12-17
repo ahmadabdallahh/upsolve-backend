@@ -16,4 +16,8 @@ export class UsersService {
     if (!user) throw new NotFoundError();
     return user;
   }
+
+  isUsernameAvailable(username: string, excludeUserId: string): Promise<boolean> {
+    return this.repository.isUsernameAvailable(username, excludeUserId);
+  }
 }

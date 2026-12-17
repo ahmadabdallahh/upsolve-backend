@@ -14,6 +14,7 @@ The CSRF token endpoint is mounted directly on the app before the CSRF-protected
 | POST | `/auth/email-verifications/resend` | – | yes | `verification` | `AuthController.resendVerification` |
 | POST | `/auth/login` | – | yes | `auth` | `AuthController.login` |
 | POST | `/auth/logout` | A | yes | `auth` | `AuthController.logout` |
+| POST | `/auth/reactivate` | – | yes | `auth` | `AuthController.reactivate` |
 | POST | `/auth/password/forgot` | – | yes | `recovery` | `AuthController.forgotPassword` |
 | POST | `/auth/password/reset` | – | yes | `recovery` | `AuthController.resetPassword` |
 | GET | `/auth/google` | – | – | `oauth` | `GoogleOAuthController.startLogin` |
@@ -33,7 +34,25 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | POST | `/users/me/email/confirm` | A | yes | `profile-write` | `AccountController.confirmEmailChange` |
 | POST | `/users/me/password` | A | yes | `profile-write` | `AccountController.changePassword` |
 | GET | `/users/me/oauth-accounts` | A | – | `profile-read` | `AccountController.listGoogleAccounts` |
+| GET | `/users/username-available` | A | – | `profile-read` | `UsersController.checkUsername` |
+| GET | `/users/me/preferences` | A | – | `profile-read` | `PreferencesController.get` |
+| PATCH | `/users/me/preferences` | A | yes | `profile-write` | `PreferencesController.update` |
+| DELETE | `/users/me/preferences` | A | yes | `profile-write` | `PreferencesController.reset` |
+| POST | `/users/me/avatar` | A | yes | `profile-write` | `AvatarController.upload` |
+| DELETE | `/users/me/avatar` | A | yes | `profile-write` | `AvatarController.remove` |
+| POST | `/users/me/deactivate` | A | yes | `profile-write` | `AccountController.deactivateAccount` |
+| GET | `/users/me/sessions` | A | – | `profile-read` | `SessionsController.list` |
+| DELETE | `/users/me/sessions` | A | yes | `profile-write` | `SessionsController.revokeOthers` |
+| DELETE | `/users/me/sessions/:sessionId` | A | yes | `profile-write` | `SessionsController.revokeOne` |
+| GET | `/users/me/activity` | A | – | `profile-read` | `ActivityController.list` |
+| GET | `/users/me/export` | A | – | `profile-read` | `ExportController.download` |
 | DELETE | `/users/me/oauth-accounts/google` | A | yes | `profile-write` | `AccountController.unlinkGoogle` |
+
+## Avatars — `/api/v1/avatars`
+
+| Method | Path | Auth | CSRF | Rate category | Handler |
+|---|---|---|---|---|---|
+| GET | `/avatars/:userId` | – | – | `profile-read` | `AvatarController.get` |
 
 ## Analysis — `/api/v1/analyses`
 
@@ -55,7 +74,7 @@ History routes (list, status, export, visualizations, get, delete) are registere
 
 ## Middleware order (src/app.ts)
 
-`requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
+`requestId` → `metricsMiddleware` → `helmet` → `cors` → global rate limit → `/healthz`, `/readyz`, `/metrics` (before JSON/session) → `express.json` (100 KB) → session → session tracking touch → CSRF token endpoint → `csrfProtection` → module routers → `notFound` → `error`.
 
 ## Shared — `/api/v1/shared`
 

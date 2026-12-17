@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HttpError } from '../../utils/application-error';
+import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import {
   createProtectedToken,
@@ -7,7 +7,8 @@ import {
   generateVerificationCode,
 } from './auth-crypto';
 import type { AuthRepository, AuthServiceConfig, PasswordHasher, UserAccount } from './auth.types';
-import type { LoginRequest, ResetPasswordRequest, SignupRequest } from './auth.types';
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
+import type { LoginRequest, ReactivateInput, ResetPasswordRequest, SignupRequest } from './auth.types';
 import { publicUser } from './auth.mapper';
 import type { MailDelivery } from '../mail/mail.types';
 
@@ -25,13 +26,14 @@ export class AuthService {
     private readonly mailer: MailDelivery,
     private readonly passwords: PasswordHasher,
     private readonly config: AuthServiceConfig,
+    private readonly audit?: AuthAuditRecorder,
   ) {
     this.now = config.now ?? (() => new Date());
     this.verificationLifetimeMs = config.verificationLifetimeMs ?? DEFAULT_VERIFICATION_LIFETIME_MS;
     this.resetLifetimeMs = config.resetLifetimeMs ?? DEFAULT_RESET_LIFETIME_MS;
   }
 
-  async signup(input: SignupRequest): Promise<void> {
+  async signup(input: SignupRequest, context?: AuditContext): Promise<void> {
     const userId = randomUUID();
     const code = generateVerificationCode();
     const account = await this.repository.createLocalAccount({
@@ -42,7 +44,10 @@ export class AuthService {
       verificationHash: this.protectedToken('email_verification', userId, code),
       expiresAt: this.expiresAt(this.verificationLifetimeMs),
     });
-    if (account) this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
+    if (account) {
+      await this.audit?.record(account.id, 'signup', context);
+      this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
+    }
   }
 
   async confirmEmail(input: { email: string; code: string }): Promise<void> {
@@ -67,8 +72,34 @@ export class AuthService {
     if (issued) this.deliver(() => this.mailer.sendVerification(email, code), 'email_verification');
   }
 
-  async login(input: LoginRequest): Promise<UserAccount> {
+  async login(input: LoginRequest, context?: AuditContext): Promise<UserAccount> {
     const account = await this.repository.findByIdentifier(input.identifier);
+    if (!account?.passwordHash) {
+      await this.passwords.hash(input.password, this.config.bcryptRounds);
+      if (account) await this.audit?.record(account.id, 'login_failed', context);
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
+    }
+    if (!await this.passwords.compare(input.password, account.passwordHash)) {
+      await this.audit?.record(account.id, 'login_failed', context);
+      throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
+    }
+    if (account.deactivatedAt) {
+      await this.audit?.record(account.id, 'login_failed', context);
+      throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it to log in.');
+    }
+    if (!account.isVerified) {
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before logging in.');
+    }
+    await this.audit?.record(account.id, 'login', context);
+    return publicUser(account);
+  }
+
+  async logout(userId: string, context?: AuditContext): Promise<void> {
+    await this.audit?.record(userId, 'logout', context);
+  }
+
+  async reactivate(input: ReactivateInput, context?: AuditContext): Promise<UserAccount> {
+    const account = await this.repository.findByIdentifier(input.email);
     if (!account?.passwordHash) {
       await this.passwords.hash(input.password, this.config.bcryptRounds);
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
@@ -77,9 +108,14 @@ export class AuthService {
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
     }
     if (!account.isVerified) {
-      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before logging in.');
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before reactivating.');
     }
-    return publicUser(account);
+    if (!account.deactivatedAt) {
+      throw new ConflictError('ACCOUNT_NOT_DEACTIVATED', 'This account is already active.');
+    }
+    if (!await this.repository.reactivateAccount(account.id)) throw new NotFoundError();
+    await this.audit?.record(account.id, 'account_reactivated', context);
+    return publicUser({ ...account, deactivatedAt: null });
   }
 
   async forgotPassword(email: string): Promise<void> {
@@ -96,7 +132,7 @@ export class AuthService {
     if (issued) this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
   }
 
-  async resetPassword(input: ResetPasswordRequest): Promise<void> {
+  async resetPassword(input: ResetPasswordRequest, context?: AuditContext): Promise<void> {
     const account = await this.repository.findByEmail(input.email);
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
     const updated = await this.repository.resetPassword({
@@ -106,6 +142,7 @@ export class AuthService {
       codeHash: this.protectedToken('password_reset', account?.id ?? UNKNOWN_USER_ID, input.token),
     });
     if (!updated) throw new HttpError(422, 'INVALID_RESET_TOKEN', 'The reset token is invalid or expired.');
+    if (account) await this.audit?.record(account.id, 'password_reset', context);
   }
 
   private protectedToken(

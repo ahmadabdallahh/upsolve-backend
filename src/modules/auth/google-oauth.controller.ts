@@ -1,6 +1,10 @@
 import type { Request, RequestHandler, Response } from 'express';
 import { isAuthenticatedSessionCurrent } from './session-lifetime';
 import type { GoogleOAuthService } from './google-oauth.service';
+import type { SessionTracker } from '../users/sessions.types';
+import type { AuthAuditRecorder } from '../audit/audit.types';
+import { requestAuditContext } from '../../utils/request-context';
+import { logger } from '../../utils/logger';
 import { googleCallbackQuerySchema } from './auth.validation';
 import { destroySession, regenerateSession, saveSession } from './session.operations';
 
@@ -8,6 +12,7 @@ export class GoogleOAuthController {
   constructor(
     private readonly service: GoogleOAuthService,
     private readonly frontendUrl: string,
+    private readonly collaborators: { sessionTracker?: SessionTracker; audit?: AuthAuditRecorder } = {},
   ) {}
 
   readonly startLogin: RequestHandler = async (request, response) => {
@@ -48,11 +53,23 @@ export class GoogleOAuthController {
       request.session.authenticatedAt = Date.now();
       request.auth = { userId: result.user.id };
       await saveSession(request);
+      const context = requestAuditContext(request);
+      if (this.collaborators.sessionTracker) {
+        await this.collaborators.sessionTracker.touch(request.sessionID, result.user.id, context)
+          .catch((error: unknown) => logger.error('session.tracking_failed', {
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+          }));
+      }
+      await this.collaborators.audit?.record(result.user.id, 'login', context);
+      if (result.reactivated) {
+        await this.collaborators.audit?.record(result.user.id, 'account_reactivated', context);
+      }
       this.redirect(response, 'success');
       return;
     }
 
     if (result.type === 'linked') {
+      await this.collaborators.audit?.record(result.user.id, 'google_linked', requestAuditContext(request));
       this.redirect(response, 'linked');
       return;
     }

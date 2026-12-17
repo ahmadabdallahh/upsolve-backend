@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import type { UserAccount } from '../auth/auth.types';
-import { toUserAccount, type UserRow } from '../auth/auth.mapper';
+import { toUserAccount, USER_COLUMNS, type UserRow } from '../auth/auth.mapper';
 import type {
   AccountCredentials,
   AccountRepository,
@@ -35,7 +35,7 @@ export class PostgresAccountRepository implements AccountRepository {
   findUserAccount(userId: string): Promise<UserAccount | null> {
     return withDatabaseError('account_user_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT id, username, email, codeforces_handle, is_verified, created_at
+        `SELECT ${USER_COLUMNS}
          FROM users WHERE id = $1`,
         [userId],
       );
@@ -61,6 +61,20 @@ export class PostgresAccountRepository implements AccountRepository {
       );
       return result.rowCount === 1;
     });
+  }
+
+  deactivateAccount(userId: string): Promise<boolean> {
+    return withDatabaseError('account_deactivate', () =>
+      inTransaction(this.pool, async (client) => {
+        const updated = await client.query(
+          `UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
+           WHERE id = $1`,
+          [userId],
+        );
+        if (updated.rowCount !== 1) return false;
+        await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [userId]);
+        return true;
+      }));
   }
 
   deleteAccount(userId: string): Promise<boolean> {

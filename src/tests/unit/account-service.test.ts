@@ -38,6 +38,7 @@ function createService(account: AccountCredentials = localAccount) {
     findUserAccount: jest.fn().mockResolvedValue(user),
     emailInUse: jest.fn().mockResolvedValue(false),
     updatePassword: jest.fn().mockResolvedValue(true),
+    deactivateAccount: jest.fn().mockResolvedValue(true),
     deleteAccount: jest.fn().mockResolvedValue(true),
     listGoogleAccounts: jest.fn().mockResolvedValue([]),
     unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'unlinked' }),

@@ -8,10 +8,13 @@ The initial migration is `src/database/migrations/001_initial_schema.sql`. Postg
 users 1 ─── * email_verifications
 users 1 ─── * analyses
 users 1 ─── * oauth_accounts
+users 1 ─── 0..1 user_preferences
+users 1 ─── * user_sessions (also references session.sid)
+users 1 ─── * auth_events
 session (independent connect-pg-simple store; user identity is in sess JSON)
 ```
 
-All user-owned tables use `ON DELETE CASCADE`. Session rows do not have a relational user foreign key; account/session cleanup is performed by the account lifecycle service using the serialized session identity.
+Most user-owned tables use `ON DELETE CASCADE`; `auth_events.user_id` uses `ON DELETE SET NULL` so deletion events survive. Session rows do not have a relational user foreign key; account/session cleanup is performed by the account lifecycle service using the serialized session identity, and `user_sessions` metadata cascades from `session.sid`.
 
 ## Tables
 
@@ -26,6 +29,11 @@ All user-owned tables use `ON DELETE CASCADE`. Session rows do not have a relati
 | `is_verified` | `boolean` | Not null, default false |
 | `created_at` | `timestamptz` | Not null, default `now()` |
 | `updated_at` | `timestamptz` | Not null, default `now()` |
+| `display_name` | `varchar(80)` | Nullable (migration 007) |
+| `bio` | `varchar(500)` | Nullable (migration 007) |
+| `links` | `jsonb` | Not null default `{}`; object check (migration 007) |
+| `avatar_key` | `text` | Nullable; local upload filename max 160 chars (migration 007) |
+| `deactivated_at` | `timestamptz` | Nullable soft-deactivation marker (migration 007) |
 
 Indexes: unique username constraint; unique functional index `users_email_unique_idx` on `lower(email)`.
 
@@ -97,7 +105,7 @@ Use explicit PostgreSQL transactions for multi-step changes: user + verification
 
 ## Migration order and operation
 
-Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
+Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Migration 006 creates `user_ai_credentials` and saves `ai_provider`/`ai_model` on users. Migration 007 adds profile/avatar/deactivation columns, `user_preferences`, `user_sessions`, and `auth_events`. Migration 008 expands the `auth_events.event` check with `password_reset`, `google_linked`, and `google_unlinked`. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. It is safe to rerun. Future migrations must be numbered, ordered, and reviewed against these contracts.
 
 ## Deletion and retention
 
@@ -119,3 +127,10 @@ Deleting a user cascades verification tokens, OAuth links, analyses, and their s
 
 - `user_ai_credentials(user_id uuid FK CASCADE, provider text, encrypted_key text, key_version smallint, key_last4 varchar(4), base_url text, custom_name varchar(80), custom_models jsonb, status valid|invalid, last_validated_at timestamptz, created_at, updated_at, PRIMARY KEY (user_id, provider))` stores per-user BYOK credentials. Keys are AES-256-GCM encrypted at rest with a per-row random nonce and `BYOK_ENCRYPTION_KEY`; only `key_last4` and optional custom fields are returned to clients. Unique `(user_id, provider)` allows one key per provider, including one custom OpenAI-compatible endpoint.
 - `users.ai_provider` and `users.ai_model` store the optional saved default model; deleting the matching active credential resets both to null (server Gemini fallback).
+
+### Migration 007 additions
+
+- `users.display_name`, `users.bio`, `users.links jsonb`, `users.avatar_key`, `users.deactivated_at` support profile identity, local avatar storage, and soft deactivation. `links` defaults to an object; `bio` length and `avatar_key` length are checked.
+- `user_preferences(user_id uuid PK FK CASCADE, theme text, language text, timezone text, date_format text, default_landing_page text, table_density text, default_analysis_status text, notifications jsonb, updated_at timestamptz)` stores server-side preferences with check constraints for every enum field; absence means defaults. Notification keys are `securityAlerts`, `analysisEmails`, `weeklySummary`, `productUpdates`, `mentions`.
+- `user_sessions(sid text PK FK session(sid) ON DELETE CASCADE, user_id uuid FK users(id) ON DELETE CASCADE, ip text, user_agent text, created_at timestamptz default now(), last_seen_at timestamptz default now())` tracks active session metadata; index `(user_id, last_seen_at DESC)`. Deleting a session row cascades its metadata.
+- `auth_events(id uuid PK, user_id uuid nullable FK users(id) ON DELETE SET NULL, event text check enum, ip text, user_agent text, created_at timestamptz default now())` stores security audit events; index `(user_id, created_at DESC, id DESC)`. `ON DELETE SET NULL` preserves `account_deleted` events after user deletion. Migration 008 adds `password_reset`, `google_linked`, and `google_unlinked` to the allowed event check.

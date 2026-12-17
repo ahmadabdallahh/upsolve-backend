@@ -39,6 +39,7 @@ const envSchema = z.object({
     (value) => Buffer.from(value, 'base64').length === 32,
     'Must be a base64-encoded 32-byte key',
   ),
+  UPLOAD_DIR: z.string().trim().min(1).default('uploads'),
 }).superRefine((config, context) => {
   if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
     context.addIssue({

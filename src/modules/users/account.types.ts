@@ -44,9 +44,15 @@ export interface AccountRepository {
   findUserAccount(userId: string): Promise<UserAccount | null>;
   emailInUse(email: string, excludeUserId: string): Promise<boolean>;
   updatePassword(userId: string, passwordHash: string): Promise<boolean>;
+  deactivateAccount(userId: string): Promise<boolean>;
   deleteAccount(userId: string): Promise<boolean>;
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]>;
   unlinkGoogleAccount(userId: string): Promise<UnlinkGoogleResult>;
+}
+
+export interface AvatarCleanup {
+  findAvatarKey(userId: string): Promise<string | null>;
+  remove(key: string): Promise<void>;
 }
 
 export interface AccountServiceConfig {
@@ -54,6 +60,7 @@ export interface AccountServiceConfig {
   bcryptRounds: number;
   changeCodeLifetimeMs?: number;
   now?: () => Date;
+  avatarCleanup?: AvatarCleanup;
 }
 
 export type { UserAccount };

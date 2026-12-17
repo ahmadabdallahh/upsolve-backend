@@ -1,0 +1,65 @@
+import { HttpError, NotFoundError } from '../../utils/application-error';
+import { logger } from '../../utils/logger';
+import type { UserAccount } from '../auth/auth.types';
+import { avatarContentType, detectAvatar, MAX_AVATAR_BYTES, type AvatarStorage } from './avatar.storage';
+import type { AvatarKeyUpdate, AvatarRepository } from './users.types';
+
+export interface AvatarFile {
+  buffer: Buffer;
+  contentType: string;
+}
+
+export class AvatarService {
+  constructor(
+    private readonly repository: AvatarRepository,
+    private readonly storage: AvatarStorage,
+  ) {}
+
+  async upload(userId: string, buffer: Buffer): Promise<UserAccount> {
+    if (buffer.length === 0) throw new HttpError(422, 'AVATAR_INVALID_TYPE', 'Avatar must be a JPEG, PNG, or WebP image.');
+    if (buffer.length > MAX_AVATAR_BYTES) throw new HttpError(413, 'AVATAR_TOO_LARGE', 'Avatar must be 2 MB or smaller.');
+    const detected = detectAvatar(buffer);
+    if (!detected) throw new HttpError(422, 'AVATAR_INVALID_TYPE', 'Avatar must be a JPEG, PNG, or WebP image.');
+    const key = await this.storage.save(buffer, detected.extension);
+    let updated: AvatarKeyUpdate;
+    try {
+      updated = await this.repository.updateAvatarKey(userId, key);
+    } catch (error) {
+      await this.storage.remove(key).catch(() => undefined);
+      throw error;
+    }
+    if (!updated.user) {
+      await this.storage.remove(key).catch(() => undefined);
+      throw new NotFoundError();
+    }
+    if (updated.previousKey && updated.previousKey !== key) {
+      await this.storage.remove(updated.previousKey).catch((error: unknown) => {
+        logger.error('avatar.previous_remove_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+    }
+    return updated.user;
+  }
+
+  async remove(userId: string): Promise<UserAccount> {
+    const updated = await this.repository.updateAvatarKey(userId, null);
+    if (!updated.user) throw new NotFoundError();
+    if (updated.previousKey) {
+      await this.storage.remove(updated.previousKey).catch((error: unknown) => {
+        logger.error('avatar.remove_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+    }
+    return updated.user;
+  }
+
+  async get(userId: string): Promise<AvatarFile> {
+    const key = await this.repository.findAvatarKey(userId);
+    if (!key) throw new NotFoundError();
+    const buffer = await this.storage.read(key);
+    if (!buffer) throw new NotFoundError();
+    return { buffer, contentType: avatarContentType(key) };
+  }
+}

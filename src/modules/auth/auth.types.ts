@@ -1,6 +1,13 @@
-import type { LoginInput, ResetPasswordInput as ResetPasswordRequestSchema, SignupInput } from './auth.validation';
+import type {
+  LoginInput,
+  ReactivateInput as ReactivateInputSchema,
+  ResetPasswordInput as ResetPasswordRequestSchema,
+  SignupInput,
+} from './auth.validation';
 import type { VerificationPurpose } from './auth-crypto';
 import type { MailDelivery } from '../mail/mail.types';
+
+import type { UserLinks } from '../users/profile.types';
 
 export interface UserAccount {
   id: string;
@@ -9,6 +16,12 @@ export interface UserAccount {
   codeforcesHandle: string | null;
   isVerified: boolean;
   createdAt: string;
+  displayName?: string | null;
+  bio?: string | null;
+  links?: UserLinks;
+  avatarUrl?: string | null;
+  deactivatedAt?: string | null;
+  hasLocalPassword?: boolean;
 }
 
 export interface AuthAccount extends UserAccount {
@@ -48,10 +61,11 @@ export interface ResetPasswordCommand {
 export interface AuthRepository {
   createLocalAccount(input: CreateLocalAccountInput): Promise<UserAccount | null>;
   findByIdentifier(identifier: string): Promise<AuthAccount | null>;
-  findByEmail(email: string): Promise<{ id: string; isVerified: boolean } | null>;
+  findByEmail(email: string): Promise<{ id: string; isVerified: boolean; deactivatedAt?: string | null } | null>;
   issueVerification(input: IssueVerificationInput): Promise<boolean>;
   confirmEmail(input: ConfirmEmailInput): Promise<boolean>;
   resetPassword(input: ResetPasswordCommand): Promise<boolean>;
+  reactivateAccount(userId: string): Promise<boolean>;
 }
 
 export interface PasswordHasher {
@@ -70,3 +84,4 @@ export interface AuthServiceConfig {
 export type SignupRequest = SignupInput;
 export type LoginRequest = LoginInput;
 export type ResetPasswordRequest = ResetPasswordRequestSchema;
+export type ReactivateInput = ReactivateInputSchema;

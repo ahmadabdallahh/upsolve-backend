@@ -3,6 +3,7 @@ import { ConflictError, HttpError, NotFoundError } from '../../utils/application
 import { logger } from '../../utils/logger';
 import { createProtectedToken } from '../auth/auth-crypto';
 import type { PasswordHasher } from '../auth/auth.types';
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { MailDelivery } from '../mail/mail.types';
 import type {
   AccountRepository,
@@ -25,6 +26,7 @@ export class AccountService {
     private readonly passwords: PasswordHasher,
     private readonly emailChanges: EmailChangeRepository,
     private readonly config: AccountServiceConfig,
+    private readonly audit?: AuthAuditRecorder,
   ) {
     this.now = config.now ?? (() => new Date());
     this.changeCodeLifetimeMs = config.changeCodeLifetimeMs ?? DEFAULT_CHANGE_CODE_LIFETIME_MS;
@@ -34,6 +36,7 @@ export class AccountService {
     userId: string,
     newEmail: string,
     proof: ReauthProof,
+    context?: AuditContext,
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
@@ -52,11 +55,12 @@ export class AccountService {
       codeHash: createProtectedToken(this.config.hmacSecret, 'email_change', userId, code),
       expiresAt: new Date(this.now().getTime() + this.changeCodeLifetimeMs),
     });
+    await this.audit?.record(userId, 'email_change_requested', context);
     if (!issued) return;
     await this.deliver(() => this.mailer.sendEmailChangeVerification(newEmail, code), 'email_change_verification');
   }
 
-  async confirmEmailChange(userId: string, code: string, proof: ReauthProof): Promise<UserAccount> {
+  async confirmEmailChange(userId: string, code: string, proof: ReauthProof, context?: AuditContext): Promise<UserAccount> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     await this.assertReauth(account.passwordHash, proof, 'Sign in again before confirming email.');
@@ -70,6 +74,7 @@ export class AccountService {
     }
     const user = await this.repository.findUserAccount(userId);
     if (!user) throw new NotFoundError();
+    await this.audit?.record(userId, 'email_changed', context);
     await this.deliver(() => this.mailer.sendEmailChanged(changed.oldEmail, changed.newEmail), 'email_changed');
     return user;
   }
@@ -78,6 +83,7 @@ export class AccountService {
     userId: string,
     input: { currentPassword?: string; newPassword: string },
     proof: ReauthProof,
+    context?: AuditContext,
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
@@ -88,9 +94,22 @@ export class AccountService {
     );
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
     if (!await this.repository.updatePassword(userId, passwordHash)) throw new NotFoundError();
+    await this.audit?.record(userId, 'password_changed', context);
   }
 
-  async deleteAccount(userId: string, proof: ReauthProof): Promise<void> {
+  async deactivateAccount(userId: string, proof: ReauthProof, context?: AuditContext): Promise<void> {
+    const account = await this.repository.findAccount(userId);
+    if (!account) throw new NotFoundError();
+    await this.assertReauth(
+      account.passwordHash,
+      proof,
+      'Sign in with Google again before deactivating the account.',
+    );
+    if (!await this.repository.deactivateAccount(userId)) throw new NotFoundError();
+    await this.audit?.record(userId, 'account_deactivated', context);
+  }
+
+  async deleteAccount(userId: string, proof: ReauthProof, context?: AuditContext): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     await this.assertReauth(
@@ -98,14 +117,23 @@ export class AccountService {
       proof,
       'Sign in with Google again before deleting the account.',
     );
+    const avatarKey = this.config.avatarCleanup ? await this.config.avatarCleanup.findAvatarKey(userId) : null;
     if (!await this.repository.deleteAccount(userId)) throw new NotFoundError();
+    await this.audit?.record(null, 'account_deleted', context);
+    if (avatarKey && this.config.avatarCleanup) {
+      await this.config.avatarCleanup.remove(avatarKey).catch((error: unknown) => {
+        logger.error('account.avatar_cleanup_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+    }
   }
 
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]> {
     return this.repository.listGoogleAccounts(userId);
   }
 
-  async unlinkGoogle(userId: string, password?: string): Promise<void> {
+  async unlinkGoogle(userId: string, password?: string, context?: AuditContext): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
     if (account.passwordHash === null) {
@@ -117,6 +145,7 @@ export class AccountService {
     if (result.status === 'no_password') {
       throw new ConflictError('LOCAL_PASSWORD_REQUIRED', 'Set a password before unlinking Google.');
     }
+    await this.audit?.record(userId, 'google_unlinked', context);
   }
 
   private async assertReauth(

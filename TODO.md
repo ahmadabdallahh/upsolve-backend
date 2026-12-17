@@ -4,6 +4,14 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Accounts
 
+- [x] Display name, bio, structured links, avatar upload/remove
+- [x] Live username availability + rename
+- [x] Server-side preferences (theme, language, timezone, date format, defaults, notifications) + reset
+- [x] Active sessions list + revoke one/others
+- [x] Login/security audit log with IP/user-agent and cursor pagination
+- [x] JSON + CSV account data export
+- [x] Soft deactivate + local/Google reactivation
+- [ ] Two-factor authentication (email OTP or TOTP)
 - [x] Change email with re-verification flow
 - [x] Change password while logged in (current password required)
 - [x] Delete account and revoke user sessions

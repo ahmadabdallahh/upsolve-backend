@@ -1,24 +1,49 @@
 import { Router } from 'express';
 import { authenticate } from '../../middlewares/authenticate.middleware';
 import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.middleware';
-import { validateBody } from '../../middlewares/validate.middleware';
+import { validateBody, validateParams, validateQuery } from '../../middlewares/validate.middleware';
 import { AccountController } from './account.controller';
 import type { AccountService } from './account.service';
-import {
-  changePasswordSchema,
-  confirmEmailChangeSchema,
-  deleteAccountSchema,
-  requestEmailChangeSchema,
-  unlinkGoogleSchema,
-} from './account.validation';
+import { deleteAccountSchema, changePasswordSchema, confirmEmailChangeSchema, requestEmailChangeSchema, unlinkGoogleSchema } from './account.validation';
+import { ActivityController } from './activity.controller';
+import type { AuthAuditService } from '../audit/audit.service';
+import { AvatarController } from './avatar.controller';
+import type { AvatarService } from './avatar.service';
+import { avatarUpload } from './avatar.upload';
+import { ExportController } from './export.controller';
+import type { ExportService } from './export.service';
+import { PreferencesController } from './preferences.controller';
+import type { PreferencesService } from './preferences.service';
+import { updatePreferencesSchema } from './preferences.validation';
+import { SessionsController } from './sessions.controller';
+import type { SessionsService } from './sessions.service';
 import { UsersController } from './users.controller';
 import type { UsersService } from './users.service';
-import { updateProfileSchema } from './users.validation';
+import {
+  activityQuerySchema,
+  exportQuerySchema,
+  sessionIdParamsSchema,
+  updateProfileSchema,
+  usernameAvailabilityQuerySchema,
+} from './users.validation';
 
-export function createUsersRouter(service: UsersService, accountService?: AccountService): Router {
+export interface UserSettingsServices {
+  preferences: PreferencesService;
+  avatar: AvatarService;
+  sessions: SessionsService;
+  audit: AuthAuditService;
+  exports: ExportService;
+}
+
+export function createUsersRouter(
+  service: UsersService,
+  accountService?: AccountService,
+  settings?: UserSettingsServices,
+): Router {
   const router = Router();
   const controller = new UsersController(service);
 
+  router.get('/username-available', authenticate, ...endpointRateLimiters['profile-read'], validateQuery(usernameAvailabilityQuerySchema), controller.checkUsername);
   router.get('/me', authenticate, ...endpointRateLimiters['profile-read'], controller.getProfile);
   router.patch(
     '/me',
@@ -51,6 +76,13 @@ export function createUsersRouter(service: UsersService, accountService?: Accoun
       validateBody(changePasswordSchema),
       account.changePassword,
     );
+    router.post(
+      '/me/deactivate',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateBody(deleteAccountSchema),
+      account.deactivateAccount,
+    );
     router.delete(
       '/me',
       authenticate,
@@ -72,5 +104,58 @@ export function createUsersRouter(service: UsersService, accountService?: Accoun
       account.unlinkGoogle,
     );
   }
+
+  if (settings) {
+    const preferences = new PreferencesController(settings.preferences);
+    const avatar = new AvatarController(settings.avatar);
+    const sessions = new SessionsController(settings.sessions);
+    const activity = new ActivityController(settings.audit);
+    const exporter = new ExportController(settings.exports);
+
+    router.get('/me/preferences', authenticate, ...endpointRateLimiters['profile-read'], preferences.get);
+    router.patch(
+      '/me/preferences',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateBody(updatePreferencesSchema),
+      preferences.update,
+    );
+    router.delete('/me/preferences', authenticate, ...endpointRateLimiters['profile-write'], preferences.reset);
+
+    router.post(
+      '/me/avatar',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      avatarUpload,
+      avatar.upload,
+    );
+    router.delete('/me/avatar', authenticate, ...endpointRateLimiters['profile-write'], avatar.remove);
+
+    router.get('/me/sessions', authenticate, ...endpointRateLimiters['profile-read'], sessions.list);
+    router.delete('/me/sessions', authenticate, ...endpointRateLimiters['profile-write'], sessions.revokeOthers);
+    router.delete(
+      '/me/sessions/:sessionId',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateParams(sessionIdParamsSchema),
+      sessions.revokeOne,
+    );
+
+    router.get(
+      '/me/activity',
+      authenticate,
+      ...endpointRateLimiters['profile-read'],
+      validateQuery(activityQuerySchema),
+      activity.list,
+    );
+    router.get(
+      '/me/export',
+      authenticate,
+      ...endpointRateLimiters['profile-read'],
+      validateQuery(exportQuerySchema),
+      exporter.download,
+    );
+  }
+
   return router;
 }

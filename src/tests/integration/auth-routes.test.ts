@@ -31,6 +31,7 @@ describe('authentication routes', () => {
       issueVerification: jest.fn().mockResolvedValue(true),
       confirmEmail: jest.fn().mockResolvedValue(true),
       resetPassword: jest.fn().mockResolvedValue(true),
+      reactivateAccount: jest.fn().mockResolvedValue(true),
     };
     const mailer: MailDelivery = {
       sendVerification: jest.fn().mockResolvedValue(undefined),
