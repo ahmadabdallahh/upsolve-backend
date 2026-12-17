@@ -86,7 +86,7 @@ Authenticates a verified account, regenerates the session ID, and sets the sessi
 ```json
 {"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
 ```
-**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; Google-linked deactivated accounts reactivate on successful Google login.
 
 ### `POST /api/v1/auth/logout`
 
@@ -96,6 +96,18 @@ Destroys the current server-side session and expires its cookie. Authentication 
 **Request body:** none.
 **Success:** `204 No Content`; no JSON body.
 **Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/reactivate`
+
+Reactivates a soft-deactivated local account with verified credentials. No prior authentication required. Rate category: `auth`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** `{email: valid email, password: string}`.
+**Success:** `200 OK`.
+```json
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z","deactivatedAt":null},"message":"Account reactivated. You can now log in."}}
+```
+**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 CSRF_INVALID`, `409 ACCOUNT_NOT_DEACTIVATED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/auth/password/forgot`
 
@@ -169,9 +181,20 @@ Location: https://accounts.google.com/o/oauth2/v2/auth?...
 
 ## Users
 
+### `GET /api/v1/users/username-available`
+
+Checks whether a username is available for the authenticated account (case-insensitive, normalized lowercase). Authentication required. Rate category: `profile-read`.
+
+**Query:** `username` (3–32 lowercase letters, digits, underscore).
+**Success:** `200 OK`.
+```json
+{"data":{"username":"new_coder_17","available":true}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
 ### `GET /api/v1/users/me`
 
-Returns the authenticated user's public account profile. Authentication required. Rate category: `profile-read`.
+Returns the authenticated user's account profile including identity/settings fields (`displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`). Authentication required. Rate category: `profile-read`.
 
 **Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
 **Request body:** none.
@@ -183,10 +206,10 @@ Returns the authenticated user's public account profile. Authentication required
 
 ### `PATCH /api/v1/users/me`
 
-Changes the authenticated user's username and/or saved Codeforces handle. Authentication required. Rate category: `profile-write`.
+Changes the authenticated user's profile fields. Authentication required. Rate category: `profile-write`.
 
 **Headers:** `Content-Type: application/json`, `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
-**Body schema:** `{username?: string (3–32; letters, digits, underscore), codeforcesHandle?: string (3–24; letters, digits, underscore, hyphen) | null}`; at least one field required.
+**Body schema:** strict object with at least one of `username` (3–32 lowercase letters/digits/underscore), `codeforcesHandle` (`3–24` letters/digits/underscore/hyphen or `null`), `displayName` (1–80 or `null`), `bio` (max 500 or `null`), `links` (`{website?,github?,linkedin?,twitter?,codeforces?: http(s) URL max 300 | null}`; partial links merge with existing values).
 ```json
 {"username":"new_coder_17"}
 ```
@@ -244,6 +267,93 @@ Unlinks the Google identity. Requires a local password and current-password re-a
 **Body schema:** `{password: string}`.
 **Success:** `204 No Content`.
 **Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 LOCAL_PASSWORD_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/users/me/deactivate`
+
+Soft-deactivates the account after re-authentication. Local accounts require `password`; Google-only accounts require a recent (15 minute) Google login. Revokes all serialized sessions and clears the session cookie. Deactivated users cannot log in (local accounts return `403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** `{password?: string}`.
+**Success:** `204 No Content` and clears `cfai.sid`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/users/me/preferences`
+
+Returns server-side preferences, or defaults when none are stored. Authentication required. Rate category: `profile-read`.
+
+**Success:** `200 OK {"data":{"preferences":{"theme":"system","language":"en","timezone":"UTC","dateFormat":"mdy","defaultLandingPage":"dashboard","tableDensity":"comfortable","defaultAnalysisStatus":"all","notifications":{"securityAlerts":true,"analysisEmails":true,"weeklySummary":true,"productUpdates":true,"mentions":true}}}}`.
+
+### `PATCH /api/v1/users/me/preferences`
+
+Updates preferences; strict object partial body. `theme`: `system|light|dark`; `language`: `en|ar`; `timezone`: valid IANA timezone; `dateFormat`: `mdy|dmy|ymd`; `defaultLandingPage`: `dashboard|settings`; `tableDensity`: `compact|comfortable`; `defaultAnalysisStatus`: `all|completed|failed|cancelled`; `notifications`: partial booleans (`securityAlerts`, `analysisEmails`, `weeklySummary`, `productUpdates`, `mentions`). Notification objects merge. Authentication required. Rate category: `profile-write`.
+
+**Success:** `200 OK {"data":{"preferences":{...}}}`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/users/me/preferences`
+
+Resets preferences to defaults without deleting the account. Authentication required. Rate category: `profile-write`.
+
+**Success:** `200 OK` with default preferences in the same envelope; `403 CSRF_INVALID`; `429 RATE_LIMITED`.
+
+### `POST /api/v1/users/me/avatar`
+
+Uploads and replaces the avatar. Multipart field `avatar`; accepted magic-byte types JPEG/PNG/WebP; maximum 2 MB. Authentication required. Rate category: `profile-write`.
+
+**Success:** `200 OK {"data":{"user":{... "avatarUrl":"/api/v1/avatars/<userId>?v=<avatarKey>"}}}`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `413 AVATAR_TOO_LARGE`, `422 VALIDATION_ERROR` or `AVATAR_INVALID_TYPE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/users/me/avatar`
+
+Removes the avatar file and sets `avatarUrl` to `null`. Authentication required. Rate category: `profile-write`.
+
+**Success:** `200 OK {"data":{"user":{... "avatarUrl":null}}}`; `403 CSRF_INVALID`; `401 AUTH_REQUIRED`; `429 RATE_LIMITED`.
+
+### `GET /api/v1/avatars/:userId`
+
+Public avatar bytes. `:userId` must be a UUID. Returns detected `Content-Type` (`image/jpeg`, `image/png`, or `image/webp`) and `Cache-Control: public, max-age=300, stale-while-revalidate=60`. No authentication required. Rate category: `profile-read`.
+
+**Success:** `200 OK` raw image bytes.
+**Errors:** `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/users/me/sessions`
+
+Lists active sessions for the authenticated account. Authentication required. Rate category: `profile-read`.
+
+**Success:** `200 OK`.
+```json
+{"data":{"sessions":[{"id":"sess_...","current":true,"ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z","lastSeenAt":"2026-01-03T10:15:00.000Z"}]}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/users/me/sessions`
+
+Revokes all sessions for the authenticated account except the current session. Authentication required. Rate category: `profile-write`.
+
+**Success:** `200 OK {"data":{"revoked":2}}`; `401 AUTH_REQUIRED`; `403 CSRF_INVALID`; `429 RATE_LIMITED`.
+
+### `DELETE /api/v1/users/me/sessions/:sessionId`
+
+Revokes one owned session. Revoking the current session destroys it and clears the cookie. Authentication required. Rate category: `profile-write`.
+
+**Success:** `204 No Content`; `401 AUTH_REQUIRED`; `403 CSRF_INVALID`; `404 NOT_FOUND` for missing/not-owned session; `422 VALIDATION_ERROR`; `429 RATE_LIMITED`.
+
+### `GET /api/v1/users/me/activity`
+
+Paginated security audit log for the authenticated account. Authentication required. Rate category: `profile-read`.
+
+**Query:** `limit` 1–100 (default 20), `cursor` opaque cursor from `nextCursor`.
+**Success:** `200 OK {"data":{"events":[{"id":"uuid","event":"login","ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":"..."}}`. Event values: `signup`, `login`, `login_failed`, `logout`, `password_changed`, `email_change_requested`, `email_changed`, `account_deactivated`, `account_reactivated`, `account_deleted`.
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/users/me/export`
+
+Downloads the authenticated account data as an attachment. Authentication required. Rate category: `profile-read`.
+
+**Query:** `format` = `json` (default) or `csv`.
+**Success:** `200 OK` with `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"`.
+- JSON: `{exportedAt, profile, preferences, analyses}` where each analysis includes `fullContent` when present. Excludes password hashes, API keys, session secrets.
+- CSV: header `record_type,username,email,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; one `profile` row followed by one `analysis` row per owned analysis.
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ## Analysis
 

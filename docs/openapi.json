@@ -101,6 +101,27 @@
                     "createdAt": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "displayName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bio": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "links": {
+                        "type": "object",
+                        "nullable": true
+                    },
+                    "avatarUrl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "deactivatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     }
                 }
             },
@@ -413,7 +434,7 @@
                 "tags": [
                     "users"
                 ],
-                "summary": "Get profile",
+                "summary": "Get account profile",
                 "security": [
                     {
                         "sessionCookie": []
@@ -429,7 +450,7 @@
                 "tags": [
                     "users"
                 ],
-                "summary": "Update username and/or saved Codeforces handle",
+                "summary": "Update profile fields",
                 "security": [
                     {
                         "sessionCookie": []
@@ -449,6 +470,17 @@
                     },
                     "422": {
                         "description": "validation error"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "description": "Partial profile fields: username, codeforcesHandle, displayName, bio, links"
+                            }
+                        }
                     }
                 }
             },
@@ -1031,6 +1063,430 @@
                 "responses": {
                     "200": {
                         "description": "shared analysis"
+                    },
+                    "404": {
+                        "description": "not found"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/reactivate": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Reactivate deactivated local account",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "email",
+                                    "password"
+                                ],
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email"
+                                    },
+                                    "password": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "reactivated"
+                    },
+                    "401": {
+                        "description": "invalid credentials"
+                    },
+                    "409": {
+                        "description": "account already active"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/username-available": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Check username availability",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "username",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "availability"
+                    },
+                    "401": {
+                        "description": "auth required"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/preferences": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Get preferences",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "preferences"
+                    }
+                }
+            },
+            "patch": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Update preferences",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "description": "Partial preferences and notifications"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "preferences"
+                    },
+                    "422": {
+                        "description": "validation error"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Reset preferences",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "default preferences"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/avatar": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Upload avatar (multipart field avatar, max 2MB JPEG/PNG/WebP)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "avatar"
+                                ],
+                                "properties": {
+                                    "avatar": {
+                                        "type": "string",
+                                        "format": "binary"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "updated profile"
+                    },
+                    "413": {
+                        "description": "avatar too large"
+                    },
+                    "422": {
+                        "description": "invalid avatar"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Remove avatar",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "updated profile"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/deactivate": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Soft-deactivate account and revoke sessions",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "deactivated"
+                    },
+                    "403": {
+                        "description": "reauth required"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/sessions": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "List active sessions",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "sessions"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Revoke all other sessions",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "revoked count"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/sessions/{sessionId}": {
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Revoke one owned session",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "sessionId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "revoked"
+                    },
+                    "404": {
+                        "description": "not found"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/activity": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "List account security activity",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "activity events"
+                    },
+                    "422": {
+                        "description": "invalid cursor"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/export": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Export account data (json or csv)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "json",
+                                "csv"
+                            ],
+                            "default": "json"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "attachment"
+                    }
+                }
+            }
+        },
+        "/api/v1/avatars/{userId}": {
+            "get": {
+                "tags": [
+                    "avatars"
+                ],
+                "summary": "Public avatar image",
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "image bytes"
                     },
                     "404": {
                         "description": "not found"
