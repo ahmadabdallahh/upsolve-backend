@@ -5,6 +5,7 @@ The backend analyzes public Codeforces activity and produces validated, personal
 ## Features
 
 - Signup, email verification, login/logout, password recovery, Google sign-in/account linking, and profile management.
+- Global role-based access control (`user`/`admin`/`coach`, default `user`): DB-backed immediate role checks, optional `INITIAL_ADMIN_EMAIL` bootstrap, last-active-admin protection, admin user/role/session/coach-link management, admin read-only analyses and audit log, and read-only coach access to active assigned students' profiles and analyses (no coach access to email; role exposed in auth/profile/export).
 - Codeforces profile, submission, and rating-history analysis with normalized, validated source data.
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
 - Complete JSONB reports, owned history/pagination, visualization data, and POST + fetch-based SSE progress with durable background processing.
@@ -43,6 +44,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `BYOK_ENCRYPTION_KEY` | Base64 encoded 32-byte key for encrypting user AI provider keys at rest |
 | `UPLOAD_DIR` | Local avatar upload directory (default `uploads`, gitignored) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
+| `INITIAL_ADMIN_EMAIL` | Optional email of a verified active user to promote to admin while no active admin exists (startup/auth bootstrap; empty = disabled) |
 
 ## Database setup
 
@@ -54,7 +56,7 @@ npm run db:seed
 npm run dev
 ```
 
-`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types; migration 009 adds global `users.role` (`user|admin|coach`), `coach_students` links, and `admin_audit_events`. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
 
 ## Vercel demo deployment
 
@@ -87,7 +89,7 @@ src/
   config/           Environment and external-client configuration
   database/         SQL migrations
   middlewares/      HTTP boundary and security middleware
-  modules/          Auth, users, mail, Codeforces, AI, analysis, contests
+  modules/          Auth, users, mail, Codeforces, AI, analysis, contests, rbac (admin/coach/roles)
   types/            Express/session augmentation and shared types
   utils/            Small shared utilities
   tests/            Focused Jest unit and HTTP integration tests

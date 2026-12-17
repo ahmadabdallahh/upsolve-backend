@@ -20,6 +20,18 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Set password for Google-only accounts
 - [x] Resend verification cooldown
 
+## Roles and access control (RBAC)
+
+- [x] Global `user | admin | coach` role enum (default `user`) with fixed capabilities and immediate DB-backed `require-role` guard
+- [x] Optional `INITIAL_ADMIN_EMAIL` bootstrap only while no active admin exists, with `admin_bootstrapped` audit event
+- [x] Last-active-admin protection on self delete/deactivate, role demotion, and admin deactivation (`409 LAST_ADMIN_REQUIRED`)
+- [x] Admin user list/detail, role assignment/eligibility, deactivate/reactivate, and session revocation (`admin` routes)
+- [x] Admin coach-student link list/assign/unassign with eligibility checks, persistent links, and audit events
+- [x] Admin read-only analyses list/detail/status/visualizations/export and audit-events list with filters/cursor pagination
+- [x] Coach read-only assigned-student list/profile and student analyses/status/visualizations/export with hidden unassigned/ineligible students
+- [x] `role` in login/public profile/account/avatar responses and JSON/CSV exports; `GET /users/me` includes `coachIds`; `GET /users/me/coaches` returns active assigned coach profiles
+- [x] Migration `009_rbac_roles.sql` and documented admin/coach/API/database/security contracts
+
 ## Analysis and history
 
 - [x] Durable async analysis jobs (worker/queue)

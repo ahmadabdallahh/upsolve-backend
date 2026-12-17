@@ -2,7 +2,7 @@
 
 Base path: `/api/v1`
 
-Access: all routes require an authenticated user session. No `admin`, `coach`, or other RBAC roles are enforced. Any authenticated user may supply a public Codeforces `handle` override.
+Access: all contest routes require an authenticated user session (any role: `user`, `admin`, or `coach`). The RBAC role model exists globally but does not restrict contests; coaches and admins reuse these routes with optional `?handle=`. Any authenticated user may supply a public Codeforces `handle` override.
 
 ## Routes
 
@@ -51,3 +51,23 @@ Success: `200` with `{ data: { handle, contest } }`, including `windowSource`, s
 - Unexpected failure: `500 INTERNAL_ERROR`
 
 Full project route list: [`docs/ROUTES.md`](docs/ROUTES.md). Full feature summary: [`NEW_FEATURES.md`](NEW_FEATURES.md).
+
+
+## RBAC roles and route summary
+
+Roles are one global enum: `user` (default), `admin`, `coach`. `admin` and `coach` route families use immediate DB-backed role checks (`require-role` after `authenticate`); role/profile/login responses and exports include `role`. Optional `INITIAL_ADMIN_EMAIL` bootstraps the first active verified admin only while no active admin exists. Last active admin is protected (`409 LAST_ADMIN_REQUIRED`).
+
+New/changed routes (full details: [`docs/ROUTES.md`](docs/ROUTES.md), [`docs/API_ENDPOINTS.md`](docs/API_ENDPOINTS.md)):
+
+- `GET /api/v1/users/me` — now returns `{data:{user,coachIds}}`; `GET /api/v1/users/me/coaches` — active assigned coach basic profiles (no email).
+- Admin (`/api/v1/admin`, requires `admin`):
+  - `GET /admin/users`, `GET /admin/users/:userId`
+  - `PATCH /admin/users/:userId/role` (`{role}`; `422 ROLE_NOT_ELIGIBLE`, `409 LAST_ADMIN_REQUIRED`)
+  - `POST /admin/users/:userId/deactivate`, `POST /admin/users/:userId/reactivate`, `DELETE /admin/users/:userId/sessions`
+  - `GET /admin/coaches/:coachId/students`, `PUT /admin/coaches/:coachId/students/:studentId`, `DELETE /admin/coaches/:coachId/students/:studentId` (`422 COACH_LINK_NOT_ELIGIBLE`)
+  - `GET /admin/analyses`, `GET /admin/analyses/:analysisId`, `GET /admin/analyses/:analysisId/status`, `GET /admin/analyses/:analysisId/visualizations`, `GET /admin/analyses/:analysisId/export`
+  - `GET /admin/audit-events`
+- Coach (`/api/v1/coach`, requires `coach`):
+  - `GET /coach/students`, `GET /coach/students/:studentId`
+  - `GET /coach/students/:studentId/analyses`, `GET /coach/students/:studentId/analyses/:analysisId`, `.../status`, `.../visualizations`, `.../export`
+- Existing self `DELETE /users/me` and `POST /users/me/deactivate` now return `409 LAST_ADMIN_REQUIRED` for the sole active admin; export JSON profile includes `role` and CSV has a `role` column.

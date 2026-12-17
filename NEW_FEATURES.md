@@ -1,6 +1,17 @@
 # New Contest Analysis Features
 
-Summary of contest-analysis capabilities added on PR #2 (`feat/contest-performance-analysis`).
+Summary of contest-analysis capabilities added on PR #2 (`feat/contest-performance-analysis`), plus RBAC roles/access added on `feat/rbac-roles`.
+
+## RBAC roles and access (branch `feat/rbac-roles`)
+
+- Single global role enum `user | admin | coach` (default `user`); fixed capabilities; DB-backed `require-role` guard checks current role/verification/deactivation after `authenticate`.
+- Optional `INITIAL_ADMIN_EMAIL`: at startup and on `/auth/*` / `/users/me*` requests, promotes the matching active verified user to `admin` only while no active admin exists, records `admin_bootstrapped` in `admin_audit_events`, serialized by PostgreSQL advisory lock.
+- Last active admin protection: `409 LAST_ADMIN_REQUIRED` on self delete/deactivate, admin role demotion, and admin deactivation.
+- Role assignment `PATCH /api/v1/admin/users/:userId/role` body `{role}`: setting `admin`/`coach` requires active verified target else `422 ROLE_NOT_ELIGIBLE`; same role is idempotent; demotion to `user` allowed; role changes audited.
+- Admin routes (`/api/v1/admin`): user list/detail; role; deactivate (revokes all sessions, preserves fields)/reactivate (clears deactivation, preserves fields)/revoke sessions; coach-student link list/assign/unassign (`422 COACH_LINK_NOT_ELIGIBLE`, links persist across role/status changes but access gated); read-only analyses list/detail/status/visualizations/export; audit-events list. All mutations audited.
+- Coach routes (`/api/v1/coach`): active assigned student list/basic profile (exact fields, no `email`) and student analyses list/detail/status/visualizations/export. Unassigned/ineligible students and non-student analyses return hidden `404 NOT_FOUND`; contests reuse existing `/contests?handle`.
+- User responses: `role` added to login/publicUser/get-me/update/avatar/account responses and export (JSON profile `role`, CSV `role` column). `GET /api/v1/users/me` now returns `{data:{user,coachIds}}`; new `GET /api/v1/users/me/coaches` returns active assigned coach summaries.
+- Migration `009_rbac_roles.sql`: `users.role` check/index, `coach_students`, `admin_audit_events`. Full contracts in `docs/ROUTES.md`, `docs/API_ENDPOINTS.md`, `docs/SECURITY.md`, `docs/DATABASE_SCHEMA.md`, `docs/openapi.json`.
 
 ## New routes
 

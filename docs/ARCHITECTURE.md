@@ -29,6 +29,7 @@ The backend is a modular monolith: one Node.js process, one deployable applicati
 ```text
 HTTP app
   ├─ auth ─ users ─ audit ─ mail
+  ├─ rbac (global role guard/bootstrap, admin user/analysis/audit API, coach student API)
   ├─ analysis (orchestration: create, stream, persist)
   │    ├─ codeforces (external adapter)
   │    ├─ analysis/engine (pure metrics)
@@ -44,8 +45,9 @@ HTTP app
 
 | Module | Responsibility |
 |---|---|
-| `auth` | Registration, verification, login/logout/reactivation, password recovery, Google OAuth login/linking, session identity, CSRF token |
-| `users` | Authenticated account profile, preferences, local avatars, active sessions, deactivation, data export, Google/email/password account operations |
+| `auth` | Registration, verification, login/logout/reactivation, password recovery, Google OAuth login/linking, session identity, CSRF token; public user responses include global `role` |
+| `users` | Authenticated account profile (including `role` and active `coachIds`), active assigned coach summaries (`/users/me/coaches`), preferences, local avatars, active sessions, deactivation (last-admin guard), data export (role included), Google/email/password account operations |
+| `rbac` | Global `user|admin|coach` role model and `require-role` DB lookup guard, initial-admin bootstrap (`INITIAL_ADMIN_EMAIL`), admin user listing/detail/role/deactivate/reactivate/session revocation, admin coach-student link management, admin read-only analyses/export/visualizations, admin audit-event list, coach read-only assigned-student/analyses routes, admin audit events repository |
 | `audit` | Security event recording and cursor-paginated activity log |
 | `mail` | Email message composition and durable outbox delivery boundary |
 | `codeforces` | HTTP client, response schemas, request gate, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`, `contest.list`), preserving rating `rank` and submission `author.participantType` |
@@ -59,9 +61,9 @@ HTTP app
 
 ## Request lifecycle
 
-1. `server.ts` validates configuration, initializes dependencies, checks PostgreSQL connectivity, claims leftover `pending`/`processing` analyses for background resume, and starts Express.
-2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, PostgreSQL-backed sessions, and session metadata tracking.
-3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation.
+1. `server.ts` validates configuration, initializes dependencies (including RBAC repositories/services and `createRequireRole`), checks PostgreSQL connectivity, runs initial-admin bootstrap when `INITIAL_ADMIN_EMAIL` matches an eligible user and no active admin exists, claims leftover `pending`/`processing` analyses for background resume, and starts Express.
+2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, PostgreSQL-backed sessions, and session metadata tracking; after CSRF protection it mounts an initial-admin bootstrap middleware for `/api/v1/auth/*` and `/api/v1/users/me*` before module routers.
+3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation. Self-service `/users`, `/analyses`, `/contests` routes require any authenticated user; `/admin` routes use `authenticate` + DB-backed `requireRole('admin')`; `/coach` routes use `authenticate` + DB-backed `requireRole('coach')`. Roles are a single global enum (`user|admin|coach`, default `user`) with fixed capabilities.
 4. Controllers handle HTTP input/output; services coordinate use cases and adapters; repositories live in feature modules and own SQL. See [DEVELOPMENT.md](DEVELOPMENT.md) for layer conventions.
 
 ## Dependency injection
@@ -81,7 +83,7 @@ Use typed application errors with stable machine codes. One final error middlewa
 
 ## Database and migrations
 
-Use `pg` with parameterized SQL in a bounded connection pool. The `database` module owns pool management, the ordered SQL migration runner (under an advisory lock, tracked in `schema_migrations`, no separate migration framework yet), and transaction/error helpers; repositories live inside their feature modules. Save a report only after the entire report passes schema validation; a completed analysis has non-null `full_content`, while failed/cancelled analyses have no partial report. Contest performance analysis is recomputed from cached Codeforces data and stores no database rows, so it adds no schema changes or migrations. Conventions and schema details are in [DEVELOPMENT.md](DEVELOPMENT.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+Use `pg` with parameterized SQL in a bounded connection pool. The `database` module owns pool management, the ordered SQL migration runner (under an advisory lock, tracked in `schema_migrations`, no separate migration framework yet), and transaction/error helpers; repositories live inside their feature modules. Save a report only after the entire report passes schema validation; a completed analysis has non-null `full_content`, while failed/cancelled analyses have no partial report. Contest performance analysis is recomputed from cached Codeforces data and stores no database rows, so it adds no schema changes or migrations. Migration 009 adds RBAC: `users.role` (`user|admin|coach`), `coach_students` links, and `admin_audit_events`; admin mutations use short transactions with a PostgreSQL advisory lock to protect last-admin and link invariants. Conventions and schema details are in [DEVELOPMENT.md](DEVELOPMENT.md) and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ## Risks & Mitigations
 
