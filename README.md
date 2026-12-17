@@ -40,6 +40,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `FRONTEND_URL`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Browser origin, cookie policy, and trusted proxy hop count |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
 | `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET` | Gemini credentials, selected model, and daily request quota (default 1000) |
+| `BYOK_ENCRYPTION_KEY` | Base64 encoded 32-byte key for encrypting user AI provider keys at rest |
 | `UPLOAD_DIR` | Local avatar upload directory (default `uploads`, gitignored) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
 
@@ -54,6 +55,14 @@ npm run dev
 ```
 
 `db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
+
+## Vercel demo deployment
+
+- API: <https://upsolve-backend.vercel.app>
+- Frontend: <https://upsolve-front-end.vercel.app>
+- The project is linked to `ahmadabdallahh/upsolve-backend` on Vercel; pushes to `main` auto-deploy.
+- `api/index.ts` exports the Express app as a serverless handler, with mail-outbox processing scheduled through `waitUntil`; `vercel.json` rewrites all paths to it and sets `maxDuration: 60`.
+- Production uses the managed Supabase PostgreSQL pooler, `NODE_ENV=production`, `SESSION_COOKIE_SAME_SITE=none`, `TRUST_PROXY_HOPS=1`, and `UPLOAD_DIR=/tmp/uploads` (avatar files are ephemeral on serverless).
 
 ## Development commands
 
