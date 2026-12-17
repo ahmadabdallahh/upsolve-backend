@@ -4,6 +4,7 @@ import {
   defaultPreferences,
   type NotificationPreferences,
   type PreferencesRepository,
+  type UpdatePreferencesInput,
   type UserPreferences,
 } from './preferences.types';
 
@@ -34,37 +35,51 @@ export class PostgresPreferencesRepository implements PreferencesRepository {
     });
   }
 
-  upsert(userId: string, preferences: UserPreferences): Promise<UserPreferences> {
-    return withDatabaseError('user_preferences_upsert', async () => {
+  patch(userId: string, input: UpdatePreferencesInput): Promise<UserPreferences | null> {
+    return withDatabaseError('user_preferences_patch', async () => {
+      const defaults = defaultPreferences();
+      const patchNotifications = input.notifications ?? {};
+      const insertNotifications = { ...defaults.notifications, ...patchNotifications };
       const result = await this.pool.query<PreferencesRow>(
         `INSERT INTO user_preferences
            (user_id, theme, language, timezone, date_format, default_landing_page,
             table_density, default_analysis_status, notifications, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, now())
+         SELECT $1::uuid,
+                COALESCE($2::text, 'system'),
+                COALESCE($3::text, 'en'),
+                COALESCE($4::text, 'UTC'),
+                COALESCE($5::text, 'mdy'),
+                COALESCE($6::text, 'dashboard'),
+                COALESCE($7::text, 'comfortable'),
+                COALESCE($8::text, 'all'),
+                $10::jsonb,
+                now()
+         WHERE EXISTS (SELECT 1 FROM users WHERE id = $1::uuid)
          ON CONFLICT (user_id) DO UPDATE SET
-           theme = EXCLUDED.theme,
-           language = EXCLUDED.language,
-           timezone = EXCLUDED.timezone,
-           date_format = EXCLUDED.date_format,
-           default_landing_page = EXCLUDED.default_landing_page,
-           table_density = EXCLUDED.table_density,
-           default_analysis_status = EXCLUDED.default_analysis_status,
-           notifications = EXCLUDED.notifications,
+           theme = COALESCE($2::text, user_preferences.theme),
+           language = COALESCE($3::text, user_preferences.language),
+           timezone = COALESCE($4::text, user_preferences.timezone),
+           date_format = COALESCE($5::text, user_preferences.date_format),
+           default_landing_page = COALESCE($6::text, user_preferences.default_landing_page),
+           table_density = COALESCE($7::text, user_preferences.table_density),
+           default_analysis_status = COALESCE($8::text, user_preferences.default_analysis_status),
+           notifications = user_preferences.notifications || $9::jsonb,
            updated_at = now()
          RETURNING ${COLUMNS}`,
         [
           userId,
-          preferences.theme,
-          preferences.language,
-          preferences.timezone,
-          preferences.dateFormat,
-          preferences.defaultLandingPage,
-          preferences.tableDensity,
-          preferences.defaultAnalysisStatus,
-          JSON.stringify(preferences.notifications),
+          input.theme ?? null,
+          input.language ?? null,
+          input.timezone ?? null,
+          input.dateFormat ?? null,
+          input.defaultLandingPage ?? null,
+          input.tableDensity ?? null,
+          input.defaultAnalysisStatus ?? null,
+          JSON.stringify(patchNotifications),
+          JSON.stringify(insertNotifications),
         ],
       );
-      return result.rows[0] ? toPreferences(result.rows[0]) : preferences;
+      return result.rows[0] ? toPreferences(result.rows[0]) : null;
     });
   }
 

@@ -1,7 +1,6 @@
 import type { RequestHandler } from 'express';
 import { getUserId } from '../../utils/request-user';
 import type { PreferencesService } from './preferences.service';
-import type { UpdatePreferencesInput } from './preferences.types';
 
 export class PreferencesController {
   constructor(private readonly service: PreferencesService) {}
@@ -12,7 +11,7 @@ export class PreferencesController {
   };
 
   readonly update: RequestHandler = async (request, response) => {
-    const preferences = await this.service.update(getUserId(request), request.body as UpdatePreferencesInput);
+    const preferences = await this.service.update(getUserId(request), request.body);
     response.status(200).json({ data: { preferences } });
   };
 

@@ -16,16 +16,9 @@ export class PreferencesService {
   }
 
   async update(userId: string, input: UpdatePreferencesInput): Promise<UserPreferences> {
-    const current = await this.get(userId);
-    const next: UserPreferences = {
-      ...current,
-      ...input,
-      notifications: {
-        ...current.notifications,
-        ...(input.notifications ?? {}),
-      },
-    };
-    return this.repository.upsert(userId, next);
+    const updated = await this.repository.patch(userId, input);
+    if (!updated) throw new NotFoundError();
+    return updated;
   }
 
   async reset(userId: string): Promise<UserPreferences> {

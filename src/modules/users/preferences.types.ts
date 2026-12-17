@@ -20,6 +20,8 @@ export interface NotificationPreferences {
   mentions: boolean;
 }
 
+export type PartialNotificationPreferences = Partial<NotificationPreferences>;
+
 export interface UserPreferences {
   theme: PreferenceTheme;
   language: PreferenceLanguage;
@@ -51,11 +53,11 @@ export function defaultPreferences(): UserPreferences {
 }
 
 export type UpdatePreferencesInput = Partial<Omit<UserPreferences, 'notifications'>> & {
-  notifications?: Partial<NotificationPreferences>;
+  notifications?: PartialNotificationPreferences;
 };
 
 export interface PreferencesRepository {
   get(userId: string): Promise<UserPreferences | null>;
-  upsert(userId: string, preferences: UserPreferences): Promise<UserPreferences>;
+  patch(userId: string, input: UpdatePreferencesInput): Promise<UserPreferences | null>;
   reset(userId: string): Promise<void>;
 }
