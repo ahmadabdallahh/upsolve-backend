@@ -1,7 +1,8 @@
 import { HttpError, NotFoundError } from '../../utils/application-error';
+import { logger } from '../../utils/logger';
 import type { UserAccount } from '../auth/auth.types';
 import { avatarContentType, detectAvatar, MAX_AVATAR_BYTES, type AvatarStorage } from './avatar.storage';
-import type { AvatarRepository } from './users.types';
+import type { AvatarKeyUpdate, AvatarRepository } from './users.types';
 
 export interface AvatarFile {
   buffer: Buffer;
@@ -20,21 +21,37 @@ export class AvatarService {
     const detected = detectAvatar(buffer);
     if (!detected) throw new HttpError(422, 'AVATAR_INVALID_TYPE', 'Avatar must be a JPEG, PNG, or WebP image.');
     const key = await this.storage.save(buffer, detected.extension);
+    let updated: AvatarKeyUpdate;
     try {
-      const updated = await this.repository.updateAvatarKey(userId, key);
-      if (!updated.user) throw new NotFoundError();
-      if (updated.previousKey) await this.storage.remove(updated.previousKey);
-      return updated.user;
+      updated = await this.repository.updateAvatarKey(userId, key);
     } catch (error) {
       await this.storage.remove(key).catch(() => undefined);
       throw error;
     }
+    if (!updated.user) {
+      await this.storage.remove(key).catch(() => undefined);
+      throw new NotFoundError();
+    }
+    if (updated.previousKey && updated.previousKey !== key) {
+      await this.storage.remove(updated.previousKey).catch((error: unknown) => {
+        logger.error('avatar.previous_remove_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+    }
+    return updated.user;
   }
 
   async remove(userId: string): Promise<UserAccount> {
     const updated = await this.repository.updateAvatarKey(userId, null);
     if (!updated.user) throw new NotFoundError();
-    if (updated.previousKey) await this.storage.remove(updated.previousKey);
+    if (updated.previousKey) {
+      await this.storage.remove(updated.previousKey).catch((error: unknown) => {
+        logger.error('avatar.remove_failed', {
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      });
+    }
     return updated.user;
   }
 

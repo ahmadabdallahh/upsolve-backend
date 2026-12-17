@@ -5,7 +5,13 @@ import { MAX_AVATAR_BYTES } from './avatar.storage';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_AVATAR_BYTES, files: 1 },
+  limits: {
+    fileSize: MAX_AVATAR_BYTES,
+    files: 1,
+    fields: 2,
+    parts: 3,
+    fieldSize: 1024,
+  },
 });
 
 export const avatarUpload: RequestHandler = (request, response, next) => {
