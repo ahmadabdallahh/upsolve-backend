@@ -21,6 +21,7 @@
     },
     "dependencies": {
         "@google/genai": "^1.15.0",
+        "@vercel/functions": "^4.0.3",
         "bcrypt": "^6.0.0",
         "connect-pg-simple": "^10.0.0",
         "cors": "^2.8.5",
