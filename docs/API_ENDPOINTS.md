@@ -470,7 +470,7 @@ Retrieves one owned analysis, including its validated full report when complete.
 ```json
 {"data":{"analysis":{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"processing","selection":null,"errorCode":null,"startedAt":"2026-01-03T10:15:01.000Z","completedAt":null,"createdAt":"2026-01-03T10:15:00.000Z","fullContent":null}}}
 ```
-`selection` is the persisted normalized selection or `null` for full history. When `status` is `completed`, `fullContent` is the complete report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md); it is never partial.
+`selection` is the persisted normalized selection or `null` for full history. When `status` is `completed`, `fullContent` is the complete report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md); it is never partial. Completed `fullContent` reports for new analyses also include optional deterministic `topicStrengthMap` (strong/improving/weak per tag) and optional `recommendedProblems` (Codeforces problem links with deterministic reasons); legacy stored reports may omit them.
 **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (also used for another user's ID), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/analyses/:analysisId/visualizations`

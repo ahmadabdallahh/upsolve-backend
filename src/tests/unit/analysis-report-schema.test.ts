@@ -76,6 +76,91 @@ describe('analysis report schema', () => {
     }).success).toBe(false);
   });
 
+  it('accepts legacy reports without topicStrengthMap or recommendedProblems', () => {
+    const { topicStrengthMap: _topicStrengthMap, ...legacy } = report;
+    const parsed = analysisReportV1Schema.parse(legacy);
+
+    expect(parsed).not.toHaveProperty('topicStrengthMap');
+    expect(parsed).not.toHaveProperty('recommendedProblems');
+  });
+
+  it('accepts optional recommendedProblems within schema bounds', () => {
+    const problem = {
+      contestId: 20,
+      problemIndex: 'C',
+      problemIdentity: '20:C',
+      title: 'Interesting Problem',
+      rating: 1600,
+      tags: ['dp', 'graphs'],
+      reason: 'Targets your weakest topic with an appropriate rating.',
+      url: 'https://codeforces.com/problemset/problem/20/C',
+    };
+    const withRecommendations = { ...report, recommendedProblems: [problem] };
+    expect(analysisReportV1Schema.parse(withRecommendations)).toMatchObject({
+      recommendedProblems: [{ problemIdentity: '20:C', rating: 1600 }],
+    });
+    expect(analysisReportV1Schema.safeParse({
+      ...withRecommendations,
+      recommendedProblems: [{ ...problem, url: 'not-a-url' }],
+    }).success).toBe(false);
+  });
+
+  it('enforces recommendation count, reason length, and tag bounds', () => {
+    const problem = {
+      contestId: 20,
+      problemIndex: 'C',
+      problemIdentity: '20:C',
+      title: 'Interesting Problem',
+      rating: 1600,
+      tags: Array.from({ length: 20 }, (_, index) => `tag${index}`),
+      reason: 'x'.repeat(300),
+      url: 'https://codeforces.com/problemset/problem/20/C',
+    };
+    const six = Array.from({ length: 6 }, (_, index) => ({
+      ...problem,
+      problemIndex: String(index),
+      problemIdentity: `20:${index}`,
+    }));
+    expect(analysisReportV1Schema.safeParse({ ...report, recommendedProblems: six }).success).toBe(true);
+    expect(analysisReportV1Schema.safeParse({
+      ...report,
+      recommendedProblems: [...six, { ...problem, problemIndex: '6', problemIdentity: '20:6' }],
+    }).success).toBe(false);
+    expect(analysisReportV1Schema.safeParse({
+      ...report,
+      recommendedProblems: [{ ...problem, reason: 'x'.repeat(301) }],
+    }).success).toBe(false);
+    expect(analysisReportV1Schema.safeParse({
+      ...report,
+      recommendedProblems: [{ ...problem, tags: [...problem.tags, 'extra'] }],
+    }).success).toBe(false);
+  });
+
+  it('requires recentSubmissionCount in topic strength entries when the map exists', () => {
+    const reportWithMap = {
+      ...report,
+      topicStatistics: [{
+        tag: 'dp',
+        submissionCount: 0,
+        acceptedSubmissionCount: 0,
+        uniqueProblemsAttempted: 0,
+        uniqueProblemsSolved: 0,
+        solveRate: null,
+      }],
+      topicStrengthMap: [{
+        tag: 'dp',
+        state: 'weak',
+        solveRate: null,
+        attemptedProblems: 0,
+        solvedProblems: 0,
+        recentAcceptanceRate: null,
+        earlierAcceptanceRate: null,
+        trendDelta: null,
+      }],
+    };
+    expect(analysisReportV1Schema.safeParse(reportWithMap).success).toBe(false);
+  });
+
   it('rejects mismatched profile metadata and unsupported AI references', () => {
     const invalidHandle = {
       ...report,

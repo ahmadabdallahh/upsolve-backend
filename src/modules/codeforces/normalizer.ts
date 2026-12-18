@@ -1,5 +1,6 @@
 import {
   codeforcesContestSchema,
+  codeforcesProblemsetSchema,
   codeforcesRatingChangeSchema,
   codeforcesSubmissionSchema,
   codeforcesUserSchema,
@@ -46,6 +47,17 @@ export interface NormalizedSubmission {
   verdict: SubmissionVerdict;
   language: string | null;
   participantType: string | null;
+}
+
+
+export interface NormalizedProblem {
+  contestId: number;
+  index: string;
+  identity: string;
+  title: string;
+  rating: number | null;
+  tags: string[];
+  solvedCount: number | null;
 }
 
 export function normalizeProfile(input: unknown): NormalizedProfile {
@@ -106,13 +118,48 @@ export function normalizeSubmission(input: unknown): NormalizedSubmission {
   };
 }
 
+
+export function normalizeProblemset(input: unknown): NormalizedProblem[] {
+  const problemset = codeforcesProblemsetSchema.parse(input);
+  const statistics = new Map<string, number>();
+  for (const statistic of problemset.problemStatistics ?? []) {
+    const index = statistic.index?.trim();
+    if (statistic.contestId === undefined || !index || statistic.solvedCount === undefined) continue;
+    statistics.set(`${statistic.contestId}:${index}`, statistic.solvedCount);
+  }
+
+  const normalized: NormalizedProblem[] = [];
+  for (const problem of problemset.problems) {
+    const contestId = problem.contestId;
+    const index = problem.index?.trim() ?? '';
+    const title = problem.name?.trim() ?? '';
+    if (contestId === undefined || !index || !title) continue;
+    const identity = `${contestId}:${index}`;
+    const rating = problem.rating !== undefined && problem.rating !== null && problem.rating > 0
+      ? problem.rating
+      : null;
+    normalized.push({
+      contestId,
+      index,
+      identity,
+      title,
+      rating,
+      tags: normalizeTags(problem.tags ?? []),
+      solvedCount: statistics.get(identity) ?? null,
+    });
+  }
+  return normalized;
+}
+
 function normalizeOptionalText(value: string | null | undefined): string | null {
   const normalized = value?.trim();
   return normalized ? normalized : null;
 }
 
 function normalizeTags(tags: string[]): string[] {
-  return [...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort();
+  return [...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
+    .sort()
+    .slice(0, 20);
 }
 
 function normalizeVerdict(verdict: string | null | undefined): SubmissionVerdict {

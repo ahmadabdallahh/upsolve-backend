@@ -41,6 +41,8 @@ import { AnalysisShareService } from './modules/analysis/analysis-share.service'
 import { PostgresAnalysisShareRepository } from './modules/analysis/analysis-share.repository';
 import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/analysis/analysis.routes';
 import { ContestService } from './modules/contests/contest.service';
+import { ProblemsetCache } from './modules/recommendations/problemset-cache';
+import { CodeforcesProblemRecommender } from './modules/recommendations/problem-recommender';
 import { createContestsRouter } from './modules/contests/contests.routes';
 import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
 import { RoleBootstrapService } from './modules/rbac/role-bootstrap.service';
@@ -119,12 +121,18 @@ const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
 const codeforcesHttpClient = new CodeforcesHttpClient();
 const codeforcesClient = new CachedCodeforcesClient(codeforcesHttpClient);
+const problemRecommender = new CodeforcesProblemRecommender(
+  new ProblemsetCache(),
+  (signal) => codeforcesHttpClient.getProblemset(signal),
+);
 const analysisPipeline = new AnalysisPipeline(
   codeforcesClient,
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
     new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, geminiBudget),
   )),
+  undefined,
+  problemRecommender,
 );
 const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer, aiRuntimeResolver);
 const analysisHistoryService = new AnalysisHistoryService(analysisRepository);

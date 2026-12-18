@@ -81,6 +81,30 @@ describe('DeterministicAnalysisEngine', () => {
       { tag: 'dp', submissionCount: 1, uniqueProblemsAttempted: 1, uniqueProblemsSolved: 1 },
       { tag: 'math', submissionCount: 3, uniqueProblemsAttempted: 2, uniqueProblemsSolved: 1 },
     ]);
+    expect(report.topicStrengthMap).toEqual([
+      {
+        tag: 'dp',
+        state: 'weak',
+        solveRate: 1,
+        attemptedProblems: 1,
+        solvedProblems: 1,
+        recentAcceptanceRate: 1,
+        earlierAcceptanceRate: null,
+        recentSubmissionCount: 1,
+        trendDelta: null,
+      },
+      {
+        tag: 'math',
+        state: 'weak',
+        solveRate: 0.5,
+        attemptedProblems: 2,
+        solvedProblems: 1,
+        recentAcceptanceRate: 0.5,
+        earlierAcceptanceRate: 0,
+        recentSubmissionCount: 2,
+        trendDelta: 0.5,
+      },
+    ]);
   });
 
   it('deduplicates identical submission IDs and rejects conflicting duplicates', () => {
@@ -162,5 +186,9 @@ describe('DeterministicAnalysisEngine', () => {
     invalid.activityMetrics.submissionCount += 1;
 
     expect(() => deterministicAnalysisSchema.parse(invalid)).toThrow();
+
+    const invalidStrength = structuredClone(report);
+    invalidStrength.topicStrengthMap![0]!.tag = 'unknown';
+    expect(() => deterministicAnalysisSchema.parse(invalidStrength)).toThrow();
   });
 });

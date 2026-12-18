@@ -94,6 +94,18 @@ const evidenceSignalSchema = z.strictObject({
   }),
 });
 
+export const topicStrengthEntrySchema = z.strictObject({
+  tag: z.string().trim().min(1),
+  state: z.enum(['strong', 'improving', 'weak']),
+  solveRate: ratio,
+  attemptedProblems: count,
+  solvedProblems: count,
+  recentAcceptanceRate: ratio,
+  earlierAcceptanceRate: ratio,
+  recentSubmissionCount: count,
+  trendDelta: finite.min(-1).max(1).nullable(),
+});
+
 export const deterministicAnalysisFieldsSchema = z.strictObject({
   analysisWindow: z.strictObject({
     startAt: timestamp.nullable(),
@@ -103,6 +115,7 @@ export const deterministicAnalysisFieldsSchema = z.strictObject({
   activityMetrics: activitySchema,
   performanceMetrics: performanceSchema,
   topicStatistics: z.array(topicSchema),
+  topicStrengthMap: z.array(topicStrengthEntrySchema).optional(),
   difficultyStatistics: z.array(difficultySchema),
   consistencyMetrics: consistencySchema,
   languageStatistics: z.array(languageSchema),
