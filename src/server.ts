@@ -30,6 +30,7 @@ import { ExportService } from './modules/users/export.service';
 import { UsersService } from './modules/users/users.service';
 import { createUsersRouter } from './modules/users/users.routes';
 import { CodeforcesHttpClient } from './modules/codeforces/codeforces.client';
+import { CachedCodeforcesClient } from './modules/codeforces/codeforces-cache';
 import { DeterministicAnalysisEngine } from './modules/analysis/engine/analysis-engine';
 import { PostgresAnalysisRepository } from './modules/analysis/analysis.repository';
 import { AnalysisService } from './modules/analysis/analysis.service';
@@ -63,6 +64,7 @@ import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail
 import { runCleanup } from './modules/ops/cleanup';
 import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
+import { runPendingMigrations } from './database/auto-migrate';
 
 const outboxMailer = new OutboxMailService(pool);
 const auditService = new AuthAuditService(new PostgresAuthAuditRepository(pool));
@@ -115,7 +117,7 @@ const analysisRepository = new PostgresAnalysisRepository(pool);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
 const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
-const codeforcesClient = new CodeforcesHttpClient();
+const codeforcesClient = new CachedCodeforcesClient(new CodeforcesHttpClient());
 const analysisPipeline = new AnalysisPipeline(
   codeforcesClient,
   new DeterministicAnalysisEngine(),
@@ -220,6 +222,7 @@ function registerBackgroundJobs(): void {
 
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
+  await runPendingMigrations(pool);
   await roleBootstrapService.ensureInitialAdmin();
   const stale = await analysisRepository.recoverStale();
   if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
