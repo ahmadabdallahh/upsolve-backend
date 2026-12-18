@@ -6,12 +6,14 @@ import type {
 } from '../codeforces/normalizer';
 import { DeterministicAnalysisEngine } from './engine/analysis-engine';
 import type { DeterministicAnalysis } from './engine/analysis.types';
+import { HttpError } from '../../utils/application-error';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisRecord } from './analysis.types';
 import type { AnalysisEvents } from './analysis.events';
 import { AnalysisSectionRunner, type AiInterpreterRun } from './analysis.section-runner';
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import { applyAnalysisSelection } from './analysis.selection';
 
 const BASE_MESSAGES = {
   fetching: 'Fetching Codeforces activity',
@@ -49,7 +51,7 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     onSection: (section: AnalysisSectionName | undefined) => void,
     interpreters?: AiInterpreterRun,
   ) {
-    const calculated = await this.calculate(record.codeforcesUsername, signal, events);
+    const calculated = await this.calculate(record.codeforcesUsername, record.selection, signal, events);
     const ai = await this.sections.run(calculated.deterministic, signal, events, onSection, interpreters);
     events.progress({ stage: 'validating_report', progress: 92, message: BASE_MESSAGES.validating });
     const report = analysisReportV1Schema.parse(buildReport(record, calculated, ai, this.now()));
@@ -58,6 +60,7 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
 
   private async calculate(
     handle: string,
+    selection: AnalysisRecord['selection'],
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress'>,
   ): Promise<CalculatedAnalysis> {
@@ -78,6 +81,18 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
       throw error;
     }
     if (signal.aborted) throw signal.reason;
+    if (selection) {
+      const selected = applyAnalysisSelection(selection, submissions, ratingChanges);
+      submissions = selected.submissions;
+      ratingChanges = selected.ratingChanges;
+      if (submissions.length === 0) {
+        throw new HttpError(
+          422,
+          'ANALYSIS_SELECTION_EMPTY',
+          'The selected analysis scope contains no submissions.',
+        );
+      }
+    }
     events.progress({ stage: 'normalizing', progress: 15, message: BASE_MESSAGES.normalizing });
     events.progress({ stage: 'calculating_metrics', progress: 25, message: BASE_MESSAGES.calculating });
     return {
@@ -112,6 +127,7 @@ function buildReport(
       analysisId: record.id,
       generatedAt: generatedAt.toISOString(),
       analysisWindow: deterministic.analysisWindow,
+      ...(record.selection ? { selection: record.selection } : {}),
       source: {
         provider: 'codeforces',
         handle: deterministic.profile.handle,

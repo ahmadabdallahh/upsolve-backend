@@ -2,6 +2,8 @@ import type { RequestHandler } from 'express';
 import type { AnalysisHistoryService } from './analysis-history.service';
 import {
   analysisIdParamsSchema,
+  bulkDeleteAnalysesSchema,
+  compareAnalysesQuerySchema,
   exportQuerySchema,
   listAnalysesQuerySchema,
   shareTokenParamsSchema,
@@ -16,6 +18,18 @@ export class AnalysisHistoryController {
     const query = listAnalysesQuerySchema.parse(response.locals.validatedQuery);
     const data = await this.service.list(getUserId(request), query);
     response.status(200).json({ data });
+  };
+
+  readonly compare: RequestHandler = async (request, response) => {
+    const query = compareAnalysesQuerySchema.parse(response.locals.validatedQuery);
+    const data = await this.service.compare(getUserId(request), query.baseId, query.targetId);
+    response.status(200).json({ data });
+  };
+
+  readonly bulkDelete: RequestHandler = async (request, response) => {
+    const { analysisIds } = bulkDeleteAnalysesSchema.parse(request.body);
+    const deletedIds = await this.service.bulkDelete(getUserId(request), analysisIds);
+    response.status(200).json({ data: { deletedIds } });
   };
 
   readonly get: RequestHandler = async (request, response) => {

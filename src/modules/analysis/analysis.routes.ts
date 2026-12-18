@@ -9,6 +9,8 @@ import type { AnalysisHistoryService } from './analysis-history.service';
 import type { AnalysisShareService } from './analysis-share.service';
 import {
   analysisIdParamsSchema,
+  bulkDeleteAnalysesSchema,
+  compareAnalysesQuerySchema,
   createAnalysisSchema,
   exportQuerySchema,
   listAnalysesQuerySchema,
@@ -22,6 +24,7 @@ export function createAnalysisRouter(
 ): Router {
   const router = Router();
   const controller = new AnalysisController(service);
+  const history = historyService ? new AnalysisHistoryController(historyService) : undefined;
 
   router.post(
     '/',
@@ -30,6 +33,15 @@ export function createAnalysisRouter(
     validateBody(createAnalysisSchema),
     controller.create,
   );
+  if (history) {
+    router.post(
+      '/bulk-delete',
+      authenticate,
+      ...endpointRateLimiters['analysis-write'],
+      validateBody(bulkDeleteAnalysesSchema),
+      history.bulkDelete,
+    );
+  }
   router.post(
     '/:analysisId/retry',
     authenticate,
@@ -45,14 +57,20 @@ export function createAnalysisRouter(
     validateParams(analysisIdParamsSchema),
     controller.cancel,
   );
-  if (historyService) {
-    const history = new AnalysisHistoryController(historyService);
+  if (history) {
     router.get(
       '/',
       authenticate,
       ...endpointRateLimiters['analysis-read'],
       validateQuery(listAnalysesQuerySchema),
       history.list,
+    );
+    router.get(
+      '/compare',
+      authenticate,
+      ...endpointRateLimiters['analysis-read'],
+      validateQuery(compareAnalysesQuerySchema),
+      history.compare,
     );
     router.get(
       '/:analysisId/status',

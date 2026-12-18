@@ -1,9 +1,11 @@
 import type { AnalysisRecord } from './analysis.types';
+import { analysisSelectionSchema } from './analysis.selection';
 
 export interface AnalysisRecordRow {
   id: string;
   user_id: string;
   codeforces_username: string;
+  selection: unknown | null;
   status: AnalysisRecord['status'];
   full_content: unknown | null;
   error_code: string | null;
@@ -17,6 +19,7 @@ export function toAnalysisRecord(row: AnalysisRecordRow): AnalysisRecord {
     id: row.id,
     userId: row.user_id,
     codeforcesUsername: row.codeforces_username,
+    selection: row.selection == null ? null : analysisSelectionSchema.parse(row.selection),
     status: row.status,
     fullContent: row.full_content,
     errorCode: row.error_code,

@@ -1,4 +1,5 @@
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import type { AnalysisSelection } from './analysis.selection';
 
 export type AnalysisStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
 
@@ -6,6 +7,7 @@ export interface AnalysisRecord {
   id: string;
   userId: string;
   codeforcesUsername: string;
+  selection: AnalysisSelection | null;
   status: AnalysisStatus;
   fullContent: unknown | null;
   errorCode: string | null;
@@ -13,6 +15,13 @@ export interface AnalysisRecord {
   completedAt: string | null;
   createdAt: string;
 }
+
+export interface AnalysisListFilters {
+  status?: AnalysisStatus;
+  handle?: string;
+}
+
+export type BulkDeleteOutcome = 'deleted' | 'not_found' | 'processing';
 
 export type AnalysisHistoryEntry = Omit<AnalysisRecord, 'fullContent'>;
 
@@ -43,6 +52,7 @@ export interface AnalysisRepository {
     userId: string,
     codeforcesUsername: string,
     idempotencyKey?: string,
+    selection?: AnalysisSelection,
   ): Promise<CreateAnalysisResult | null>;
   markCancelled(analysisId: string, userId: string): Promise<void>;
   markFailed(analysisId: string, userId: string, errorCode: string): Promise<void>;
@@ -51,9 +61,11 @@ export interface AnalysisRepository {
     userId: string,
     limit: number,
     cursor?: AnalysisCursor,
+    filters?: AnalysisListFilters,
   ): Promise<{ entries: AnalysisHistoryEntry[]; hasMore: boolean }>;
   findOwned(analysisId: string, userId: string): Promise<AnalysisRecord | null>;
   deleteOwned(analysisId: string, userId: string): Promise<'deleted' | 'not_found' | 'processing'>;
+  bulkDeleteOwned(userId: string, analysisIds: string[]): Promise<BulkDeleteOutcome>;
   createRetry(userId: string, original: AnalysisRecord, idempotencyKey?: string): Promise<CreateAnalysisResult | null>;
   cancelActive(analysisId: string, userId: string): Promise<'cancelled' | 'not_found' | 'conflict'>;
   findOwnerEmail(userId: string): Promise<string | null>;

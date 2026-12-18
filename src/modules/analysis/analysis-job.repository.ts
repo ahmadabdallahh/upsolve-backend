@@ -5,7 +5,7 @@ import type { AnalysisRecord, AnalysisRepository, CreateAnalysisResult } from '.
 import type { AnalysisRecordRow } from './analysis.mapper';
 import { toAnalysisRecord } from './analysis.mapper';
 import {
-  RECORD_COLUMNS,
+  ANALYSIS_RECORD_COLUMNS,
   findByIdempotencyKey,
   startInserted,
 } from './analysis.repository.shared';
@@ -90,7 +90,7 @@ export class PostgresAnalysisJobRepository {
         `UPDATE analyses
          SET status = 'processing', started_at = COALESCE(started_at, NOW())
          WHERE status IN ('pending', 'processing')
-         RETURNING ${RECORD_COLUMNS}`,
+         RETURNING ${ANALYSIS_RECORD_COLUMNS}`,
       );
       return result.rows.map(toAnalysisRecord);
     });
@@ -105,11 +105,17 @@ async function insertRetryRow(
 ): Promise<string | null> {
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO analyses
-       (user_id, codeforces_username, status, idempotency_key, retried_from_analysis_id)
-     VALUES ($1, $2, 'pending', $3, $4)
+       (user_id, codeforces_username, status, idempotency_key, retried_from_analysis_id, selection)
+     VALUES ($1, $2, 'pending', $3, $4, $5::jsonb)
      ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
      RETURNING id`,
-    [userId, original.codeforcesUsername, idempotencyKey ?? null, original.id],
+    [
+      userId,
+      original.codeforcesUsername,
+      idempotencyKey ?? null,
+      original.id,
+      original.selection ? JSON.stringify(original.selection) : null,
+    ],
   );
   return inserted.rows[0]?.id ?? null;
 }

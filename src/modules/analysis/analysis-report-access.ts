@@ -2,16 +2,18 @@ import { AnalysisError } from '../../utils/application-error';
 import { formatReportCsv, formatReportMarkdown } from './analysis-export';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
-import type { AnalysisHistoryEntry, AnalysisRecord } from './analysis.types';
+import type { AnalysisHistoryEntry, AnalysisRecord, AnalysisStatus } from './analysis.types';
 
 export interface AnalysisListOptions {
   limit: number;
   cursor?: string;
+  status?: AnalysisStatus;
+  handle?: string;
 }
 
 export type AnalysisHistoryItem = Pick<
   AnalysisHistoryEntry,
-  'id' | 'codeforcesUsername' | 'status' | 'startedAt' | 'completedAt' | 'createdAt'
+  'id' | 'codeforcesUsername' | 'selection' | 'status' | 'startedAt' | 'completedAt' | 'createdAt'
 >;
 export type AnalysisView = AnalysisHistoryItem & {
   errorCode: string | null;
@@ -79,8 +81,8 @@ export function buildAnalysisVisualizations(
 }
 
 export function toHistoryItem(entry: AnalysisHistoryEntry): AnalysisHistoryItem {
-  const { id, codeforcesUsername, status, startedAt, completedAt, createdAt } = entry;
-  return { id, codeforcesUsername, status, startedAt, completedAt, createdAt };
+  const { id, codeforcesUsername, selection, status, startedAt, completedAt, createdAt } = entry;
+  return { id, codeforcesUsername, selection, status, startedAt, completedAt, createdAt };
 }
 
 export function toAnalysisView(analysis: AnalysisRecord, fullContent: AnalysisReportV1 | null): AnalysisView {

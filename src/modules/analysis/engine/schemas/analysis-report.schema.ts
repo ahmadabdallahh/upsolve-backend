@@ -4,6 +4,7 @@ import { areSectionReferencesValid } from '../../../ai/section-reference.validat
 import { AI_REPORT_PROVIDERS } from '../../../ai/model-catalog';
 import { outputSchemas } from '../../../ai/section-schemas';
 import { deterministicAnalysisFieldsSchema, deterministicAnalysisSchema } from './deterministic-analysis.schema';
+import { analysisSelectionSchema } from '../../analysis.selection';
 
 const timestamp = z.string().datetime({ offset: true });
 
@@ -21,6 +22,7 @@ const metadataSchema = z.strictObject({
     ratingChangesFetched: z.number().safe().int().nonnegative(),
   }),
   metricVersion: z.literal('1.0.0'),
+  selection: analysisSelectionSchema.optional(),
   ai: z.strictObject({
     provider: z.enum(AI_REPORT_PROVIDERS),
     model: z.string().trim().min(1),

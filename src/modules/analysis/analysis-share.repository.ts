@@ -38,7 +38,7 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
   findByToken(token: string): Promise<AnalysisRecord | null> {
     return withDatabaseError('analysis_share_lookup', async () => {
       const result = await this.pool.query<AnalysisRecordRow>(
-        `SELECT a.id, a.user_id, a.codeforces_username, a.status, a.full_content, a.error_code,
+        `SELECT a.id, a.user_id, a.codeforces_username, a.selection, a.status, a.full_content, a.error_code,
           a.started_at, a.completed_at, a.created_at
          FROM analysis_shares s
          JOIN analyses a ON a.id = s.analysis_id

@@ -2,7 +2,8 @@ import type { Pool } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import { AnalysisError } from '../../utils/application-error';
-import type { CreateAnalysisResult, AnalysisRecord, AnalysisRepository } from './analysis.types';
+import type { CreateAnalysisResult, AnalysisRecord, AnalysisListFilters, AnalysisRepository, BulkDeleteOutcome } from './analysis.types';
+import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { PostgresAnalysisHistoryRepository } from './analysis-history.repository';
 import { PostgresAnalysisJobRepository } from './analysis-job.repository';
@@ -30,6 +31,7 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     userId: string,
     codeforcesUsername: string,
     idempotencyKey?: string,
+    selection?: AnalysisSelection,
   ): Promise<CreateAnalysisResult | null> {
     return withDatabaseError('analysis_start', () => inTransaction(
       this.pool,
@@ -44,11 +46,16 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
           if (existing) return { record: toAnalysisRecord(existing), created: false };
         }
         const inserted = await client.query<{ id: string }>(
-          `INSERT INTO analyses (user_id, codeforces_username, status, idempotency_key)
-           VALUES ($1, $2, 'pending', $3)
+          `INSERT INTO analyses (user_id, codeforces_username, status, idempotency_key, selection)
+           VALUES ($1, $2, 'pending', $3, $4::jsonb)
            ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
            RETURNING id`,
-          [userId, codeforcesUsername, idempotencyKey ?? null],
+          [
+            userId,
+            codeforcesUsername,
+            idempotencyKey ?? null,
+            selection ? JSON.stringify(selection) : null,
+          ],
         );
         const id = inserted.rows[0]?.id;
         if (!id) {
@@ -107,8 +114,9 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     userId: string,
     limit: number,
     cursor?: AnalysisCursor,
+    filters?: AnalysisListFilters,
   ): Promise<{ entries: AnalysisHistoryEntry[]; hasMore: boolean }> {
-    return this.history.listOwned(userId, limit, cursor);
+    return this.history.listOwned(userId, limit, cursor, filters);
   }
 
   findOwned(analysisId: string, userId: string): Promise<AnalysisRecord | null> {
@@ -120,6 +128,13 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     userId: string,
   ): Promise<'deleted' | 'not_found' | 'processing'> {
     return this.history.deleteOwned(analysisId, userId);
+  }
+
+  bulkDeleteOwned(
+    userId: string,
+    analysisIds: string[],
+  ): Promise<BulkDeleteOutcome> {
+    return this.history.bulkDeleteOwned(userId, analysisIds);
   }
 
   createRetry(
