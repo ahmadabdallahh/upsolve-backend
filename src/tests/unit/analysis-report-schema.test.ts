@@ -51,6 +51,31 @@ describe('analysis report schema', () => {
     });
   });
 
+  it('accepts optional normalized selection metadata and keeps version 1.0.0', () => {
+    const scoped = {
+      ...report,
+      metadata: {
+        ...report.metadata,
+        selection: { contestIds: [20, 10] },
+      },
+    };
+    expect(analysisReportV1Schema.parse(scoped)).toMatchObject({
+      schemaVersion: '1.0.0',
+      metadata: {
+        metricVersion: '1.0.0',
+        selection: { contestIds: [10, 20] },
+      },
+    });
+    expect((analysisReportV1Schema.parse(report)).metadata).not.toHaveProperty('selection');
+    expect(analysisReportV1Schema.safeParse({
+      ...report,
+      metadata: {
+        ...report.metadata,
+        selection: { contestIds: [1], extra: true },
+      },
+    }).success).toBe(false);
+  });
+
   it('rejects mismatched profile metadata and unsupported AI references', () => {
     const invalidHandle = {
       ...report,

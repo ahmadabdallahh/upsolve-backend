@@ -69,7 +69,7 @@ export class PostgresAdminAnalysesRepository {
   findAnalysis(analysisId: string): Promise<AnalysisRecord | null> {
     return withDatabaseError('admin_analysis_lookup', async () => {
       const result = await this.pool.query<AnalysisRecordRow>(
-        `SELECT id, user_id, codeforces_username, status, full_content, error_code,
+        `SELECT id, user_id, codeforces_username, selection, status, full_content, error_code,
            started_at, completed_at, created_at
          FROM analyses
          WHERE id = $1`,

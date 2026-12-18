@@ -40,11 +40,12 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Save default Codeforces handle on profile
 - [x] Quick re-analyze saved handle
 - [ ] Cache Codeforces profile/submissions/rating data
-- [ ] Compare two analyses over time
-- [ ] Filter history by status and handle
-- [ ] Analysis time-window or contest-subset selection
+- [x] Compare two analyses over time
+- [x] Filter history by status and handle
+- [x] Analysis time-window or contest-subset selection
 - [ ] Handle `>50k` submissions without failing full analysis
-- [ ] Bulk delete analyses
+- [x] Bulk delete analyses
+- [x] Migration `011_analysis_selection.sql` (`analyses.selection` JSONB), selection in report `metadata.selection`, owner-only deterministic compare and atomic bulk delete docs/contracts
 
 ## Contest performance
 

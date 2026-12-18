@@ -17,7 +17,12 @@ export class AnalysisController {
   readonly create: RequestHandler = async (request, response) => {
     const userId = getUserId(request);
     const idempotencyKey = getIdempotencyKey(request);
-    const result = await this.service.create(userId, request.body.codeforcesUsername, idempotencyKey);
+    const result = await this.service.create(
+      userId,
+      request.body.codeforcesUsername,
+      idempotencyKey,
+      request.body.selection,
+    );
     await this.stream(request, response, result, userId, selectionFromBody(request.body));
   };
 

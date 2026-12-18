@@ -225,6 +225,7 @@ describe('export service', () => {
         id: '8a1beb2f-4e45-48bc-8e51-698cf3401f92',
         userId,
         codeforcesUsername: 'AmShZ',
+        selection: null,
         status: 'completed',
         fullContent: { schemaVersion: '1.0.0' },
         errorCode: null,

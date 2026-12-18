@@ -8,6 +8,7 @@ import type { AnalysisEvents } from './analysis.events';
 import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
 import type { AnalysisPipelinePort } from './analysis.pipeline';
 import type { CreateAnalysisResult, AnalysisRecord, AnalysisRepository } from './analysis.types';
+import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { replayAnalysis } from './analysis.replay';
 import { toAnalysisFailure } from './analysis.failure';
@@ -27,9 +28,16 @@ export class AnalysisService {
     this.notifier = new AnalysisNotifier(repository, mailer);
   }
 
-  async create(userId: string, codeforcesUsername?: string, idempotencyKey?: string): Promise<CreateAnalysisResult> {
+  async create(
+    userId: string,
+    codeforcesUsername?: string,
+    idempotencyKey?: string,
+    selection?: AnalysisSelection,
+  ): Promise<CreateAnalysisResult> {
     const handle = await this.resolveHandle(userId, codeforcesUsername);
-    const result = await this.repository.createAndStart(userId, handle, idempotencyKey);
+    const result = selection === undefined
+      ? await this.repository.createAndStart(userId, handle, idempotencyKey)
+      : await this.repository.createAndStart(userId, handle, idempotencyKey, selection);
     if (!result) {
       throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
     }

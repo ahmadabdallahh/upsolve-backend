@@ -116,7 +116,8 @@ Signup, verification resend, and forgot-password responses do not reveal account
 
 - Validate environment, HTTP bodies/params/query, and third-party Codeforces/Gemini response structures with Zod at boundaries.
 - Reject unknown keys in security-sensitive request bodies. Bound strings, JSON size, arrays, and upstream response sizes/timeouts.
-- Derive user identity from the authenticated session; repositories scope every user-owned query by session user ID. Return not-found for both absent and non-owned analysis IDs.
+- Analysis selection (`POST /analyses`/retry body) is a strict object: either `{contestIds}` with 1–100 unique positive safe integers normalized sorted, or `{dateRange}` with real UTC calendar dates `from <= to`; extra/mixed keys and invalid dates fail `422 VALIDATION_ERROR`. History filters are strict (`status` enum, `handle` exact trimmed case-insensitive). Compare query requires two distinct UUIDs; bulk delete body requires 1–100 unique UUIDs. Selection/compare/bulk validation happens before service work, and width limits bound filter/delete input size.
+- Derive user identity from the authenticated session; repositories scope every user-owned query by session user ID. Return not-found for both absent and non-owned analysis IDs. Compare and bulk-delete are owner-only: non-owned/missing analyses are hidden as `404 NOT_FOUND`; bulk delete validates all targets and deletes atomically in one transaction (any `processing` analysis returns `409 ANALYSIS_IN_PROGRESS` with none deleted), and compare never crosses users.
 - Use parameterized SQL only. Never return hashes, raw tokens, stack traces, SQL, provider errors, or secrets.
 
 ## Gemini input safety

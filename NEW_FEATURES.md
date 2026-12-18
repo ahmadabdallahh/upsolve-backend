@@ -1,6 +1,15 @@
 # New Contest Analysis Features
 
-Summary of contest-analysis capabilities added on PR #2 (`feat/contest-performance-analysis`), plus RBAC roles/access added on `feat/rbac-roles`.
+Summary of contest-analysis capabilities added on PR #2 (`feat/contest-performance-analysis`), RBAC roles/access added on `feat/rbac-roles`, and Analysis Intelligence added on `feat/analysis-intelligence`.
+
+## Analysis Intelligence (branch `feat/analysis-intelligence`)
+
+- Scoped analyses: `POST /api/v1/analyses` accepts optional strict `selection` — either `{contestIds: number[]}` (1–100 unique positive safe integers normalized sorted) or `{dateRange:{from:"YYYY-MM-DD",to:"YYYY-MM-DD"}}` (real UTC calendar dates, `from <= to`, inclusive whole UTC days); mixed/extra keys rejected. Omit for full history. Full Codeforces history is fetched internally then filtered: submissions by `creationTimeSeconds`, rating changes by `ratingUpdateTimeSeconds`; `contestIds` filters both by contest id. Zero selected submissions returns `422 ANALYSIS_SELECTION_EMPTY`. Scoped runs reuse existing AI sections/budget.
+- Persistence and report contract: normalized selection stored in nullable `analyses.selection` JSONB via `011_analysis_selection.sql`, exposed on owned history/get/status responses, and included as optional `metadata.selection` in report V1 only when scoped; `schemaVersion`/`metricVersion` stay `1.0.0` and legacy reports omit `selection`. Retry preserves original selection (retry-body selection ignored); idempotency replay returns original analysis regardless of changed payload.
+- History filters: `GET /api/v1/analyses` adds strict optional `status` (`pending|processing|completed|failed|cancelled`) and `handle` (exact trimmed case-insensitive Codeforces handle); existing `limit`/`cursor` unchanged.
+- Compare: `GET /api/v1/analyses/compare?baseId=<uuid>&targetId=<uuid>` — authenticated owner-only, no CSRF, rate `analysis-read`. Requires both completed owned same user + same handle (case-insensitive) + same schema/metric version; different selections/dates allowed; no chronological order. Errors: `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR` (same IDs), `422 COMPARE_HANDLE_MISMATCH`, `422 COMPARE_INCOMPATIBLE`. Deterministic only. Returns base/target summaries, `scalar.{activityMetrics,performanceMetrics,consistencyMetrics}.<metric>.{base,target,delta,direction}` (`delta` target-base or null if either null; `direction` only `up|down|same|unknown`), and `collections.{topicStatistics,difficultyStatistics,languageStatistics,ratingProgression}` sorted union keys `{key,base,target,status}` with status `added|removed|changed|unchanged`.
+- Bulk delete: `POST /api/v1/analyses/bulk-delete` — auth + CSRF, rate `analysis-write`, strict body `{analysisIds: UUID[]}` with 1–100 unique UUIDs. Atomic owner-only; any missing/not-owned -> `404 NOT_FOUND`; any `processing` -> `409 ANALYSIS_IN_PROGRESS` with none deleted; pending deletable. Success `200 {data:{deletedIds}}` in input order.
+- Owner-only user endpoints (admin/coach variants out of scope); no new cache/PDF/AI compare, no new dependencies.
 
 ## RBAC roles and access (branch `feat/rbac-roles`)
 

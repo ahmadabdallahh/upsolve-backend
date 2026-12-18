@@ -4,8 +4,9 @@ import type { AnalysisRecordRow } from './analysis.mapper';
 import { toAnalysisRecord, toIsoString } from './analysis.mapper';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 
-export const RECORD_COLUMNS = `id, user_id, codeforces_username, status, full_content, error_code,
-  started_at, completed_at, created_at`;
+export const ANALYSIS_RECORD_COLUMNS = `id, user_id, codeforces_username, selection, status, full_content,
+  error_code, started_at, completed_at, created_at`;
+export const RECORD_COLUMNS = ANALYSIS_RECORD_COLUMNS;
 
 export async function findByIdempotencyKey(
   client: PoolClient,

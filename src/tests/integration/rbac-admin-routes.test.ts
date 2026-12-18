@@ -74,6 +74,7 @@ describe('admin RBAC routes', () => {
         id: analysisId,
         userId: targetId,
         codeforcesUsername: 'tourist',
+        selection: null,
         status: 'processing',
         fullContent: null,
         errorCode: null,

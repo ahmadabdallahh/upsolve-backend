@@ -8,8 +8,8 @@ export interface UserExportRepository {
   listAnalyses(userId: string): Promise<AnalysisRecord[]>;
 }
 
-export const EXPORT_ANALYSIS_COLUMNS = `id, user_id, codeforces_username, status, full_content, error_code,
-  started_at, completed_at, created_at`;
+export const EXPORT_ANALYSIS_COLUMNS = `id, user_id, codeforces_username, selection, status, full_content,
+  error_code, started_at, completed_at, created_at`;
 
 export class PostgresUserExportRepository implements UserExportRepository {
   constructor(private readonly pool: Pool) {}

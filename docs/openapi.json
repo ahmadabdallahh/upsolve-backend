@@ -178,6 +178,15 @@
                     "fullContent": {
                         "type": "object",
                         "nullable": true
+                    },
+                    "selection": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AnalysisSelection"
+                            }
+                        ],
+                        "description": "Persisted normalized selection or null for full history."
                     }
                 }
             },
@@ -842,6 +851,286 @@
                         "format": "date-time"
                     }
                 }
+            },
+            "AnalysisSelection": {
+                "oneOf": [
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "contestIds"
+                        ],
+                        "properties": {
+                            "contestIds": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 100,
+                                "uniqueItems": true,
+                                "items": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
+                                },
+                                "description": "Unique positive safe integer contest IDs; normalized sorted ascending."
+                            }
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                            "dateRange"
+                        ],
+                        "properties": {
+                            "dateRange": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "from",
+                                    "to"
+                                ],
+                                "properties": {
+                                    "from": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "description": "Real UTC calendar date YYYY-MM-DD."
+                                    },
+                                    "to": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "description": "Real UTC calendar date YYYY-MM-DD; must be >= from; inclusive whole UTC day."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ],
+                "description": "Optional strict analysis selection: {contestIds} OR {dateRange}; mixed/extra keys rejected. Omit for full history."
+            },
+            "CompareAnalysisSummary": {
+                "type": "object",
+                "required": [
+                    "analysisId",
+                    "codeforcesUsername",
+                    "createdAt",
+                    "selection",
+                    "schemaVersion",
+                    "metricVersion"
+                ],
+                "properties": {
+                    "analysisId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "codeforcesUsername": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "selection": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AnalysisSelection"
+                            }
+                        ],
+                        "description": "Persisted normalized selection or null for full history."
+                    },
+                    "schemaVersion": {
+                        "type": "string"
+                    },
+                    "metricVersion": {
+                        "type": "string"
+                    }
+                }
+            },
+            "CompareScalarMetric": {
+                "type": "object",
+                "required": [
+                    "base",
+                    "target",
+                    "delta",
+                    "direction"
+                ],
+                "properties": {
+                    "base": {
+                        "type": "number",
+                        "nullable": true
+                    },
+                    "target": {
+                        "type": "number",
+                        "nullable": true
+                    },
+                    "delta": {
+                        "type": "number",
+                        "nullable": true,
+                        "description": "target - base, or null when either side is null."
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": [
+                            "up",
+                            "down",
+                            "same",
+                            "unknown"
+                        ]
+                    }
+                }
+            },
+            "CompareScalarMetricGroup": {
+                "type": "object",
+                "additionalProperties": {
+                    "$ref": "#/components/schemas/CompareScalarMetric"
+                }
+            },
+            "CompareCollectionItem": {
+                "type": "object",
+                "required": [
+                    "key",
+                    "base",
+                    "target",
+                    "status"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string"
+                    },
+                    "base": {
+                        "type": "object",
+                        "nullable": true
+                    },
+                    "target": {
+                        "type": "object",
+                        "nullable": true
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "added",
+                            "removed",
+                            "changed",
+                            "unchanged"
+                        ]
+                    }
+                }
+            },
+            "CompareCollection": {
+                "type": "array",
+                "items": {
+                    "$ref": "#/components/schemas/CompareCollectionItem"
+                }
+            },
+            "AnalysisCompareResponse": {
+                "type": "object",
+                "required": [
+                    "data"
+                ],
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "required": [
+                            "base",
+                            "target",
+                            "scalar",
+                            "collections"
+                        ],
+                        "properties": {
+                            "base": {
+                                "$ref": "#/components/schemas/CompareAnalysisSummary"
+                            },
+                            "target": {
+                                "$ref": "#/components/schemas/CompareAnalysisSummary"
+                            },
+                            "scalar": {
+                                "type": "object",
+                                "required": [
+                                    "activityMetrics",
+                                    "performanceMetrics",
+                                    "consistencyMetrics"
+                                ],
+                                "properties": {
+                                    "activityMetrics": {
+                                        "$ref": "#/components/schemas/CompareScalarMetricGroup"
+                                    },
+                                    "performanceMetrics": {
+                                        "$ref": "#/components/schemas/CompareScalarMetricGroup"
+                                    },
+                                    "consistencyMetrics": {
+                                        "$ref": "#/components/schemas/CompareScalarMetricGroup"
+                                    }
+                                }
+                            },
+                            "collections": {
+                                "type": "object",
+                                "required": [
+                                    "topicStatistics",
+                                    "difficultyStatistics",
+                                    "languageStatistics",
+                                    "ratingProgression"
+                                ],
+                                "properties": {
+                                    "topicStatistics": {
+                                        "$ref": "#/components/schemas/CompareCollection"
+                                    },
+                                    "difficultyStatistics": {
+                                        "$ref": "#/components/schemas/CompareCollection"
+                                    },
+                                    "languageStatistics": {
+                                        "$ref": "#/components/schemas/CompareCollection"
+                                    },
+                                    "ratingProgression": {
+                                        "$ref": "#/components/schemas/CompareCollection"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "BulkDeleteAnalysesRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "analysisIds"
+                ],
+                "properties": {
+                    "analysisIds": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "uniqueItems": true,
+                        "items": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                }
+            },
+            "BulkDeleteAnalysesResponse": {
+                "type": "object",
+                "required": [
+                    "data"
+                ],
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "required": [
+                            "deletedIds"
+                        ],
+                        "properties": {
+                            "deletedIds": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "description": "Deleted IDs in input order."
+                            }
+                        }
+                    }
+                }
             }
         }
     },
@@ -1455,21 +1744,69 @@
                         "description": "text/event-stream"
                     },
                     "403": {
-                        "description": "email verification required"
+                        "description": "EMAIL_VERIFICATION_REQUIRED or CSRF_INVALID"
                     },
                     "409": {
                         "description": "idempotency conflict"
                     },
                     "422": {
-                        "description": "validation error"
+                        "description": "VALIDATION_ERROR (invalid body/selection) or ANALYSIS_SELECTION_EMPTY (selection matched zero submissions)"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
-                }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "codeforcesUsername": {
+                                        "type": "string",
+                                        "minLength": 3,
+                                        "maxLength": 24,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                    },
+                                    "selection": {
+                                        "$ref": "#/components/schemas/AnalysisSelection"
+                                    },
+                                    "aiProvider": {
+                                        "type": "string",
+                                        "enum": [
+                                            "gemini",
+                                            "xai",
+                                            "deepseek",
+                                            "opencode",
+                                            "custom"
+                                        ]
+                                    },
+                                    "aiModel": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 128
+                                    }
+                                },
+                                "description": "Strict. codeforcesUsername optional when saved handle exists; aiProvider+aiModel together optional; optional selection for scoped analysis (0 selected submissions -> 422 ANALYSIS_SELECTION_EMPTY)."
+                            }
+                        }
+                    }
+                },
+                "description": "Creates an owned analysis and streams SSE. Optional strict selection filters full Codeforces history before deterministic/AI processing; normalized selection persisted and added as metadata.selection in scoped reports only. Idempotency replays original analysis regardless of changed payload; retry preserves selection."
             },
             "get": {
                 "tags": [
                     "analysis"
                 ],
-                "summary": "List own analyses",
+                "summary": "List own analyses with optional status/handle filters",
                 "security": [
                     {
                         "sessionCookie": []
@@ -1477,9 +1814,64 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "history"
+                        "description": "Own analysis history; each item includes selection (normalized object or null); newest first; no fullContent"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
-                }
+                },
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 20
+                        }
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "pending",
+                                "processing",
+                                "completed",
+                                "failed",
+                                "cancelled"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "handle",
+                        "in": "query",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Exact trimmed case-insensitive Codeforces handle."
+                    }
+                ]
             }
         },
         "/api/v1/analyses/{analysisId}": {
@@ -1500,10 +1892,19 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "analysis"
+                        "description": "analysis; includes selection (normalized object or null)"
                     },
                     "404": {
-                        "description": "not found"
+                        "description": "NOT_FOUND"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
                 }
             },
@@ -1553,7 +1954,19 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "status"
+                        "description": "status; includes selection (normalized object or null)"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
                 }
             }
@@ -1608,10 +2021,66 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "text/event-stream"
+                        "description": "text/event-stream; retry preserves original selection (retry body selection ignored)"
                     },
                     "409": {
-                        "description": "not retryable"
+                        "description": "ANALYSIS_NOT_RETRYABLE or IDEMPOTENCY_CONFLICT"
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "EMAIL_VERIFICATION_REQUIRED or CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "codeforcesUsername": {
+                                        "type": "string",
+                                        "minLength": 3,
+                                        "maxLength": 24,
+                                        "pattern": "^[A-Za-z0-9_-]+$"
+                                    },
+                                    "selection": {
+                                        "$ref": "#/components/schemas/AnalysisSelection"
+                                    },
+                                    "aiProvider": {
+                                        "type": "string",
+                                        "enum": [
+                                            "gemini",
+                                            "xai",
+                                            "deepseek",
+                                            "opencode",
+                                            "custom"
+                                        ]
+                                    },
+                                    "aiModel": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 128
+                                    }
+                                },
+                                "description": "Engine ignores selection for retry and preserves the original analysis selection."
+                            }
+                        }
                     }
                 }
             }
@@ -3925,6 +4394,132 @@
                     },
                     "409": {
                         "description": "ANALYSIS_NOT_COMPLETED"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/compare": {
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Compare two completed owned analyses (deterministic, owner-only)",
+                "description": "Owner-only deterministic comparison. Both analyses must be owned and completed, same user, same Codeforces handle case-insensitively, and same schemaVersion/metricVersion. Different selections/date ranges allowed; no chronological order required. No AI/cache/PDF.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "baseId",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    },
+                    {
+                        "name": "targetId",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Comparison result",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AnalysisCompareResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (missing or not owned)"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR (invalid query or identical IDs), COMPARE_HANDLE_MISMATCH, or COMPARE_INCOMPATIBLE"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/analyses/bulk-delete": {
+            "post": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Atomically bulk delete owned analyses",
+                "description": "Owner-only atomic delete. Requires auth and CSRF; rate category analysis-write. Any missing/not-owned -> 404 NOT_FOUND; any processing -> 409 ANALYSIS_IN_PROGRESS with none deleted; pending is deletable.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/BulkDeleteAnalysesRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Deleted analysis IDs in input order",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/BulkDeleteAnalysesResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (any ID missing or not owned; none deleted)"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_IN_PROGRESS (any selected analysis processing; none deleted)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
                 }
             }

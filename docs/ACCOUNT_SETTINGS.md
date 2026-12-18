@@ -50,7 +50,7 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 | DELETE | `/api/v1/users/me/sessions` | A | yes | `profile-write` | Revoke all sessions except current. `200 {revoked}`. |
 | DELETE | `/api/v1/users/me/sessions/:sessionId` | A | yes | `profile-write` | Revoke one owned session. `204`; if current session, destroys it and clears cookie; missing/not owned `404`. |
 | GET | `/api/v1/users/me/activity?limit=&cursor=` | A | – | `profile-read` | Paginated security events: `{events:[{id,event,ip,userAgent,createdAt}],nextCursor}`. `limit` 1–100 default 20; cursor compares millisecond-truncated timestamps + UUID. |
-| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile (including `role`), preferences, analyses with `fullContent`; CSV has `role` column on profile/analysis rows plus formula-leading cells prefixed by `'`. |
+| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile (including `role`), preferences, analyses with `fullContent` and persisted `selection` (nullable); CSV has `role` column on profile/analysis rows plus formula-leading cells prefixed by `'`. |
 
 ### Existing routes reused / extended
 
@@ -134,7 +134,7 @@ Events include IP and user-agent (truncated to 512 chars). Failed login is recor
 - Account deletion removes the avatar file after DB deletion; audit event `account_deleted` is inserted after successful deletion with `user_id = null`.
 - Session metadata is awaited/touched on authenticated requests through `session-tracking` middleware and after local/Google login; `GET /users/me/sessions` also upserts the current session before listing. Current session identity comes from `request.sessionID`.
 - Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie. Local accounts (including local accounts linked to Google) reactivate with `POST /auth/reactivate` email+password; only Google-only accounts auto-reactivate on Google sign-in (and record `account_reactivated`).
-- Export JSON/CSV sets `Cache-Control: no-store, private`; CSV cells starting with `= + - @` tab or CR are prefixed with `'` to prevent spreadsheet formula injection. Export excludes `password_hash`, provider API keys, session secrets, and raw cookies; export is unbounded in Phase 1 (all owned analyses loaded in memory).
+- Export JSON/CSV sets `Cache-Control: no-store, private`; JSON analysis records include persisted `selection` (null for full history); CSV cells starting with `= + - @` tab or CR are prefixed with `'` to prevent spreadsheet formula injection. Export excludes `password_hash`, provider API keys, session secrets, and raw cookies; export is unbounded in Phase 1 (all owned analyses loaded in memory).
 - Preferences `analysisEmails` and deactivation suppression is evaluated when analysis notification email is enqueued; already queued outbox rows may still deliver after a later preference change or deactivation.
 
 ## Verification
