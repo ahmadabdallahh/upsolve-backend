@@ -134,6 +134,10 @@
                     },
                     "role": {
                         "$ref": "#/components/schemas/UserRole"
+                    },
+                    "twoFactorEnabled": {
+                        "type": "boolean",
+                        "description": "Whether email-OTP two-factor authentication is enabled for the account."
                     }
                 }
             },
@@ -1270,10 +1274,182 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "logged in; user publicUser includes role (user|admin|coach)"
+                        "description": "Logged in; sets HttpOnly cfai.sid cookie and returns publicUser with role and twoFactorEnabled.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "user": {
+                                                    "$ref": "#/components/schemas/User"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
                     "401": {
                         "description": "invalid credentials"
+                    },
+                    "202": {
+                        "description": "Two-factor authentication required; no session cookie is created and a 6-digit code is emailed. challengeToken is required for verify and resend.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "required": [
+                                                "twoFactorRequired",
+                                                "email",
+                                                "challengeToken"
+                                            ],
+                                            "properties": {
+                                                "twoFactorRequired": {
+                                                    "type": "boolean",
+                                                    "enum": [
+                                                        true
+                                                    ]
+                                                },
+                                                "email": {
+                                                    "type": "string",
+                                                    "format": "email"
+                                                },
+                                                "challengeToken": {
+                                                    "type": "string",
+                                                    "description": "Signed, time-limited token binding the 2FA challenge to the password-verified login attempt."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/login/two-factor": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Complete two-factor login with emailed code",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "email",
+                                    "code",
+                                    "challengeToken"
+                                ],
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email"
+                                    },
+                                    "code": {
+                                        "type": "string",
+                                        "pattern": "^[0-9]{6}$"
+                                    },
+                                    "challengeToken": {
+                                        "type": "string",
+                                        "description": "Required challenge token returned by POST /api/v1/auth/login (202) or the Google two_factor redirect."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Logged in; rotates session, sets HttpOnly cfai.sid cookie, records login audit, returns data.user publicUser with role and twoFactorEnabled."
+                    },
+                    "400": {
+                        "description": "BAD_REQUEST"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID, ACCOUNT_DEACTIVATED, or EMAIL_VERIFICATION_REQUIRED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, INVALID_TWO_FACTOR_CHALLENGE (missing/invalid/expired challenge token or user/email mismatch), or INVALID_VERIFICATION_CODE (invalid/expired code)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/login/two-factor/resend": {
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Resend two-factor login code",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "email",
+                                    "challengeToken"
+                                ],
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email"
+                                    },
+                                    "challengeToken": {
+                                        "type": "string",
+                                        "description": "Required challenge token from the original login 202 or Google two_factor redirect."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Accepted with data.message; sends a new code only when two-factor is enabled and the challenge token is valid (60-second cooldown)."
+                    },
+                    "400": {
+                        "description": "BAD_REQUEST"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or INVALID_TWO_FACTOR_CHALLENGE (missing/invalid/expired challenge token or user/email mismatch)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
                 }
             }
@@ -1361,17 +1537,63 @@
                 "summary": "Google OAuth callback",
                 "responses": {
                     "302": {
-                        "description": "redirect"
+                        "description": "Redirects to the fixed frontend path /auth/callback. Success: status=success (login), status=linked (link), or status=two_factor&email=<email>&challengeToken=<token> when 2FA is enabled (no session created yet; complete via POST /api/v1/auth/login/two-factor). Callback handling errors redirect to status=error&code=<ERROR_CODE> with stable codes such as BAD_REQUEST (state validation), OAUTH_FAILED, ACCOUNT_LINK_REQUIRED, ACCOUNT_DEACTIVATED, EMAIL_VERIFICATION_REQUIRED, OAUTH_EMAIL_MISMATCH, AUTH_REQUIRED, or OAUTH_ACCOUNT_CREATE_FAILED. Malformed callback query (400 BAD_REQUEST) and pre-handler rate limiting (429 RATE_LIMITED) return JSON before the controller.",
+                        "headers": {
+                            "Location": {
+                                "schema": {
+                                    "type": "string"
+                                },
+                                "description": "Frontend /auth/callback URL with status and optional code/email/challengeToken query parameters."
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED JSON response from pre-handler OAuth limiter"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or OAUTH_ACCOUNT_CREATE_FAILED"
                     }
                 }
             }
         },
         "/api/v1/auth/google/link": {
-            "post": {
+            "get": {
                 "tags": [
                     "auth"
                 ],
                 "summary": "Start Google account link",
+                "description": "Authenticated GET redirect that starts linking Google to the current verified account (no CSRF required for GET). Callback must match the account verified email; Google-only 2FA users complete link/login via the Google redirect contract.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Redirect to Google authorization endpoint; completion returns to frontend callback with status=linked."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "EMAIL_VERIFICATION_REQUIRED"
+                    },
+                    "409": {
+                        "description": "OAUTH_ACCOUNT_ALREADY_LINKED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Start Google account link (POST compatibility; CSRF required)",
                 "security": [
                     {
                         "sessionCookie": []
@@ -1384,10 +1606,22 @@
                 ],
                 "responses": {
                     "302": {
-                        "description": "redirect"
+                        "description": "Redirect to Google authorization endpoint; completion returns to frontend callback with status=linked."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "EMAIL_VERIFICATION_REQUIRED or CSRF_INVALID"
                     },
                     "409": {
-                        "description": "already linked"
+                        "description": "OAUTH_ACCOUNT_ALREADY_LINKED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
                     }
                 }
             }
@@ -2090,7 +2324,7 @@
                 "tags": [
                     "analysis"
                 ],
-                "summary": "Export completed report as markdown or csv",
+                "summary": "Export completed report as markdown, csv, or pdf",
                 "security": [
                     {
                         "sessionCookie": []
@@ -2116,7 +2350,25 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "file"
+                        "description": "Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "content": {
+                            "text/markdown": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "text/csv": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/pdf": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
                     },
                     "409": {
                         "description": "not completed"
@@ -2721,7 +2973,7 @@
                         "description": "CODEFORCES_BUSY (pending handle-load cap reached)"
                     },
                     "504": {
-                        "description": "CODEFORCES_TIMEOUT (75-second cold-load deadline exceeded)"
+                        "description": "CODEFORCES_TIMEOUT (180-second cold-load deadline exceeded)"
                     }
                 }
             }
@@ -2788,7 +3040,7 @@
                         "description": "CODEFORCES_BUSY (pending handle-load cap reached)"
                     },
                     "504": {
-                        "description": "CODEFORCES_TIMEOUT (75-second cold-load deadline exceeded)"
+                        "description": "CODEFORCES_TIMEOUT (180-second cold-load deadline exceeded)"
                     }
                 }
             }
@@ -3834,7 +4086,25 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "raw report attachment (text/markdown or text/csv)"
+                        "description": "Admin read-only export of any completed analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "content": {
+                            "text/markdown": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "text/csv": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/pdf": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
                     },
                     "401": {
                         "description": "AUTH_REQUIRED"
@@ -4375,7 +4645,25 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "raw report attachment"
+                        "description": "Coach read-only export for an eligible assigned student analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "content": {
+                            "text/markdown": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "text/csv": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            },
+                            "application/pdf": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
                     },
                     "401": {
                         "description": "AUTH_REQUIRED"
@@ -4523,6 +4811,184 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/two-factor": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Request enable two-factor authentication (strict re-auth)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "password": {
+                                        "type": "string",
+                                        "description": "Current password required for local accounts; optional for Google-only accounts with a recent Google login."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "202": {
+                        "description": "Accepted with data.message; if setup can proceed a 6-digit two_factor_setup code is emailed (60-second cooldown)."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID, REAUTH_REQUIRED, INVALID_CURRENT_PASSWORD, ACCOUNT_DEACTIVATED, or EMAIL_VERIFICATION_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (account row missing)"
+                    },
+                    "409": {
+                        "description": "TWO_FACTOR_ALREADY_ENABLED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Disable two-factor authentication (strict re-auth)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "password": {
+                                        "type": "string",
+                                        "description": "Current password required for local accounts; optional for Google-only accounts with a recent Google login."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Disabled; returns data.user publicUser with twoFactorEnabled=false and records two_factor_disabled when state changed."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID, REAUTH_REQUIRED, or INVALID_CURRENT_PASSWORD"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (account row missing)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/users/me/two-factor/confirm": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Confirm two-factor setup code and enable 2FA",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "code"
+                                ],
+                                "properties": {
+                                    "code": {
+                                        "type": "string",
+                                        "pattern": "^[0-9]{6}$"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Enabled; returns data.user publicUser with twoFactorEnabled=true."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (account row missing before or after confirmation)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or INVALID_VERIFICATION_CODE"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    },
+                    "409": {
+                        "description": "TWO_FACTOR_ALREADY_ENABLED"
                     }
                 }
             }

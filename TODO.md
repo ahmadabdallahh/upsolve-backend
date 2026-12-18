@@ -4,7 +4,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Accounts
 
-- [x] Two-factor authentication (email OTP)
+- [x] Two-factor authentication (email OTP) with challengeToken binding and Google redirect enforcement; migration 014
 - [x] Display name, bio, structured links, avatar upload/remove
 - [x] Live username availability + rename
 - [x] Server-side preferences (theme, language, timezone, date format, defaults, notifications) + reset
@@ -43,7 +43,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Compare two analyses over time
 - [x] Filter history by status and handle
 - [x] Analysis time-window or contest-subset selection
-- [x] Handle `>50k` submissions without failing full analysis
+- [x] Handle `>50k` submissions without failing full analysis (5,000-row pages, 500,000 safety cap, 180-second shared load deadline)
 - [x] Bulk delete analyses
 - [x] Migration `011_analysis_selection.sql` (`analyses.selection` JSONB), selection in report `metadata.selection`, owner-only deterministic compare and atomic bulk delete docs/contracts
 
@@ -51,7 +51,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 - [x] Rated contest list endpoint with rating-change tracking and cursor pagination
 - [x] Deterministic participant-aware contest detail analysis (official `CONTESTANT` vs non-official types, attempted/solved/upsolved problems, solve durations, missed opportunities, `windowSource` fallback marker, conflicting duplicate ID `502`)
-- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 75-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback
+- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 180-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback; `ContestService` uses raw client + own cache while analysis cache is used only by `AnalysisPipeline`
 - [x] No database schema changes (contest analysis recomputed from cached Codeforces data)
 
 ## Sharing and output
@@ -88,7 +88,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Operations and production
 
-- [x] Auto-run DB migrations on deploy (Vercel build + server startup; applied automatically with migration runner)
+- [x] Auto-run DB migrations on deploy (Vercel `buildCommand` + server startup + lazy runtime migration in `api/index.ts`; applied with advisory-locked runner and cwd-independent loader)
 - [x] `GET /healthz` and `GET /readyz`
 - [x] OpenAPI/Swagger specification
 - [x] Shared rate-limit store (Redis) for multiple instances
