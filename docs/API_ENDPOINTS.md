@@ -10,7 +10,7 @@
 - Browser requests use `credentials: "include"` and an `Origin` exactly matching `FRONTEND_URL`. All `POST`, `PUT`, `PATCH`, and `DELETE` requests require `X-CSRF-Token` obtained from `GET /auth/csrf`.
 - Authenticated requests send the `cfai.sid` session cookie. Identity always comes from the session, never a request body.
 - Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
-- Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). `Retry-After` is returned and exposed for 429.
+- Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED`/`ANALYSIS_IN_PROGRESS` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. Analysis Intelligence codes: `ANALYSIS_SELECTION_EMPTY` (422), `COMPARE_HANDLE_MISMATCH` (422), `COMPARE_INCOMPATIBLE` (422). RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). `Retry-After` is returned and exposed for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`.
 - Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification issuance (resend, forgot, email change) enforces a 60-second per-user/purpose cooldown in addition to rate limits.
 
@@ -87,7 +87,7 @@ Authenticates a verified account, regenerates the session ID, and sets the sessi
 {"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
 ```
 `publicUser` includes `role` (`user|admin|coach`) in login, reactivate, and profile responses.
-**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; Google-linked deactivated accounts reactivate on successful Google login.
+**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; self-deactivated Google-linked accounts reactivate on successful Google login, while admin-deactivated Google-only accounts stay blocked until admin reactivation.
 
 ### `POST /api/v1/auth/logout`
 
@@ -159,13 +159,13 @@ Handles Google's OAuth callback, validates state/PKCE/nonce and the verified ID 
 ```text
 /api/v1/auth/google/callback?code=authorization-code&state=one-time-state
 ```
-**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
+**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A self-deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; an admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED` until an admin reactivates it; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
 ```http
 HTTP/1.1 302 Found
 Location: https://frontend.example/auth/callback?status=success
 Set-Cookie: cfai.sid=...; HttpOnly; Path=/; SameSite=Lax
 ```
-**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
+**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account or admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
 
 ### `POST /api/v1/auth/google/link`
 
@@ -252,7 +252,7 @@ Confirms the new email after strict re-auth with the code and notifies the old a
 Changes the password (current password required) or sets a first password for a Google-only account after recent (15 minute) Google login re-auth. Authentication required. Rate category: `profile-write`.
 
 **Body schema:** `{currentPassword?: string, newPassword: string (12–72 UTF-8 bytes)}`.
-**Success:** `204 No Content`.
+**Success:** `204 No Content`; revokes all other serialized sessions in the same transaction (current session kept).
 **Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `DELETE /api/v1/users/me`
@@ -363,7 +363,7 @@ Downloads the authenticated account data as an attachment. Authentication requir
 
 **Query:** `format` = `json` (default) or `csv`.
 **Success:** `200 OK` with `Cache-Control: no-store, private` and `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"` (CORS exposes `Content-Disposition`).
-- JSON: `{exportedAt, profile, preferences, analyses}` where `profile` includes `role` and each analysis includes `fullContent` when present. Excludes password hashes, API keys, session secrets.
+- JSON: `{exportedAt, profile, preferences, analyses}` where `profile` includes `role` and each analysis includes `fullContent` when present and its persisted `selection` (nullable). Excludes password hashes, API keys, session secrets.
 - CSV: header `record_type,username,email,role,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; both `profile` and `analysis` rows include `role`; one `profile` row followed by one `analysis` row per owned analysis; cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'` to prevent spreadsheet formula injection.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
@@ -374,10 +374,10 @@ Downloads the authenticated account data as an attachment. Authentication requir
 Creates an owned analysis and streams progress. Authentication and verified email required. `codeforcesUsername` may be omitted when a saved handle exists on the profile. Rate category: `analysis-create`.
 
 **Headers:** `Content-Type: application/json`, `Accept: text/event-stream`, `Cookie: cfai.sid=...`, `X-CSRF-Token`, optional `Idempotency-Key: 1–128 chars matching [A-Za-z0-9._:-]+`.
-**Body schema:** `{codeforcesUsername?: string (3–24; letters, digits, underscore, hyphen)}`; omit to use the saved profile handle; missing both returns `422 VALIDATION_ERROR`.
-**Idempotency:** Reusing the same key for the same user and handle replays the existing analysis without recomputing AI sections. If it is still processing, the stream waits and emits terminal events once it finishes. Reusing a key with a different handle returns `409 IDEMPOTENCY_CONFLICT`.
+**Body schema:** strict object `{codeforcesUsername?: string (3–24; letters, digits, underscore, hyphen), selection?: AnalysisSelection, aiProvider?, aiModel?}`; omit `codeforcesUsername` to use the saved profile handle (missing both returns `422 VALIDATION_ERROR`). Optional strict `selection` is either `{contestIds: number[]}` (1–100 unique positive safe integers, normalized sorted ascending) or `{dateRange:{from:"YYYY-MM-DD",to:"YYYY-MM-DD"}}` (real UTC calendar dates, `from <= to`, inclusive whole UTC days; no future-date or span restriction). Extra or mixed keys are rejected (`422 VALIDATION_ERROR`). Omit `selection` for full-history analysis. Selection filters submissions by `creationTimeSeconds` and rating changes by `ratingUpdateTimeSeconds`; `contestIds` filters both by contest id. Full Codeforces history is fetched internally and then filtered; zero selected submissions returns `422 ANALYSIS_SELECTION_EMPTY`. Scoped runs reuse existing AI sections and budget accounting. The normalized selection is persisted on the analysis and included as `metadata.selection` in the report only when scoped.
+**Idempotency:** Reusing the same key for the same user and handle replays the existing analysis without recomputing AI sections, regardless of a changed request payload. If it is still processing, the stream waits and emits terminal events once it finishes. Reusing a key with a different handle returns `409 IDEMPOTENCY_CONFLICT`. Retry preserves the original analysis selection (a `selection` in the retry body is ignored).
 ```json
-{"codeforcesUsername":"tourist"}
+{"codeforcesUsername":"tourist","selection":{"dateRange":{"from":"2026-01-01","to":"2026-03-31"}}}
 ```
 **Success:** `200 OK`, `Content-Type: text/event-stream; charset=utf-8`; not a JSON response. The exact framing, event payloads, ordering, and disconnect behavior are defined in [SSE_PROTOCOL.md](SSE_PROTOCOL.md).
 ```text
@@ -390,22 +390,23 @@ data: {"stage":"fetching_codeforces","progress":5,"message":"Fetching Codeforces
 event: complete
 data: {"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","status":"completed","completedAt":"2026-01-03T10:16:00.000Z","reportUrl":"/api/v1/analyses/c4721c7d-5b90-4743-8db9-7ab3dfd95754"}
 ```
-**Errors before streaming:** `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Upstream or processing errors after the stream opens use the `error` event; no partial report is persisted.
+**Errors before streaming:** `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR` or `ANALYSIS_SELECTION_EMPTY`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Upstream or processing errors after the stream opens use the `error` event; no partial report is persisted.
 
 ### `GET /api/v1/analyses`
 
 Lists only the authenticated user's analyses, newest first. Authentication required. Rate category: `analysis-read`.
 
 **Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
-**Query schema:** optional `limit` integer 1–50 (default 20), optional opaque `cursor`.
+**Query schema:** strict object; optional `limit` integer 1–50 (default 20), optional opaque `cursor`, optional `status` enum `pending|processing|completed|failed|cancelled`, optional `handle` exact trimmed case-insensitive Codeforces handle. Unknown query keys fail `422 VALIDATION_ERROR`.
 ```text
-/api/v1/analyses?limit=20&cursor=eyJjcmVhdGVkQXQiOi...
+/api/v1/analyses?limit=20&status=completed&handle=tourist&cursor=eyJjcmVhdGVkQXQiOi...
 ```
 **Request body:** none.
 **Success:** `200 OK`.
 ```json
-{"data":{"analyses":[{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"completed","startedAt":"2026-01-03T10:15:01.000Z","completedAt":"2026-01-03T10:16:00.000Z","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":null}}
+{"data":{"analyses":[{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"completed","selection":{"dateRange":{"from":"2026-01-01","to":"2026-03-31"}},"startedAt":"2026-01-03T10:15:01.000Z","completedAt":"2026-01-03T10:16:00.000Z","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":null}}
 ```
+`selection` is the persisted normalized selection or `null` for a full-history analysis.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/analyses/:analysisId`
@@ -417,9 +418,9 @@ Retrieves one owned analysis, including its validated full report when complete.
 **Request body:** none.
 **Success:** `200 OK`.
 ```json
-{"data":{"analysis":{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"processing","errorCode":null,"startedAt":"2026-01-03T10:15:01.000Z","completedAt":null,"createdAt":"2026-01-03T10:15:00.000Z","fullContent":null}}}
+{"data":{"analysis":{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"processing","selection":null,"errorCode":null,"startedAt":"2026-01-03T10:15:01.000Z","completedAt":null,"createdAt":"2026-01-03T10:15:00.000Z","fullContent":null}}}
 ```
-When `status` is `completed`, `fullContent` is the complete report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md); it is never partial.
+`selection` is the persisted normalized selection or `null` for full history. When `status` is `completed`, `fullContent` is the complete report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md); it is never partial.
 **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (also used for another user's ID), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/analyses/:analysisId/visualizations`
@@ -449,7 +450,7 @@ Deletes an owned analysis and its persisted report. Authentication required. A p
 
 Lightweight polling view for an owned analysis; clients can disconnect from SSE and poll this endpoint. Authentication required. Rate category: `analysis-read`.
 
-**Success:** `200 OK` with `{data:{analysis:{id,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt}}}`.
+**Success:** `200 OK` with `{data:{analysis:{id,codeforcesUsername,status,selection,errorCode,startedAt,completedAt,createdAt}}}` (`selection` is normalized object or `null`).
 **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/analyses/:analysisId/cancel`
@@ -463,8 +464,34 @@ Explicitly cancels an owned `pending` or `processing` analysis, aborting in-flig
 
 Starts a new analysis linked to an owned `failed` or `cancelled` analysis; the original row is unchanged. Streams the same SSE events as `POST /api/v1/analyses`. Optional `Idempotency-Key` supported. Authentication required. Rate category: `analysis-write`.
 
+**Body:** same optional fields as create; the original analysis's normalized `selection` is always preserved and any `selection` in the retry body is ignored.
 **Success:** `200 OK`, `text/event-stream`.
 **Errors before streaming:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_RETRYABLE` or `IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/analyses/compare`
+
+Owner-only deterministic comparison of two completed owned analyses. Authentication required. No CSRF. Rate category: `analysis-read`.
+
+**Query schema:** strict object with required `baseId` UUID and `targetId` UUID.
+**Prerequisites:** both analyses must exist and be owned by the authenticated user (`404 NOT_FOUND` if missing or not owned), both `completed` (`409 ANALYSIS_NOT_COMPLETED`), same user, same Codeforces handle compared case-insensitively, and same `schemaVersion`/`metricVersion` (`422 COMPARE_HANDLE_MISMATCH` or `422 COMPARE_INCOMPATIBLE`). Different selections/date ranges are allowed; no chronological order is required. Identical IDs fail `422 VALIDATION_ERROR`.
+**Success:** `200 OK`.
+```json
+{"data":{"base":{"analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","createdAt":"2026-01-03T10:15:00.000Z","selection":null,"schemaVersion":"1.0.0","metricVersion":"1.0.0"},"target":{"analysisId":"d5822d8e-6ca1-4854-9a7c-8bc4e0e06865","codeforcesUsername":"tourist","createdAt":"2026-02-03T10:15:00.000Z","selection":{"dateRange":{"from":"2026-02-01","to":"2026-02-28"}},"schemaVersion":"1.0.0","metricVersion":"1.0.0"},"scalar":{"activityMetrics":{"submissionCount":{"base":100,"target":40,"delta":-60,"direction":"down"}},"performanceMetrics":{},"consistencyMetrics":{}},"collections":{"topicStatistics":[{"key":"dp","base":{"tag":"dp"},"target":{"tag":"dp"},"status":"changed"}],"difficultyStatistics":[],"languageStatistics":[],"ratingProgression":[]}}}
+```
+Scalar metrics include `{base,target,delta,direction}` for each deterministic metric in `activityMetrics`, `performanceMetrics`, and `consistencyMetrics`; `delta` is `target - base` or `null` when either value is null; `direction` is only `up|down|same|unknown`. Collections (`topicStatistics`, `difficultyStatistics`, `languageStatistics`, `ratingProgression`) use the sorted union of keys with `base`/`target` item or `null` and `status` `added|removed|changed|unchanged`. Comparison is deterministic only (no new AI sections, cache, or PDF output).
+**Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (missing or not owned), `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR` (invalid query or same IDs), `422 COMPARE_HANDLE_MISMATCH`, `422 COMPARE_INCOMPATIBLE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/analyses/bulk-delete`
+
+Atomically deletes selected owned analyses. Authentication required. CSRF required. Rate category: `analysis-write`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Body schema:** strict object `{analysisIds: UUID[]}` with 1–100 unique UUIDs. Extra keys fail `422 VALIDATION_ERROR`.
+```json
+{"analysisIds":["c4721c7d-5b90-4743-8db9-7ab3dfd95754","d5822d8e-6ca1-4854-9usca-8bc4e0e06865"]}
+```
+**Success:** `200 OK` with `{data:{deletedIds:[...]}}` returned in input order.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (any ID missing or not owned; none deleted), `409 ANALYSIS_IN_PROGRESS` (any selected analysis is `processing`; none deleted), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deletion is owner-only and atomic; `pending` analyses are deletable.
 
 ### `GET /api/v1/analyses/:analysisId/export`
 
@@ -544,8 +571,8 @@ All admin reads use `profile-read`, writes use `profile-write` (CSRF required on
 | GET | `/api/v1/admin/users` | `profile-read` | `200 {data:{users,nextCursor}}` | Query `query` (1–100 substring over username/email/codeforcesHandle/displayName), `role`, `status` (`active` or `deactivated`), `limit` 1–50 default 20, `cursor`. Ordered newest `created_at` ms desc, `id` desc. |
 | GET | `/api/v1/admin/users/:userId` | `profile-read` | `200 {data:{user:AdminUserDetail}}` | Detail = summary + `coachLinks:{students:[AdminUserSummary],coaches:[AdminUserSummary]}` (username asc); links returned regardless of eligibility. `404 NOT_FOUND`. |
 | PATCH | `/api/v1/admin/users/:userId/role` | `profile-write` | `200 {data:{user}}` | Strict body `{role}`. Precedence: missing target `404`; same role `200` no-op before eligibility/last-admin, no audit; active admin demotion last-admin guard `409 LAST_ADMIN_REQUIRED` before eligibility (sole unverified admin -> coach is `409`); setting `admin`/`coach` on a real change requires active verified target else `422 ROLE_NOT_ELIGIBLE`; demotion to `user` allowed. Audit `role_changed {fromRole,toRole}` + actor/target snapshots. |
-| POST | `/api/v1/admin/users/:userId/deactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already deactivated idempotent `200` no-op before session deletion/audit; owns advisory lock `740001`; last active admin -> `409 LAST_ADMIN_REQUIRED`; otherwise sets `deactivated_at`, revokes all sessions, preserves fields, audits `user_deactivated` with actor/target snapshots. |
-| POST | `/api/v1/admin/users/:userId/reactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already active idempotent `200` no-op with no audit; clears `deactivated_at` only (+ `updated_at`; preserves role/profile/fields, sessions not restored), audits `user_reactivated` with actor/target snapshots. No advisory lock. |
+| POST | `/api/v1/admin/users/:userId/deactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already deactivated idempotent `200` no-op before session deletion/audit; owns advisory lock `740001`; last active admin -> `409 LAST_ADMIN_REQUIRED`; otherwise sets `deactivated_at` and `deactivated_by_admin=true`, revokes all sessions, preserves fields, audits `user_deactivated` with actor/target snapshots. |
+| POST | `/api/v1/admin/users/:userId/reactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already active idempotent `200` no-op with no audit; clears `deactivated_at` and `deactivated_by_admin` (+ `updated_at`; preserves role/profile/fields, sessions not restored), audits `user_reactivated` with actor/target snapshots. No advisory lock. |
 | DELETE | `/api/v1/admin/users/:userId/sessions` | `profile-write` | `200 {data:{userId,revokedSessions}}` | Missing user `404`; deletes all serialized session rows for target and audits `user_sessions_revoked {revokedSessions}` + actor/target snapshots (including 0 sessions). No advisory lock. |
 | GET | `/api/v1/admin/coaches/:coachId/students` | `profile-read` | `200 {data:{coachId,students:[{student:AdminUserSummary,eligible,createdAt,createdBy|null}],nextCursor}}` | Query `limit` 1–50 default 20, canonical cursor `{username,studentId}`; coach must exist as user else `404 NOT_FOUND`. Shows **all stored links** with `eligible` flag (true only for active verified coach + active verified user pair), ordered student username asc; links persist across role/status changes. |
 | PUT | `/api/v1/admin/coaches/:coachId/students/:studentId` | `profile-write` | `200 {data:{link:{coachId,studentId,createdBy,createdAt}}}` | Precedence: missing coach or student user `404`; distinct and eligibility (coach active verified `role=coach`, student active verified `role=user`) else `422 COACH_LINK_NOT_ELIGIBLE`; existing eligible link idempotent `200` no audit; an existing link whose pair is now ineligible returns `422` (eligibility before idempotence); new link audits `coach_link_assigned {coachId,studentId}` targeting student (+ actor/target snapshots). No body. |
@@ -605,7 +632,7 @@ Success: `200 OK {"data":{"catalog":{...},"credentials":[...],"preference":...}}
 ### `PUT /api/v1/ai/keys/:provider`
 
 `provider` is one of `gemini`, `xai`, `deepseek`, `opencode`, `custom`.
-Body: `{apiKey: string, baseUrl?: string, customName?: string, customModels?: Array<{id,label?,tier?,capabilities?}>}`. `baseUrl` is required for `custom`; production requires a public HTTPS URL. The backend validates the key through the provider's free model-list endpoint (`GET /models`; Gemini REST models list) before saving. Invalid keys preserve the previous saved key.
+Body: `{apiKey: string, baseUrl?: string, customName?: string, customModels?: Array<{id,label?,tier?,capabilities?}>}`. `baseUrl` is required for `custom`; production requires a public HTTPS URL and the backend re-validates the resolved address before every provider call, rejects redirects, and bounds response bodies. The backend validates the key through the provider's free model-list endpoint (`GET /models`; Gemini REST models list) before saving. Invalid keys preserve the previous saved key.
 Success: `200 OK` with masked credential `{provider,keyLast4,status,lastValidatedAt,baseUrl,customName,customModels}`.
 Errors: `422 AI_KEY_INVALID`, `422 AI_BASE_URL_REQUIRED`, `422 AI_BASE_URL_INVALID`, `502 AI_PROVIDER_UNAVAILABLE`, `422 VALIDATION_ERROR`.
 

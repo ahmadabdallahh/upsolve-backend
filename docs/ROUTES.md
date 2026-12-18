@@ -73,6 +73,8 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 |--------|------|------|------|---------------|---------|
 | POST | `/analyses` | A + V | yes | `analysis-create` | `AnalysisController.create` (SSE stream) |
 | GET | `/analyses` | A | – | `analysis-read` | `AnalysisHistoryController.list` |
+| GET | `/analyses/compare` | A | – | `analysis-read` | `AnalysisHistoryController.compare` |
+| POST | `/analyses/bulk-delete` | A | yes | `analysis-write` | `AnalysisHistoryController.bulkDelete` |
 | GET | `/analyses/:analysisId/visualizations` | A | – | `analysis-read` | `AnalysisHistoryController.visualizations` |
 | GET | `/analyses/:analysisId` | A | – | `analysis-read` | `AnalysisHistoryController.get` |
 | DELETE | `/analyses/:analysisId` | A | yes | `analysis-write` | `AnalysisHistoryController.delete` |
@@ -83,7 +85,7 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | POST | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.create` |
 | DELETE | `/analyses/:analysisId/share` | A | yes | `analysis-write` | `AnalysisShareController.revoke` |
 
-History routes (list, status, export, visualizations, get, delete) are registered only when an analysis history service is configured. Retry and cancel always mount from `AnalysisService`; share routes mount when a share service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID.
+History routes (list, compare, bulk-delete, status, export, visualizations, get, delete) are registered only when an analysis history service is configured. Retry and cancel always mount from `AnalysisService`; share routes mount when a share service is configured (`src/modules/analysis/analysis.routes.ts`). `:analysisId` is a UUID. Static `/analyses/compare` and `/analyses/bulk-delete` routes are matched before `:analysisId` routes. Selection is persisted on `analyses.selection` (migration 011, nullable JSONB) and exposed on list/get/status responses. Compare and bulk-delete are owner-only user endpoints (no admin/coach variants); compare is deterministic (no AI/cache/PDF).
 
 ## Admin — `/api/v1/admin`
 
@@ -254,7 +256,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Auth/CSRF/rate: public; no CSRF; rate category `oauth`. Handler: `GoogleOAuthController.callback`, preceded by `validateQuery(googleCallbackQuerySchema, {status: 400, code: 'BAD_REQUEST'})`.
 - Query: `state` (required string 1–128), exactly one of `code` (string 1–4096) or `error` (string 1–128); other provider query fields are ignored. Malformed query returns `400 BAD_REQUEST` with validation details.
 - Success: `302 Found` to fixed frontend path `<FRONTEND_URL>/auth/callback`; login `?status=success` (session cookie set/regenerated), link `?status=linked`, provider/identity denial `?status=error&code=OAUTH_FAILED`, unlinked existing local account `?status=error&code=ACCOUNT_LINK_REQUIRED`. No OAuth tokens are returned.
-- Errors: `400 BAD_REQUEST` (missing/malformed/expired/mismatched state or missing code), `401 AUTH_REQUIRED` (link callback with missing current user), `403 EMAIL_VERIFICATION_REQUIRED` or `403 OAUTH_EMAIL_MISMATCH` (link callback), `403 ACCOUNT_DEACTIVATED` (deactivated account with local password; Google-only deactivated accounts reactivate automatically), `429 RATE_LIMITED`, `500 OAUTH_ACCOUNT_CREATE_FAILED` / `INTERNAL_ERROR` / `OAUTH_CONFIGURATION_ERROR`.
+- Errors: `400 BAD_REQUEST` (missing/malformed/expired/mismatched state or missing code), `401 AUTH_REQUIRED` (link callback with missing current user), `403 EMAIL_VERIFICATION_REQUIRED` or `403 OAUTH_EMAIL_MISMATCH` (link callback), `403 ACCOUNT_DEACTIVATED` (deactivated account with local password; self-deactivated Google-only accounts reactivate automatically, but admin-deactivated Google-only accounts return `403 ACCOUNT_DEACTIVATED` until an admin reactivates them), `429 RATE_LIMITED`, `500 OAUTH_ACCOUNT_CREATE_FAILED` / `INTERNAL_ERROR` / `OAUTH_CONFIGURATION_ERROR`.
 - Notes: clears and saves `oauthState` before processing, so callbacks are one-time. Validates state, PKCE/token, issuer, verified email, subject, and nonce; Google identity links only when the verified email equals the logged-in account email. Login regenerates session/preserves CSRF, touches tracker, records audit `login` and, when reactivated, `account_reactivated`; link records `google_linked`. On an expired-session link failure the controller destroys the session and clears the cookie. Provider error text/tokens are never forwarded.
 
 #### POST /api/v1/auth/google/link
@@ -334,7 +336,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body (strict): optional `currentPassword` (1–72 UTF-8 bytes), `newPassword` (12–72 UTF-8 bytes). Local accounts require matching `currentPassword`; Google-only accounts require recent Google login (within 15 minutes) and may omit `currentPassword` to set a first password.
 - Success: `204 No Content`; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: updates password hash and records audit `password_changed`; existing sessions are not revoked by this route.
+- Notes: updates password hash, revokes all other serialized sessions for the user in the same transaction (current session is kept), and records audit `password_changed`.
 
 #### GET /api/v1/users/me/oauth-accounts
 
@@ -390,7 +392,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body: optional strict object `{password?: string (1–72 UTF-8 bytes)}`; local accounts require correct password; Google-only accounts require recent Google login within 15 minutes and may omit password.
 - Success: `204 No Content`; destroys current session and clears `cfai.sid` cookie; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 LAST_ADMIN_REQUIRED` (caller is the only active admin), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: soft-deactivates (`deactivated_at`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; self deactivate takes transaction advisory lock `pg_advisory_xact_lock(740001)` and rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
+- Notes: soft-deactivates (`deactivated_at`, clearing `deactivated_by_admin`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; self deactivate takes transaction advisory lock `pg_advisory_xact_lock(740001)` and rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
 
 #### GET /api/v1/users/me/sessions
 
@@ -429,7 +431,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Auth/CSRF/rate: `A`; no CSRF; rate category `profile-read`. Handler: `ExportController.download`; query validated by `exportQuerySchema`.
 - Query: optional `format` enum `json|csv` (default `json`); extra query keys are stripped.
 - Success: `200 OK` raw attachment (not envelope) with `Cache-Control: no-store, private`, `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"`, and `Content-Type: application/json; charset=utf-8` (JSON) or `text/csv; charset=utf-8` (CSV). CORS exposes `Content-Disposition`.
-  - JSON: `{exportedAt, profile, preferences, analyses}`; `profile` is the profile shape including `role` (no password hash), `analyses` are all owned records newest first including `fullContent` when present and fields `id`, `userId`, `codeforcesUsername`, `status`, `fullContent`, `errorCode`, `startedAt`, `completedAt`, `createdAt`.
+  - JSON: `{exportedAt, profile, preferences, analyses}`; `profile` is the profile shape including `role` (no password hash), `analyses` are all owned records newest first including `fullContent` when present and fields `id`, `userId`, `codeforcesUsername`, `status`, `selection`, `fullContent`, `errorCode`, `startedAt`, `completedAt`, `createdAt` (`selection` is the persisted normalized object or `null`).
   - CSV header `record_type,username,email,role,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; CRLF lines; one `profile` row then one `analysis` row per owned analysis; both row types include the user's `role` column; cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'` (formula-injection protection) and quoted when containing comma/quote/newline.
 - Errors: `401 AUTH_REQUIRED`, `404 NOT_FOUND` (profile row missing), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 - Notes: read-only; no password hashes, API keys, or session secrets are included.
@@ -457,20 +459,37 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 #### POST /api/v1/analyses
 
 - Auth/CSRF/rate: `A` at route; verified email is enforced inside `PostgresAnalysisRepository.createAndStart` and missing verification returns `403 EMAIL_VERIFICATION_REQUIRED`; CSRF required; rate category `analysis-create` (3/hour/user + 10/hour/IP). Handler: `AnalysisController.create`.
-- Headers/body: `Content-Type: application/json`, `Accept: text/event-stream`, optional `Idempotency-Key` (trimmed 1–128 chars matching `[A-Za-z0-9._:-]+`; invalid -> `422 VALIDATION_ERROR` before streaming). Body is strict `createAnalysisSchema`: optional `codeforcesUsername` (trimmed 3–24 chars `[A-Za-z0-9_-]+`), optional `aiProvider` (enum `gemini|xai|deepseek|opencode|custom`), optional `aiModel` (trimmed 1–128 chars); `aiProvider` and `aiModel` must be provided together, otherwise `422 VALIDATION_ERROR`. Extra fields fail validation.
+- Headers/body: `Content-Type: application/json`, `Accept: text/event-stream`, optional `Idempotency-Key` (trimmed 1–128 chars matching `[A-Za-z0-9._:-]+`; invalid -> `422 VALIDATION_ERROR` before streaming). Body is strict `createAnalysisSchema`: optional `codeforcesUsername` (trimmed 3–24 chars `[A-Za-z0-9_-]+`), optional strict `selection` (`{contestIds: number[]}` with 1–100 unique positive safe integers normalized sorted ascending, OR `{dateRange:{from:"YYYY-MM-DD",to:"YYYY-MM-DD"}}` with real UTC calendar dates and `from <= to`, inclusive whole UTC days (no future-date or span restriction; mixed/extra keys rejected), optional `aiProvider` (enum `gemini|xai|deepseek|opencode|custom`), optional `aiModel` (trimmed 1–128 chars); `aiProvider` and `aiModel` must be provided together, otherwise `422 VALIDATION_ERROR`. Extra fields fail validation. Omit `selection` for full history.
+- Selection: full Codeforces history is fetched internally then filtered; submissions filter on `creationTimeSeconds`, rating changes on `ratingUpdateTimeSeconds`, and `contestIds` filters both by contest id. Zero selected submissions returns `422 ANALYSIS_SELECTION_EMPTY` before streaming. Scoped runs reuse existing AI sections/budget. The normalized selection is persisted in `analyses.selection` (migration `011_analysis_selection.sql`), exposed in history/get/status responses and as optional `metadata.selection` in report V1 only when scoped; `schemaVersion`/`metricVersion` remain `1.0.0` and legacy reports omit `selection`.
 - Handle resolution: omitted `codeforcesUsername` falls back to saved profile `codeforcesHandle`; if neither exists, `422 VALIDATION_ERROR` ("A Codeforces username is required.") before streaming.
-- Idempotency: per user + key. Reusing a key returns the existing analysis (`created:false`) if handle matches; the stream emits `meta` for the existing analysis ID and replays terminal events, waiting via polling while it is still pending/processing. Reusing a key with a different resolved handle returns `409 IDEMPOTENCY_CONFLICT` before streaming. AI selection is used only for a newly created run; replayed runs keep the original result.
+- Idempotency: per user + key. Reusing a key returns the existing analysis (`created:false`) if handle matches regardless of changed payload/selection; the stream emits `meta` for the existing analysis ID and replays terminal events, waiting via polling while it is still pending/processing. Reusing a key with a different resolved handle returns `409 IDEMPOTENCY_CONFLICT` before streaming. AI selection is used only for a newly created run; replayed runs keep the original result and selection.
 - Success: `200 OK` SSE response (not JSON) with headers `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform`, `Connection: keep-alive`, `X-Accel-Buffering: no`. Frames are `event: <name>\ndata: <single-line JSON>\n\n`: `meta` first (`{analysisId,status:"processing",createdAt}`), then zero or more `progress` (`{stage,progress,message,section?}`), `section` (`{section,output}`), optional `: heartbeat` comment every 15s, and terminal `complete` (`{analysisId,status:"completed",completedAt,reportUrl}`) or `error` (`{code,message,retryable,stage,section?}`). Full protocol: [SSE_PROTOCOL.md](SSE_PROTOCOL.md).
-- Errors before streaming: `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, `403 CSRF_INVALID`, `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`. Processing failures after headers open are one terminal SSE `error` event; Codeforces/provider failures expose stable safe codes, other errors become `ANALYSIS_FAILED` with `retryable:false` and `stage:"analysis_failed"`.
+- Errors before streaming: `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, `403 CSRF_INVALID`, `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR` or `ANALYSIS_SELECTION_EMPTY`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`. Processing failures after headers open are one terminal SSE `error` event; Codeforces/provider failures expose stable safe codes, other errors become `ANALYSIS_FAILED` with `retryable:false` and `stage:"analysis_failed"`.
 - Notes: records an owned pending row, transitions to processing before `meta`; on success atomically persists validated full report and only then emits `complete`; failure persists `failed` + sanitized `error_code` and never stores a partial report. Client disconnect does not stop an owned run (discovery via status/history), explicit cancel aborts in-flight work; completion/failure sends async email via outbox when account has email, is not deactivated, and `notifications.analysisEmails` is not false. Optional `aiProvider`/`aiModel` selection is resolved when processing starts; omitted uses saved preference if valid, else server Gemini; an explicit selection without saved credential/allowed model fails the run with SSE `error` (`ANALYSIS_FAILED`) and marks it failed rather than returning a pre-stream 4xx.
 
 #### GET /api/v1/analyses
 
 - Auth/CSRF/rate: `A`; no CSRF; rate category `analysis-read`. Handler: `AnalysisHistoryController.list`; route requires configured history service.
-- Query: strict object (`listAnalysesQuerySchema`; unknown query keys fail): optional `limit` coerced integer 1–50 (default 20), optional `cursor` string 1–256 chars (opaque base64url `{createdAt,id}` from `nextCursor`; malformed/mismatched encoding returns `422 VALIDATION_ERROR`).
-- Success: `200 OK` with `{"data":{"analyses":[{"id","codeforcesUsername","status","startedAt","completedAt","createdAt"}],"nextCursor":string|null}}`; only the authenticated user's analyses, newest first by millisecond-truncated `created_at` desc then `id` desc; no `fullContent`.
+- Query: strict object (`listAnalysesQuerySchema`; unknown query keys fail): optional `limit` coerced integer 1–50 (default 20), optional `cursor` string 1–256 chars (opaque base64url `{createdAt,id}` from `nextCursor`; malformed/mismatched encoding returns `422 VALIDATION_ERROR`), optional `status` enum `pending|processing|completed|failed|cancelled`, optional `handle` exact trimmed case-insensitive Codeforces handle.
+- Success: `200 OK` with `{"data":{"analyses":[{"id","codeforcesUsername","status","selection","startedAt","completedAt","createdAt"}],"nextCursor":string|null}}`; only the authenticated user's analyses, newest first by millisecond-truncated `created_at` desc then `id` desc; no `fullContent`. `selection` is the persisted normalized selection object or `null` for full history.
 - Errors: `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: read-only paginated history.
+- Notes: read-only paginated history with optional exact status/handle filters.
+
+#### GET /api/v1/analyses/compare
+
+- Auth/CSRF/rate: `A`; no CSRF; rate category `analysis-read`. Handler: `AnalysisHistoryController.compare`; route requires configured history service.
+- Query (strict): required `baseId` UUID, required `targetId` UUID. Same IDs fail `422 VALIDATION_ERROR`.
+- Preconditions: both analyses owned by session user and completed (`404 NOT_FOUND` missing/not owned, `409 ANALYSIS_NOT_COMPLETED`), same user + same Codeforces handle case-insensitive (`422 COMPARE_HANDLE_MISMATCH`), same `schemaVersion`/`metricVersion` (`422 COMPARE_INCOMPATIBLE`). Different selections/date ranges allowed; no chronological order requirement. Deterministic only; no AI/cache/PDF.
+- Success: `200 OK` with `{"data":{"base":{"analysisId","codeforcesUsername","createdAt","selection","schemaVersion","metricVersion"},"target":{...},"scalar":{"activityMetrics":{"<metric>":{"base","target","delta","direction"}},"performanceMetrics":{...},"consistencyMetrics":{...}},"collections":{"topicStatistics":[{"key","base","target","status"}],"difficultyStatistics":[...],"languageStatistics":[...],"ratingProgression":[...]}}}`. Scalar `delta` is `target - base` or `null` when either value is null; `direction` only `up|down|same|unknown`. Collections use sorted union keys with `base`/`target` item or `null` and `status` `added|removed|changed|unchanged`.
+- Errors: `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR`, `422 COMPARE_HANDLE_MISMATCH`, `422 COMPARE_INCOMPATIBLE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
+
+#### POST /api/v1/analyses/bulk-delete
+
+- Auth/CSRF/rate: `A`; CSRF required; rate category `analysis-write`. Handler: `AnalysisHistoryController.bulkDelete`; route requires configured history service.
+- Body (strict): `{analysisIds: UUID[]}` with 1–100 unique UUIDs; extra keys/duplicates fail `422 VALIDATION_ERROR`.
+- Preconditions/semantics: owner-only atomic deletion; if any ID is missing/not owned -> `404 NOT_FOUND`; if any selected analysis is `processing` -> `409 ANALYSIS_IN_PROGRESS` (none deleted). `pending` and terminal (`completed`/`failed`/`cancelled`) analyses are deletable. Deletes rows/persisted reports in one transaction/statement.
+- Success: `200 OK` with `{"data":{"deletedIds":[UUID,...]}}` in input order.
+- Errors: `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 ANALYSIS_IN_PROGRESS`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 #### GET /api/v1/analyses/:analysisId/visualizations
 
@@ -484,7 +503,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 
 - Auth/CSRF/rate: `A`; no CSRF; rate category `analysis-read`. Handler: `AnalysisHistoryController.get`; route requires configured history service.
 - Path: `analysisId` UUID. Query/body: none.
-- Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","errorCode","startedAt","completedAt","createdAt","fullContent"}}}`; `errorCode` is null unless failed/cancelled/etc; `fullContent` is null unless status `completed`, in which case it is the complete validated report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md) (never partial).
+- Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","selection","errorCode","startedAt","completedAt","createdAt","fullContent"}}}`; `selection` is normalized object or `null`; `errorCode` is null unless failed/cancelled/etc; `fullContent` is null unless status `completed`, in which case it is the complete validated report defined in [ANALYSIS_DATA_CONTRACT.md](ANALYSIS_DATA_CONTRACT.md) (never partial).
 - Errors: `401 AUTH_REQUIRED`, `404 NOT_FOUND` (missing or another user's ID), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR` / stored-report-invalid.
 - Notes: ownership enforced by `user_id`; read-only.
 
@@ -500,7 +519,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 
 - Auth/CSRF/rate: `A`; no CSRF; rate category `analysis-read`. Handler: `AnalysisHistoryController.status`; route requires configured history service.
 - Path: `analysisId` UUID. Query/body: none.
-- Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","errorCode","startedAt","completedAt","createdAt"}}}`; lightweight polling view without `fullContent`.
+- Success: `200 OK` with `{"data":{"analysis":{"id","codeforcesUsername","status","selection","errorCode","startedAt","completedAt","createdAt"}}}`; lightweight polling view without `fullContent`; `selection` normalized object or `null`.
 - Errors: `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 - Notes: clients may disconnect from SSE and poll this route; values include `pending|processing|completed|failed|cancelled` and persisted sanitized `errorCode`.
 
@@ -508,7 +527,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 
 - Auth/CSRF/rate: `A`; no CSRF; rate category `analysis-read`. Handler: `AnalysisHistoryController.exportReport`; route requires configured history service.
 - Path: `analysisId` UUID. Query: strict object (`exportQuerySchema`; unknown query keys fail): optional `format` enum `markdown` (default) or `csv`.
-- Success: `200 OK` raw report attachment with `Content-Type: text/markdown; charset=utf-8` or `text/csv; charset=utf-8` and `Content-Disposition: attachment; filename="analysis-<analysisId>.md|csv"`; CORS exposes `Content-Disposition`. Markdown includes profile/activity/topics/difficulty/strengths/growth/interpretations; CSV has `section,label,metric,value` rows.
+- Success: `200 OK` raw report attachment with `Content-Type: text/markdown; charset=utf-8` or `text/csv; charset=utf-8` and `Content-Disposition: attachment; filename="analysis-<analysisId>.md|csv"`; CORS exposes `Content-Disposition`. Markdown includes profile/activity/topics/difficulty/strengths/growth/interpretations; CSV has `section,label,metric,value` rows. Scoped reports include `metadata.selection` in the report content.
 - Errors: `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR` / stored-report-invalid.
 - Notes: read-only; requires owned completed analysis with valid stored report.
 
@@ -523,10 +542,10 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 #### POST /api/v1/analyses/:analysisId/retry
 
 - Auth/CSRF/rate: `A` at route (verified check intended via repository null result, see notes); CSRF required; rate category `analysis-write` (10/hour/user + 10/hour/IP). Handler: `AnalysisController.retry` (always mounted).
-- Path: `analysisId` UUID. Headers: optional `Idempotency-Key` same validation as create (`422 VALIDATION_ERROR` before stream). Body: same strict `createAnalysisSchema` as create: optional `codeforcesUsername` (validated but handle used for retry is always the original analysis's `codeforcesUsername`), optional `aiProvider` + `aiModel` together (selection for a newly created retry; ignored on replay).
+- Path: `analysisId` UUID. Headers: optional `Idempotency-Key` same validation as create (`422 VALIDATION_ERROR` before stream). Body: same strict `createAnalysisSchema` as create: optional `codeforcesUsername` (validated but handle used for retry is always the original analysis's `codeforcesUsername`), optional `selection` (parsed/validated but ignored; retry preserves the original analysis's persisted selection), optional `aiProvider` + `aiModel` together (selection for a newly created retry; ignored on replay).
 - Success: `200 OK` SSE stream identical in headers, framing, events, heartbeat, terminal semantics to `POST /api/v1/analyses`; returns a new analysis row linked by `retried_from_analysis_id`; original row unchanged.
 - Errors before streaming: `400 BAD_REQUEST`, `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (original missing/not owned), `409 ANALYSIS_NOT_RETRYABLE` (original status not `failed` or `cancelled`), `409 IDEMPOTENCY_CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`. Errors after headers open use SSE `error`.
-- Notes: `createRetry` inserts a new pending row then transitions to processing; service maps a null result to `403 EMAIL_VERIFICATION_REQUIRED`, but `PostgresAnalysisJobRepository.createRetry` currently does not itself check `users.is_verified` (source/doc caveat). Idempotent replay follows the same wait/replay behavior as create.
+- Notes: `createRetry` inserts a new pending row then transitions to processing; service maps a null result to `403 EMAIL_VERIFICATION_REQUIRED`, but `PostgresAnalysisJobRepository.createRetry` currently does not itself check `users.is_verified` (source/doc caveat). Idempotent replay follows the same wait/replay behavior as create. Retry preserves the original selection in both `analyses.selection` and report `metadata.selection` when completed.
 
 #### POST /api/v1/analyses/:analysisId/share
 
