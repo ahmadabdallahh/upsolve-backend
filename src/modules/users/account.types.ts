@@ -45,7 +45,7 @@ export interface AccountRepository {
   findAccount(userId: string): Promise<AccountCredentials | null>;
   findUserAccount(userId: string): Promise<UserAccount | null>;
   emailInUse(email: string, excludeUserId: string): Promise<boolean>;
-  updatePassword(userId: string, passwordHash: string): Promise<boolean>;
+  updatePassword(userId: string, passwordHash: string, currentSessionId?: string): Promise<boolean>;
   deactivateAccount(userId: string): Promise<AccountMutationOutcome>;
   deleteAccount(userId: string): Promise<AccountMutationOutcome>;
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]>;

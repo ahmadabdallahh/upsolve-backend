@@ -130,7 +130,18 @@ describe('AccountService', () => {
       currentPassword: 'current password value',
       newPassword: 'a new long password',
     }, googleStaleProof);
-    expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash');
+    expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash', undefined);
+  });
+
+  it('forwards the current session ID when changing the password so other sessions are revoked', async () => {
+    const { service, repository } = createService();
+
+    await service.changePassword(userId, {
+      currentPassword: 'current password value',
+      newPassword: 'a new long password',
+    }, localProof, undefined, 'sid-current');
+
+    expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash', 'sid-current');
   });
 
   it('allows Google-only accounts to set a password only after recent re-auth', async () => {
@@ -139,7 +150,7 @@ describe('AccountService', () => {
     await expect(service.changePassword(userId, { newPassword: 'a new long password' }, googleStaleProof))
       .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
     await service.changePassword(userId, { newPassword: 'a new long password' }, googleRecentProof);
-    expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash');
+    expect(repository.updatePassword).toHaveBeenCalledWith(userId, 'new-hash', undefined);
   });
 
   it('blocks unlinking Google for Google-only accounts and requires local password otherwise', async () => {

@@ -22,7 +22,13 @@ export class AccountController {
   };
 
   readonly changePassword: RequestHandler = async (request, response) => {
-    await this.service.changePassword(getUserId(request), request.body, proof(request), requestAuditContext(request));
+    await this.service.changePassword(
+      getUserId(request),
+      request.body,
+      proof(request),
+      requestAuditContext(request),
+      request.sessionID,
+    );
     response.status(204).end();
   };
 

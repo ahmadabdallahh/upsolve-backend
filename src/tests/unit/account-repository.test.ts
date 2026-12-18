@@ -73,3 +73,29 @@ describe('PostgresAccountRepository last-admin guard', () => {
     await expect(new PostgresAccountRepository(missing.pool).deleteAccount(userId)).resolves.toBe('not_found');
   });
 });
+
+describe('PostgresAccountRepository password change sessions', () => {
+  it('revokes other sessions in the same transaction and keeps the current session', async () => {
+    const { pool, queries } = makePool((text) => {
+      if (text.startsWith('UPDATE users')) return { rowCount: 1 };
+      return { rowCount: 1 };
+    });
+
+    await expect(new PostgresAccountRepository(pool).updatePassword(userId, 'new-hash', 'sid-current'))
+      .resolves.toBe(true);
+    expect(queries.some((text) => text.startsWith('UPDATE users'))).toBe(true);
+    expect(queries.some((text) => text.includes("DELETE FROM session WHERE sess->>'userId' = $1 AND sid <> $2")))
+      .toBe(true);
+  });
+
+  it('returns not found without revoking sessions when the user is missing', async () => {
+    const { pool, queries } = makePool((text) => {
+      if (text.startsWith('UPDATE users')) return { rowCount: 0 };
+      return { rowCount: 0 };
+    });
+
+    await expect(new PostgresAccountRepository(pool).updatePassword(userId, 'new-hash', 'sid-current'))
+      .resolves.toBe(false);
+    expect(queries.some((text) => text.includes('DELETE FROM session'))).toBe(false);
+  });
+});
