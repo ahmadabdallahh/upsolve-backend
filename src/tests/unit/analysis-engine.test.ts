@@ -90,6 +90,7 @@ describe('DeterministicAnalysisEngine', () => {
         solvedProblems: 1,
         recentAcceptanceRate: 1,
         earlierAcceptanceRate: null,
+        recentSubmissionCount: 1,
         trendDelta: null,
       },
       {
@@ -100,6 +101,7 @@ describe('DeterministicAnalysisEngine', () => {
         solvedProblems: 1,
         recentAcceptanceRate: 0.5,
         earlierAcceptanceRate: 0,
+        recentSubmissionCount: 2,
         trendDelta: 0.5,
       },
     ]);

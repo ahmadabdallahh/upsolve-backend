@@ -14,7 +14,7 @@ import { AnalysisSectionRunner, type AiInterpreterRun } from './analysis.section
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { applyAnalysisSelection } from './analysis.selection';
-import type { ProblemRecommender } from '../recommendations/problem-recommender';
+import type { ProblemRecommender, RecommendProblemsInput } from '../recommendations/problem-recommender';
 import type { RecommendedProblem } from '../recommendations/recommendation.selector';
 import { logger } from '../../utils/logger';
 
@@ -56,9 +56,13 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     interpreters?: AiInterpreterRun,
   ) {
     const calculated = await this.calculate(record.codeforcesUsername, record.selection, signal, events);
+    const recommendations = calculated.recommendations;
     const ai = await this.sections.run(calculated.deterministic, signal, events, onSection, interpreters);
+    const recommendedProblems = await recommendations;
     events.progress({ stage: 'validating_report', progress: 92, message: BASE_MESSAGES.validating });
-    const report = analysisReportV1Schema.parse(buildReport(record, calculated, ai, this.now()));
+    const report = analysisReportV1Schema.parse(
+      buildReport(record, calculated, ai, recommendedProblems, this.now()),
+    );
     return report;
   }
 
@@ -85,6 +89,7 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
       throw error;
     }
     if (signal.aborted) throw signal.reason;
+    const solvedProblemIdentities = collectAcceptedIdentities(submissions);
     if (selection) {
       const selected = applyAnalysisSelection(selection, submissions, ratingChanges);
       submissions = selected.submissions;
@@ -100,27 +105,41 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     events.progress({ stage: 'normalizing', progress: 15, message: BASE_MESSAGES.normalizing });
     events.progress({ stage: 'calculating_metrics', progress: 25, message: BASE_MESSAGES.calculating });
     const deterministic = this.engine.analyze({ profile, ratingChanges, submissions });
-    let recommendedProblems: RecommendedProblem[] = [];
-    if (this.recommender) {
-      try {
-        recommendedProblems = await this.recommender.recommend(
-          { profile, deterministic, submissions },
-          signal,
-        );
-      } catch (error) {
-        if (signal.aborted) throw signal.reason;
-        logger.warn('analysis.recommendations_unavailable', {
-          errorName: error instanceof Error ? error.name : undefined,
-          errorCode: error instanceof HttpError ? error.code : undefined,
-        });
-      }
-    }
+    const recommendations = this.startRecommendations(
+      { profile, deterministic, submissions, solvedProblemIdentities },
+      signal,
+    );
     return {
       deterministic,
       submissionsFetched: submissions.length,
       ratingChangesFetched: ratingChanges.length,
-      recommendedProblems,
+      recommendations,
     };
+  }
+
+  private startRecommendations(
+    input: RecommendProblemsInput,
+    signal: AbortSignal,
+  ): Promise<RecommendedProblem[]> {
+    if (!this.recommender) return Promise.resolve([]);
+
+    let request: Promise<RecommendedProblem[]>;
+    try {
+      request = this.recommender.recommend(input, signal);
+    } catch (error) {
+      request = Promise.reject(error);
+    }
+    const result = request.then(undefined, (error: unknown) => {
+      if (signal.aborted) throw signal.reason;
+      logger.warn('analysis.recommendations_unavailable', {
+        errorName: error instanceof Error ? error.name : undefined,
+        errorCode: error instanceof HttpError ? error.code : undefined,
+      });
+      return [];
+    });
+    // Mark the abort rejection handled in case AI sections fail before this is awaited.
+    void result.catch(() => undefined);
+    return result;
   }
 }
 
@@ -128,7 +147,17 @@ interface CalculatedAnalysis {
   deterministic: DeterministicAnalysis;
   submissionsFetched: number;
   ratingChangesFetched: number;
-  recommendedProblems: RecommendedProblem[];
+  recommendations: Promise<RecommendedProblem[]>;
+}
+
+function collectAcceptedIdentities(submissions: NormalizedSubmission[]): Set<string> {
+  const identities = new Set<string>();
+  for (const submission of submissions) {
+    if (submission.verdict === 'accepted' && submission.problemIdentity) {
+      identities.add(submission.problemIdentity);
+    }
+  }
+  return identities;
 }
 
 function buildReport(
@@ -140,6 +169,7 @@ function buildReport(
     model: string;
     promptVersion: '1.1.0';
   },
+  recommendedProblems: RecommendedProblem[],
   generatedAt: Date,
 ) {
   const { deterministic } = calculated;
@@ -160,7 +190,7 @@ function buildReport(
       ai: { provider: ai.provider, model: ai.model, promptVersion: ai.promptVersion },
     },
     ...deterministic,
-    recommendedProblems: calculated.recommendedProblems,
+    recommendedProblems,
     interpretations: ai.interpretations,
   };
 }

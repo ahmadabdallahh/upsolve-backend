@@ -102,6 +102,7 @@ export const topicStrengthEntrySchema = z.strictObject({
   solvedProblems: count,
   recentAcceptanceRate: ratio,
   earlierAcceptanceRate: ratio,
+  recentSubmissionCount: count,
   trendDelta: finite.min(-1).max(1).nullable(),
 });
 

@@ -1,8 +1,16 @@
 import type { NormalizedProblem, NormalizedProfile, NormalizedSubmission } from '../codeforces/normalizer';
 import type { DeterministicAnalysis } from '../analysis/engine/analysis.types';
+import {
+  buildReason,
+  buildTagStats,
+  compareText,
+  normalizeTag,
+  selectWeakTags,
+  type RatingBasis,
+} from './recommendation.reason';
 
 export const MAX_RECOMMENDED_PROBLEMS = 6;
-const MAX_REASON_LENGTH = 300;
+const MIN_CANDIDATES = 5;
 const MIN_RATING = 800;
 
 export interface RecommendedProblem {
@@ -21,177 +29,113 @@ export interface SelectRecommendedProblemsInput {
   deterministic: DeterministicAnalysis;
   submissions: NormalizedSubmission[];
   catalog: NormalizedProblem[];
+  solvedProblemIdentities?: Iterable<string>;
+}
+
+interface ScoredCandidate {
+  problem: NormalizedProblem;
+  overlap: number;
 }
 
 export function selectRecommendedProblems(
   input: SelectRecommendedProblemsInput,
 ): RecommendedProblem[] {
   const { profile, deterministic, submissions, catalog } = input;
-  const solved = new Set(
-    submissions
-      .filter((submission) => submission.verdict === 'accepted' && submission.problemIdentity)
-      .map((submission) => submission.problemIdentity!),
-  );
+  const solved = collectSolvedIdentities(submissions, input.solvedProblemIdentities);
   const weakTags = selectWeakTags(deterministic);
+  const weakTagSet = new Set(weakTags);
   const target = profile.rating ?? profile.maxRating ?? 1200;
-  const unsolved = catalog.filter((problem) => !solved.has(problem.identity));
+  const basis = ratingBasis(profile);
+  const scored = catalog
+    .filter((problem) => problem.rating !== null && !solved.has(problem.identity))
+    .map((problem) => ({ problem, overlap: overlapCount(problem.tags, weakTagSet) }));
 
-  let candidates = filterCandidates(unsolved, weakTags, max(MIN_RATING, target - 200), target + 300);
-  if (candidates.length < 5) {
-    candidates = filterCandidates(
-      unsolved,
-      weakTags,
-      max(MIN_RATING, target - 400),
-      target + 500,
-    );
-  }
-  if (candidates.length < 5 && weakTags.length > 0) {
-    candidates = filterCandidates(unsolved, weakTags, undefined, undefined);
+  const pool = new Map<string, ScoredCandidate>();
+  const addCandidates = (low?: number, high?: number, taggedOnly = false): void => {
+    for (const candidate of scored) {
+      const rating = candidate.problem.rating;
+      if (rating === null) continue;
+      if (taggedOnly && candidate.overlap === 0) continue;
+      if (low !== undefined && rating < low) continue;
+      if (high !== undefined && rating > high) continue;
+      if (!pool.has(candidate.problem.identity)) pool.set(candidate.problem.identity, candidate);
+    }
+  };
+
+  const baseLow = max(MIN_RATING, target - 200);
+  const baseHigh = target + 300;
+  const wideLow = max(MIN_RATING, target - 400);
+  const wideHigh = target + 500;
+  const requireTags = weakTagSet.size > 0;
+
+  addCandidates(baseLow, baseHigh, requireTags);
+  if (pool.size < MIN_CANDIDATES) addCandidates(wideLow, wideHigh, requireTags);
+  if (pool.size < MIN_CANDIDATES && requireTags) addCandidates(undefined, undefined, true);
+  if (pool.size < MIN_CANDIDATES) {
+    if (requireTags) {
+      addCandidates(baseLow, baseHigh);
+      if (pool.size < MIN_CANDIDATES) addCandidates(wideLow, wideHigh);
+    }
+    if (pool.size < MIN_CANDIDATES) addCandidates(undefined, undefined);
   }
 
   const stats = buildTagStats(deterministic);
-  const sorted = [...candidates].sort((a, b) => compareCandidates(a, b, weakTags, target));
-  const seen = new Set<string>();
-  const selected: RecommendedProblem[] = [];
-  for (const problem of sorted) {
-    if (seen.has(problem.identity)) continue;
-    seen.add(problem.identity);
-    selected.push({
+  return [...pool.values()]
+    .sort((left, right) => compareCandidates(left, right, target))
+    .slice(0, MAX_RECOMMENDED_PROBLEMS)
+    .map(({ problem }) => ({
       contestId: problem.contestId,
       problemIndex: problem.index,
       problemIdentity: problem.identity,
       title: problem.title,
       rating: problem.rating,
       tags: [...problem.tags],
-      reason: buildReason(problem, weakTags, stats, target),
+      reason: buildReason(problem, weakTags, stats, basis, target),
       url: `https://codeforces.com/problemset/problem/${problem.contestId}/${problem.index}`,
-    });
-    if (selected.length >= MAX_RECOMMENDED_PROBLEMS) break;
-  }
-  return selected;
+    }));
 }
 
-function selectWeakTags(deterministic: DeterministicAnalysis): string[] {
-  const fromWeaknesses = uniqueTags(deterministic.weaknesses.map((weakness) => weakness.tag));
-  if (fromWeaknesses.length > 0) return fromWeaknesses;
-  return [...deterministic.topicStatistics]
-    .filter((topic) => topic.uniqueProblemsAttempted >= 1)
-    .sort((a, b) => compareNullableRate(a.solveRate, b.solveRate) || compareText(a.tag, b.tag))
-    .slice(0, 3)
-    .map((topic) => normalizeTag(topic.tag))
-    .filter(Boolean);
-}
-
-function filterCandidates(
-  problems: NormalizedProblem[],
-  weakTags: string[],
-  low: number | undefined,
-  high: number | undefined,
-): NormalizedProblem[] {
-  return problems.filter((problem) => {
-    if (problem.rating === null) return false;
-    if (low !== undefined && problem.rating < low) return false;
-    if (high !== undefined && problem.rating > high) return false;
-    if (weakTags.length > 0
-      && !problem.tags.some((tag) => weakTags.includes(normalizeTag(tag)))) {
-      return false;
+function collectSolvedIdentities(
+  submissions: NormalizedSubmission[],
+  solvedProblemIdentities: Iterable<string> | undefined,
+): Set<string> {
+  const solved = new Set<string>(solvedProblemIdentities ?? []);
+  for (const submission of submissions) {
+    if (submission.verdict === 'accepted' && submission.problemIdentity) {
+      solved.add(submission.problemIdentity);
     }
-    return true;
-  });
+  }
+  return solved;
 }
 
-function compareCandidates(
-  a: NormalizedProblem,
-  b: NormalizedProblem,
-  weakTags: string[],
-  target: number,
-): number {
-  const overlapDiff = overlapCount(b, weakTags) - overlapCount(a, weakTags);
+function overlapCount(tags: string[], weakTagSet: Set<string>): number {
+  if (weakTagSet.size === 0) return 0;
+  let count = 0;
+  for (const tag of tags) {
+    if (weakTagSet.has(normalizeTag(tag))) count += 1;
+  }
+  return count;
+}
+
+function compareCandidates(a: ScoredCandidate, b: ScoredCandidate, target: number): number {
+  const overlapDiff = b.overlap - a.overlap;
   if (overlapDiff !== 0) return overlapDiff;
-  const distanceDiff = Math.abs((a.rating ?? 0) - target) - Math.abs((b.rating ?? 0) - target);
+  const distanceDiff = Math.abs((a.problem.rating ?? 0) - target)
+    - Math.abs((b.problem.rating ?? 0) - target);
   if (distanceDiff !== 0) return distanceDiff;
-  const solvedA = a.solvedCount ?? -1;
-  const solvedB = b.solvedCount ?? -1;
+  const solvedA = a.problem.solvedCount ?? -1;
+  const solvedB = b.problem.solvedCount ?? -1;
   if (solvedA !== solvedB) return solvedB - solvedA;
-  if (a.contestId !== b.contestId) return a.contestId - b.contestId;
-  return compareText(a.index, b.index);
+  if (a.problem.contestId !== b.problem.contestId) return a.problem.contestId - b.problem.contestId;
+  return compareText(a.problem.index, b.problem.index);
 }
 
-function overlapCount(problem: NormalizedProblem, weakTags: string[]): number {
-  return problem.tags.filter((tag) => weakTags.includes(normalizeTag(tag))).length;
+function ratingBasis(profile: NormalizedProfile): RatingBasis {
+  if (profile.rating !== null) return 'your current rating';
+  if (profile.maxRating !== null) return 'your max rating';
+  return 'a starting rating';
 }
 
-function buildTagStats(
-  deterministic: DeterministicAnalysis,
-): Map<string, { solveRate: number | null; attempted: number | null }> {
-  const stats = new Map<string, { solveRate: number | null; attempted: number | null }>();
-  for (const topic of deterministic.topicStatistics) {
-    const tag = normalizeTag(topic.tag);
-    if (!tag) continue;
-    stats.set(tag, {
-      solveRate: topic.solveRate,
-      attempted: topic.uniqueProblemsAttempted,
-    });
-  }
-  for (const weakness of deterministic.weaknesses) {
-    const tag = normalizeTag(weakness.tag);
-    if (!tag) continue;
-    const existing = stats.get(tag);
-    stats.set(tag, {
-      solveRate: existing?.solveRate ?? weakness.evidence.topicSolveRate,
-      attempted: existing?.attempted ?? weakness.evidence.attemptedProblems,
-    });
-  }
-  return stats;
-}
-
-function buildReason(
-  problem: NormalizedProblem,
-  weakTags: string[],
-  stats: Map<string, { solveRate: number | null; attempted: number | null }>,
-  target: number,
-): string {
-  const matched = weakTags.filter((tag) => problem.tags.some((problemTag) => normalizeTag(problemTag) === tag));
-  const ratingClause = `rating ${problem.rating} fits your current ${target}.`;
-  let reason: string;
-  if (matched.length === 0) {
-    reason = `Unsolved problem rated ${problem.rating} near your current rating.`;
-  } else {
-    const details = matched.map((tag) => describeTag(tag, stats.get(tag)));
-    const label = matched.length === 1 ? `Weak tag ${details[0]}` : `Weak tags ${details.join(', ')}`;
-    reason = `${label}; ${ratingClause}`;
-  }
-  return reason.length <= MAX_REASON_LENGTH ? reason : reason.slice(0, MAX_REASON_LENGTH);
-}
-
-function describeTag(
-  tag: string,
-  stat: { solveRate: number | null; attempted: number | null } | undefined,
-): string {
-  const parts: string[] = [];
-  if (stat?.solveRate !== null && stat?.solveRate !== undefined) {
-    parts.push(`${Math.round(stat.solveRate * 100)}% solve rate`);
-  }
-  if (stat?.attempted !== null && stat?.attempted !== undefined) {
-    parts.push(`${stat.attempted} ${stat.attempted === 1 ? 'problem' : 'problems'}`);
-  }
-  return parts.length === 0 ? `"${tag}"` : `"${tag}" (${parts.join(' over ')})`;
-}
-function uniqueTags(tags: string[]): string[] {
-  return [...new Set(tags.map(normalizeTag).filter(Boolean))];
-}
-function normalizeTag(tag: string): string {
-  return tag.trim().toLowerCase();
-}
-function compareNullableRate(a: number | null, b: number | null): number {
-  if (a === b) return 0;
-  if (a === null) return 1;
-  if (b === null) return -1;
-  return a - b;
-}
-function compareText(a: string, b: string): number {
-  return a === b ? 0 : a < b ? -1 : 1;
-}
 function max(a: number, b: number): number {
   return a > b ? a : b;
 }

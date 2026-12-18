@@ -43,7 +43,9 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Compare two analyses over time
 - [x] Filter history by status and handle
 - [x] Analysis time-window or contest-subset selection
-- [x] Handle `>50k` submissions without failing full analysis (5,000-row pages, 500,000 safety cap, 180-second shared load deadline)
+- [x] Handle `>50k` submissions without failing full analysis
+- [x] Topic strength map with strong/improving/weak states
+- [x] Deterministic recommended problems with reasons (Codeforces problemset cache) (5,000-row pages, 500,000 safety cap, 180-second shared load deadline)
 - [x] Bulk delete analyses
 - [x] Migration `011_analysis_selection.sql` (`analyses.selection` JSONB), selection in report `metadata.selection`, owner-only deterministic compare and atomic bulk delete docs/contracts
 

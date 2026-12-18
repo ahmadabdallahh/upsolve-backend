@@ -123,24 +123,32 @@ export function normalizeProblemset(input: unknown): NormalizedProblem[] {
   const problemset = codeforcesProblemsetSchema.parse(input);
   const statistics = new Map<string, number>();
   for (const statistic of problemset.problemStatistics ?? []) {
-    const key = `${statistic.contestId}:${statistic.index.trim()}`;
-    if (statistic.solvedCount !== undefined) statistics.set(key, statistic.solvedCount);
+    const index = statistic.index?.trim();
+    if (statistic.contestId === undefined || !index || statistic.solvedCount === undefined) continue;
+    statistics.set(`${statistic.contestId}:${index}`, statistic.solvedCount);
   }
 
-  return problemset.problems.map((problem) => {
-    const index = problem.index.trim();
+  const normalized: NormalizedProblem[] = [];
+  for (const problem of problemset.problems) {
     const contestId = problem.contestId;
+    const index = problem.index?.trim() ?? '';
+    const title = problem.name?.trim() ?? '';
+    if (contestId === undefined || !index || !title) continue;
     const identity = `${contestId}:${index}`;
-    return {
+    const rating = problem.rating !== undefined && problem.rating !== null && problem.rating > 0
+      ? problem.rating
+      : null;
+    normalized.push({
       contestId,
       index,
       identity,
-      title: problem.name.trim(),
-      rating: problem.rating ?? null,
+      title,
+      rating,
       tags: normalizeTags(problem.tags ?? []),
       solvedCount: statistics.get(identity) ?? null,
-    };
-  });
+    });
+  }
+  return normalized;
 }
 
 function normalizeOptionalText(value: string | null | undefined): string | null {
@@ -149,7 +157,9 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
 }
 
 function normalizeTags(tags: string[]): string[] {
-  return [...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort();
+  return [...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
+    .sort()
+    .slice(0, 20);
 }
 
 function normalizeVerdict(verdict: string | null | undefined): SubmissionVerdict {

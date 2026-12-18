@@ -1,5 +1,9 @@
 import type { z } from 'zod';
 import type { deterministicAnalysisFieldsSchema } from './deterministic-analysis.schema';
+import {
+  classifyTopicStrengthState,
+  compareTopicStrengthEntries,
+} from '../topic-strength';
 
 type DeterministicAnalysisFields = z.infer<typeof deterministicAnalysisFieldsSchema>;
 type Topic = DeterministicAnalysisFields['topicStatistics'][number];
@@ -28,7 +32,13 @@ export function validateDeterministicAnalysis(analysis: DeterministicAnalysisFie
     ['consistencyMetrics', 'activeDayRatio'], 'Active day ratio is inconsistent.');
   validateWindow(analysis.analysisWindow, context);
   validateTopicRates(analysis.topicStatistics, context);
-  validateTopicStrengthMap(analysis.topicStrengthMap, analysis.topicStatistics, context);
+  validateTopicStrengthMap(
+    analysis.topicStrengthMap,
+    analysis.topicStatistics,
+    analysis.strengths,
+    analysis.weaknesses,
+    context,
+  );
   validateDifficultyRates(analysis.difficultyStatistics, context);
   validateLanguageRates(analysis.languageStatistics, context);
   validateRatingChanges(analysis.ratingProgression, context);
@@ -74,10 +84,14 @@ function validateTopicRates(topics: Topic[], context: z.RefinementCtx): void {
 function validateTopicStrengthMap(
   entries: TopicStrengthEntry[] | undefined,
   topics: Topic[],
+  strengths: EvidenceSignal[],
+  weaknesses: EvidenceSignal[],
   context: z.RefinementCtx,
 ): void {
   if (!entries) return;
   const topicByTag = new Map(topics.map((topic) => [topic.tag, topic]));
+  const strengthTags = new Set(strengths.map(({ tag }) => tag));
+  const weaknessTags = new Set(weaknesses.map(({ tag }) => tag));
   const seen = new Set<string>();
   for (const [index, entry] of entries.entries()) {
     const path = ['topicStrengthMap', index];
@@ -85,23 +99,40 @@ function validateTopicStrengthMap(
     seen.add(entry.tag);
     const topic = topicByTag.get(entry.tag);
     assert(context, topic !== undefined, [...path, 'tag'], 'Topic strength tag must exist in topic statistics.');
-    assert(context, entry.solvedProblems <= entry.attemptedProblems,
-      path, 'Solved problems cannot exceed attempted problems.');
-    assert(context, sameRatio(entry.solvedProblems, entry.attemptedProblems, entry.solveRate),
-      [...path, 'solveRate'], 'Topic strength solve rate is inconsistent.');
-    if (topic) {
-      assert(context, entry.attemptedProblems === topic.uniqueProblemsAttempted
-        && entry.solvedProblems === topic.uniqueProblemsSolved,
-      path, 'Topic strength problem counts must match topic statistics.');
+    validateTopicStrengthEntry(entry, topic, path, context);
+    const expectedState = classifyTopicStrengthState(entry.tag, strengthTags, weaknessTags, entry);
+    assert(context, entry.state === expectedState, [...path, 'state'], 'Topic strength state does not match its rules.');
+    if (index > 0) {
+      assert(context, compareTopicStrengthEntries(entries[index - 1]!, entry) < 0,
+        path, 'Topic strength entries must be sorted by state then tag.');
     }
-    const expectedDelta = entry.recentAcceptanceRate !== null && entry.earlierAcceptanceRate !== null
-      ? entry.recentAcceptanceRate - entry.earlierAcceptanceRate
-      : null;
-    assert(context, expectedDelta === null
-      ? entry.trendDelta === null
-      : entry.trendDelta !== null && Math.abs(expectedDelta - entry.trendDelta) < 1e-12,
-    [...path, 'trendDelta'], 'Topic strength trend delta is inconsistent.');
   }
+  assert(context, entries.length === topics.length && topics.every(({ tag }) => seen.has(tag)),
+    ['topicStrengthMap'], 'Topic strength map must contain exactly one entry per topic.');
+}
+
+function validateTopicStrengthEntry(
+  entry: TopicStrengthEntry,
+  topic: Topic | undefined,
+  path: (string | number)[],
+  context: z.RefinementCtx,
+): void {
+  assert(context, entry.solvedProblems <= entry.attemptedProblems,
+    path, 'Solved problems cannot exceed attempted problems.');
+  assert(context, sameRatio(entry.solvedProblems, entry.attemptedProblems, entry.solveRate),
+    [...path, 'solveRate'], 'Topic strength solve rate is inconsistent.');
+  if (topic) {
+    assert(context, entry.attemptedProblems === topic.uniqueProblemsAttempted
+      && entry.solvedProblems === topic.uniqueProblemsSolved,
+    path, 'Topic strength problem counts must match topic statistics.');
+  }
+  const expectedDelta = entry.recentAcceptanceRate !== null && entry.earlierAcceptanceRate !== null
+    ? entry.recentAcceptanceRate - entry.earlierAcceptanceRate
+    : null;
+  assert(context, expectedDelta === null
+    ? entry.trendDelta === null
+    : entry.trendDelta !== null && Math.abs(expectedDelta - entry.trendDelta) < 1e-12,
+  [...path, 'trendDelta'], 'Topic strength trend delta is inconsistent.');
 }
 
 function validateDifficultyRates(difficulties: Difficulty[], context: z.RefinementCtx): void {

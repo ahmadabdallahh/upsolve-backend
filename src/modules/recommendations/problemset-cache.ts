@@ -3,34 +3,38 @@ import type { NormalizedProblem } from '../codeforces/normalizer';
 
 export const PROBLEMSET_CACHE_TTL_MS = 24 * 60 * 60_000;
 export const PROBLEMSET_CACHE_TIMEOUT_MS = 30_000;
+export const PROBLEMSET_CACHE_FAILURE_BACKOFF_MS = 60_000;
 
 interface CacheEntry {
   value: NormalizedProblem[];
   expiresAt: number;
 }
 
-interface PendingLoad {
-  controller: AbortController;
-  timer: NodeJS.Timeout;
-  promise: Promise<NormalizedProblem[]>;
+interface FailureEntry {
+  error: unknown;
+  until: number;
 }
 
 export interface ProblemsetCacheOptions {
   ttlMs?: number;
   timeoutMs?: number;
+  failureBackoffMs?: number;
   now?: () => number;
 }
 
 export class ProblemsetCache {
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
+  private readonly failureBackoffMs: number;
   private readonly now: () => number;
   private entry: CacheEntry | undefined;
-  private pending: PendingLoad | undefined;
+  private pending: Promise<NormalizedProblem[]> | undefined;
+  private failure: FailureEntry | undefined;
 
   constructor(options: ProblemsetCacheOptions = {}) {
     this.ttlMs = options.ttlMs ?? PROBLEMSET_CACHE_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? PROBLEMSET_CACHE_TIMEOUT_MS;
+    this.failureBackoffMs = options.failureBackoffMs ?? PROBLEMSET_CACHE_FAILURE_BACKOFF_MS;
     this.now = options.now ?? Date.now;
   }
 
@@ -41,8 +45,10 @@ export class ProblemsetCache {
     if (signal.aborted) return Promise.reject(abortReason(signal));
     const cached = this.getFresh();
     if (cached) return Promise.resolve(copyProblems(cached));
-    if (!this.pending) this.startLoad(loader);
-    const shared = this.pending!.promise;
+    const failure = this.getFailure();
+    if (failure) return Promise.reject(failure.error);
+    const shared = this.pending ?? this.startLoad(loader);
+    this.pending = shared;
     return raceWithAbort(shared, signal).then(copyProblems);
   }
 
@@ -55,7 +61,16 @@ export class ProblemsetCache {
     return this.entry.value;
   }
 
-  private startLoad(loader: (signal: AbortSignal) => Promise<NormalizedProblem[]>): void {
+  private getFailure(): FailureEntry | undefined {
+    if (!this.failure) return undefined;
+    if (this.failure.until <= this.now()) {
+      this.failure = undefined;
+      return undefined;
+    }
+    return this.failure;
+  }
+
+  private startLoad(loader: (signal: AbortSignal) => Promise<NormalizedProblem[]>): Promise<NormalizedProblem[]> {
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -74,22 +89,24 @@ export class ProblemsetCache {
       loaded = Promise.reject(error);
     }
 
-    const pending = { controller, timer: timer!, promise: undefined! } as PendingLoad;
-    pending.promise = Promise.race([loaded, timeout])
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) throw timeoutError();
-        throw error;
-      })
+    return Promise.race([loaded, timeout])
       .then((problems) => {
-        const value = copyProblems(problems);
-        this.entry = { value, expiresAt: this.now() + this.ttlMs };
-        return value;
+        // Cache takes ownership of the loader result; every caller gets its own copy.
+        this.entry = { value: problems, expiresAt: this.now() + this.ttlMs };
+        this.failure = undefined;
+        return problems;
+      })
+      .catch((error: unknown) => {
+        const failure = controller.signal.aborted ? timeoutError() : error;
+        this.failure = this.failureBackoffMs > 0
+          ? { error: failure, until: this.now() + this.failureBackoffMs }
+          : undefined;
+        throw failure;
       })
       .finally(() => {
-        clearTimeout(pending.timer);
-        if (this.pending === pending) this.pending = undefined;
+        if (timer !== undefined) clearTimeout(timer);
+        this.pending = undefined;
       });
-    this.pending = pending;
   }
 }
 

@@ -41,7 +41,7 @@ export class DeterministicAnalysisEngine {
       weaknesses: signals.weaknesses,
     };
     const parsed = deterministicAnalysisSchema.parse(report);
-    return { ...parsed, topicStrengthMap };
+    return parsed;
   }
 }
 

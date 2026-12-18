@@ -1,4 +1,8 @@
-import { ProblemsetCache, PROBLEMSET_CACHE_TTL_MS } from '../../modules/recommendations/problemset-cache';
+import {
+  ProblemsetCache,
+  PROBLEMSET_CACHE_FAILURE_BACKOFF_MS,
+  PROBLEMSET_CACHE_TTL_MS,
+} from '../../modules/recommendations/problemset-cache';
 import type { NormalizedProblem } from '../../modules/codeforces/normalizer';
 
 function problem(identity: string): NormalizedProblem {
@@ -64,11 +68,11 @@ describe('ProblemsetCache', () => {
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it('does not cache failures and retries on the next load', async () => {
+  it('retries after failures when backoff is disabled', async () => {
     const loader = jest.fn()
       .mockRejectedValueOnce(new Error('upstream failed'))
       .mockResolvedValueOnce([problem('1:A')]);
-    const cache = new ProblemsetCache();
+    const cache = new ProblemsetCache({ failureBackoffMs: 0 });
     const signal = new AbortController().signal;
 
     await expect(cache.load(loader, signal)).rejects.toThrow('upstream failed');
@@ -76,18 +80,46 @@ describe('ProblemsetCache', () => {
     expect(loader).toHaveBeenCalledTimes(2);
   });
 
-  it('times out the shared load with CODEFORCES_TIMEOUT and does not cache it', async () => {
+  it('rejects quickly with the cached failure during backoff and retries after cooldown', async () => {
+    let now = 1_000;
+    const cache = new ProblemsetCache({ now: () => now, failureBackoffMs: 5_000 });
+    const loader = jest.fn()
+      .mockRejectedValueOnce(new Error('upstream failed'))
+      .mockResolvedValueOnce([problem('1:A')]);
+    const signal = new AbortController().signal;
+
+    expect(PROBLEMSET_CACHE_FAILURE_BACKOFF_MS).toBe(60_000);
+    await expect(cache.load(loader, signal)).rejects.toThrow('upstream failed');
+    now += 4_999;
+    await expect(cache.load(loader, signal)).rejects.toThrow('upstream failed');
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    await expect(cache.load(loader, signal)).resolves.toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('times out the shared load with CODEFORCES_TIMEOUT and caches the failure during backoff', async () => {
+    let now = 1_000;
     const loader = jest.fn()
       .mockImplementationOnce(() => new Promise<NormalizedProblem[]>(() => undefined))
       .mockResolvedValueOnce([problem('1:A')]);
-    const cache = new ProblemsetCache({ timeoutMs: 10 });
+    const cache = new ProblemsetCache({ timeoutMs: 10, now: () => now, failureBackoffMs: 5_000 });
     const signal = new AbortController().signal;
 
     await expect(cache.load(loader, signal)).rejects.toMatchObject({
       status: 504,
       code: 'CODEFORCES_TIMEOUT',
     });
+    await expect(cache.load(loader, signal)).rejects.toMatchObject({
+      status: 504,
+      code: 'CODEFORCES_TIMEOUT',
+    });
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    now += 5_000;
     await expect(cache.load(loader, signal)).resolves.toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(2);
   });
 
   it('isolates caller aborts from the shared loader', async () => {

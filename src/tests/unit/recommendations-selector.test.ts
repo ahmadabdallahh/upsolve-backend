@@ -1,4 +1,7 @@
-import { selectRecommendedProblems } from '../../modules/recommendations/recommendation.selector';
+import {
+  MAX_RECOMMENDED_PROBLEMS,
+  selectRecommendedProblems,
+} from '../../modules/recommendations/recommendation.selector';
 import type { RecommendedProblem } from '../../modules/recommendations/recommendation.selector';
 import type { DeterministicAnalysis } from '../../modules/analysis/engine/analysis.types';
 import type {
@@ -94,6 +97,7 @@ function select(
     weaknesses?: DeterministicAnalysis['weaknesses'];
     topicStatistics?: DeterministicAnalysis['topicStatistics'];
     submissions?: NormalizedSubmission[];
+    solvedProblemIdentities?: Iterable<string>;
     profile?: NormalizedProfile;
   } = {},
 ): RecommendedProblem[] {
@@ -104,6 +108,7 @@ function select(
       topicStatistics: options.topicStatistics ?? [],
     }),
     submissions: options.submissions ?? [],
+    solvedProblemIdentities: options.solvedProblemIdentities,
     catalog,
   });
 }
@@ -146,9 +151,24 @@ describe('selectRecommendedProblems', () => {
       title: 'Problem 1:B',
       rating: 1500,
       tags: ['dp'],
-      reason: 'Weak tag "dp" (33% solve rate over 6 problems); rating 1500 fits your current 1500.',
+      reason: 'Weak tag "dp" (33% solve rate over 6 problems); rating 1500 fits your current rating (1500).',
       url: 'https://codeforces.com/problemset/problem/1/B',
     });
+    expect(MAX_RECOMMENDED_PROBLEMS).toBe(6);
+  });
+
+  it('excludes identities solved outside the selected submissions', () => {
+    const result = select([
+      problem({ identity: '1:A' }),
+      problem({ identity: '1:B' }),
+      problem({ identity: '1:C' }),
+    ], {
+      weaknesses: [weakDp],
+      submissions: [accepted('1:B')],
+      solvedProblemIdentities: new Set(['1:A']),
+    });
+
+    expect(result.map((item) => item.problemIdentity)).toEqual(['1:C']);
   });
 
   it('ranks deterministically by overlap, distance, solvedCount, contestId and index', () => {
@@ -191,15 +211,21 @@ describe('selectRecommendedProblems', () => {
       problem({ identity: '1:B', rating: 3000 }),
     ], { weaknesses: [{ ...weakDp, tag: 'dp' }] });
     expect(fellBack.map((item) => item.problemIdentity)).toEqual(['1:A', '1:B']);
-
-    const stillTagged = select([
-      problem({ identity: '1:A', rating: 1900 }),
-      problem({ identity: '2:A', rating: 1900, tags: ['math'] }),
-    ], { weaknesses: [weakDp] });
-    expect(stillTagged.map((item) => item.problemIdentity)).toEqual(['1:A']);
   });
 
-  it('falls back to lowest topic solveRate tags when weaknesses are empty', () => {
+  it('relaxes the tag filter when weak-tag candidates are fewer than five', () => {
+    const result = select([
+      problem({ identity: '1:A', rating: 1900 }),
+      problem({ identity: '2:A', rating: 1900, tags: ['math'] }),
+      problem({ identity: '3:A', rating: 3000, tags: ['math'] }),
+    ], { weaknesses: [weakDp] });
+
+    expect(result.map((item) => item.problemIdentity)).toEqual(['1:A', '2:A', '3:A']);
+    expect(result[0]?.reason).toContain('Weak tag "dp"');
+    expect(result[1]?.reason).toBe('Unsolved problem rated 1900 near your current rating (1500).');
+  });
+
+  it('falls back to lowest topic solveRate tags with at least two attempts when weaknesses are empty', () => {
     const result = select([
       problem({ identity: '1:A', tags: ['alpha'], rating: 1500 }),
       problem({ identity: '1:B', tags: ['beta'], rating: 1500 }),
@@ -209,20 +235,49 @@ describe('selectRecommendedProblems', () => {
         { ...dpTopic, tag: 'beta', solveRate: 0.8 },
         { ...dpTopic, tag: 'alpha', solveRate: 0.2 },
         { ...dpTopic, tag: 'unattempted', solveRate: 0, uniqueProblemsAttempted: 0 },
+        { ...dpTopic, tag: 'noise', solveRate: 0, uniqueProblemsAttempted: 1 },
       ],
     });
 
-    expect(result.map((item) => item.problemIdentity)).toEqual(['1:A', '1:B']);
+    expect(result.map((item) => item.problemIdentity)).toEqual(['1:A', '1:B', '1:C']);
     expect(result[0]?.reason).toContain('Weak tag "alpha" (20% solve rate over 6 problems)');
   });
 
-  it('uses rating-band candidates with no tag requirement when weak tags are empty', () => {
+  it('orders weak tag fallback by rate then tag and caps at three tags', () => {
+    const result = select([
+      problem({ identity: '1:A', tags: ['gamma', 'alpha', 'zeta', 'beta'], rating: 1500 }),
+    ], {
+      topicStatistics: [
+        { ...dpTopic, tag: 'gamma', solveRate: 0.2, uniqueProblemsAttempted: 2 },
+        { ...dpTopic, tag: 'beta', solveRate: 0.2, uniqueProblemsAttempted: 2 },
+        { ...dpTopic, tag: 'alpha', solveRate: 0.1, uniqueProblemsAttempted: 2 },
+        { ...dpTopic, tag: 'zeta', solveRate: 0.3, uniqueProblemsAttempted: 2 },
+      ],
+    });
+
+    expect(result[0]?.reason).toContain('Weak tags "alpha"');
+    expect(result[0]?.reason).toContain('"beta"');
+    expect(result[0]?.reason).toContain('"gamma"');
+    expect(result[0]?.reason).not.toContain('"zeta"');
+  });
+
+  it('ignores single-attempt topics in the weak tag fallback', () => {
+    const result = select([
+      problem({ identity: '1:A', tags: ['noise'], rating: 1500 }),
+    ], {
+      topicStatistics: [{ ...dpTopic, tag: 'noise', solveRate: 0, uniqueProblemsAttempted: 1 }],
+    });
+
+    expect(result[0]?.reason).toBe('Unsolved problem rated 1500 near your current rating (1500).');
+  });
+
+  it('uses rating-band candidates first then falls back to all ratings when weak tags are empty', () => {
     const result = select([
       problem({ identity: '1:A', rating: 1500, tags: ['math'] }),
       problem({ identity: '2:A', rating: 3000, tags: ['math'] }),
     ]);
-    expect(result.map((item) => item.problemIdentity)).toEqual(['1:A']);
-    expect(result[0]?.reason).toBe('Unsolved problem rated 1500 near your current rating.');
+    expect(result.map((item) => item.problemIdentity)).toEqual(['1:A', '2:A']);
+    expect(result[0]?.reason).toBe('Unsolved problem rated 1500 near your current rating (1500).');
   });
 
   it('returns at most six unique identities and handles empty candidates', () => {
@@ -238,19 +293,54 @@ describe('selectRecommendedProblems', () => {
     expect(select([], { weaknesses: [weakDp] })).toEqual([]);
   });
 
-  it('defaults target rating to maxRating then 1200', () => {
+  it('preserves the rating clause when truncating long tag evidence', () => {
+    const weaknesses = Array.from({ length: 12 }, (_, index) => ({
+      ...weakDp,
+      tag: `weak-tag-${String(index).padStart(2, '0')}`,
+    }));
+    const result = select([
+      problem({
+        identity: '1:A',
+        tags: weaknesses.map((weakness) => weakness.tag),
+        rating: 1500,
+      }),
+    ], { weaknesses });
+
+    const reason = result[0]?.reason ?? '';
+    expect(reason.length).toBeLessThanOrEqual(300);
+    expect(reason.startsWith('Weak tags ')).toBe(true);
+    expect(reason.endsWith('rating 1500 fits your current rating (1500).')).toBe(true);
+  });
+
+  it('picks the rating basis for current, max and starting ratings', () => {
+    const currentResult = select(
+      [problem({ identity: '1:A', rating: 1500, tags: ['dp'] })],
+      { weaknesses: [weakDp] },
+    );
+    expect(currentResult[0]?.reason).toContain('rating 1500 fits your current rating (1500).');
+
     const maxOnly = { ...profile, rating: null, maxRating: 1800 };
     const maxResult = select(
       [problem({ identity: '1:A', rating: 1900, tags: ['dp'] })],
       { profile: maxOnly, weaknesses: [weakDp] },
     );
-    expect(maxResult[0]?.reason).toContain('fits your current 1800');
+    expect(maxResult[0]?.reason).toContain('rating 1900 fits your max rating (1800).');
+    const maxNoMatch = select(
+      [problem({ identity: '1:A', rating: 1900, tags: ['math'] })],
+      { profile: maxOnly },
+    );
+    expect(maxNoMatch[0]?.reason).toBe('Unsolved problem rated 1900 near your max rating (1800).');
 
     const none = { ...profile, rating: null, maxRating: null };
     const defaultResult = select(
       [problem({ identity: '1:A', rating: 1200, tags: ['dp'] })],
       { profile: none, weaknesses: [weakDp] },
     );
-    expect(defaultResult[0]?.reason).toContain('fits your current 1200');
+    expect(defaultResult[0]?.reason).toContain('rating 1200 fits a starting rating (1200).');
+    const defaultNoMatch = select(
+      [problem({ identity: '1:A', rating: 1200, tags: ['math'] })],
+      { profile: none },
+    );
+    expect(defaultNoMatch[0]?.reason).toBe('Unsolved problem rated 1200 near a starting rating (1200).');
   });
 });

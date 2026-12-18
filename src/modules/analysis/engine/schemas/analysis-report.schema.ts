@@ -37,7 +37,7 @@ const recommendedProblemSchema = z.strictObject({
   title: z.string().trim().min(1),
   rating: z.number().safe().int().positive().nullable(),
   tags: z.array(z.string().trim().min(1)).max(20),
-  reason: z.string().trim().min(1).max(400),
+  reason: z.string().trim().min(1).max(300),
   url: z.string().url(),
 });
 
@@ -45,7 +45,7 @@ const analysisReportFieldsSchema = z.strictObject({
   schemaVersion: z.literal('1.0.0'),
   metadata: metadataSchema,
   ...deterministicAnalysisFieldsSchema.shape,
-  recommendedProblems: z.array(recommendedProblemSchema).max(10).optional(),
+  recommendedProblems: z.array(recommendedProblemSchema).max(6).optional(),
   interpretations: z.strictObject({
     performance: outputSchemas.performance,
     topics: outputSchemas.topics,

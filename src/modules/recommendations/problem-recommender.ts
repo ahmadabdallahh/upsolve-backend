@@ -14,6 +14,7 @@ export interface RecommendProblemsInput {
   profile: NormalizedProfile;
   deterministic: DeterministicAnalysis;
   submissions: NormalizedSubmission[];
+  solvedProblemIdentities?: Iterable<string>;
 }
 
 export interface ProblemRecommender {

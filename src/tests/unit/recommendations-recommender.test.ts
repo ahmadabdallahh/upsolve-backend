@@ -83,10 +83,37 @@ describe('CodeforcesProblemRecommender', () => {
       title: 'Warmup',
       rating: 1200,
       tags: ['math'],
-      reason: 'Unsolved problem rated 1200 near your current rating.',
+      reason: 'Unsolved problem rated 1200 near your current rating (1200).',
       url: 'https://codeforces.com/problemset/problem/1/A',
     }]);
     expect(second).toEqual(first);
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('excludes scoped identities solved outside the selected submissions', async () => {
+    const cache = new ProblemsetCache();
+    const loader = jest.fn().mockResolvedValue([
+      ...catalog,
+      {
+        contestId: 2,
+        index: 'B',
+        identity: '2:B',
+        title: 'Second',
+        rating: 1200,
+        tags: ['math'],
+        solvedCount: 5,
+      },
+    ]);
+    const recommender = new CodeforcesProblemRecommender(cache, loader);
+    const signal = new AbortController().signal;
+
+    const result = await recommender.recommend({
+      profile,
+      deterministic,
+      submissions: [],
+      solvedProblemIdentities: new Set(['1:A']),
+    }, signal);
+
+    expect(result.map((item) => item.problemIdentity)).toEqual(['2:B']);
   });
 });

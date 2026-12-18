@@ -6,7 +6,7 @@ import type { CodeforcesRequestGate } from '../../modules/codeforces/request-gat
 const noWaitGate: CodeforcesRequestGate = { wait: async () => undefined };
 
 describe('Codeforces problemset schema and normalization', () => {
-  it('validates required problem fields and tolerates extra fields', () => {
+  it('tolerates optional problem fields and rejects invalid contest ids', () => {
     const parsed = codeforcesProblemsetSchema.parse({
       problems: [{
         contestId: 1,
@@ -21,11 +21,51 @@ describe('Codeforces problemset schema and normalization', () => {
     });
     expect(parsed.problems).toHaveLength(1);
     expect(codeforcesProblemsetSchema.safeParse({
+      problems: [{}],
+    }).success).toBe(true);
+    expect(codeforcesProblemsetSchema.safeParse({
       problems: [{ contestId: 0, index: 'A', name: 'Title' }],
     }).success).toBe(false);
-    expect(codeforcesProblemsetSchema.safeParse({
-      problems: [{ contestId: 1, name: 'Title' }],
-    }).success).toBe(false);
+  });
+
+  it('filters malformed problems, caps tags at 20 and keeps nullable ratings', () => {
+    const tags = Array.from({ length: 25 }, (_, index) => `T${String(index + 1).padStart(2, '0')}`);
+    tags.push('t01', 't02');
+    const problems = normalizeProblemset({
+      problems: [
+        { contestId: 1, index: ' A ', name: ' First ', tags },
+        { contestId: 1, index: '   ', name: 'Blank index' },
+        { contestId: 1, index: 'B', name: '  ' },
+        { index: 'C', name: 'Missing contest' },
+        { contestId: 2, name: 'Missing index' },
+        { contestId: 2, index: 'D', name: 'Zero rating', rating: 0 },
+      ],
+      problemStatistics: [
+        { contestId: 1, index: 'A', solvedCount: 7 },
+        { index: 'A', solvedCount: 9 },
+      ],
+    });
+
+    expect(problems).toEqual([
+      {
+        contestId: 1,
+        index: 'A',
+        identity: '1:A',
+        title: 'First',
+        rating: null,
+        tags: Array.from({ length: 20 }, (_, index) => `t${String(index + 1).padStart(2, '0')}`),
+        solvedCount: 7,
+      },
+      {
+        contestId: 2,
+        index: 'D',
+        identity: '2:D',
+        title: 'Zero rating',
+        rating: null,
+        tags: [],
+        solvedCount: null,
+      },
+    ]);
   });
 
   it('merges statistics by identity and normalizes tags, titles and indexes', () => {

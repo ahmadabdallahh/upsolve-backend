@@ -91,6 +91,7 @@ export interface TopicStrengthEntry {
   solvedProblems: number;
   recentAcceptanceRate: number | null;
   earlierAcceptanceRate: number | null;
+  recentSubmissionCount: number;
   trendDelta: number | null;
 }
 
