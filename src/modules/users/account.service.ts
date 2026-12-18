@@ -85,6 +85,7 @@ export class AccountService {
     input: { currentPassword?: string; newPassword: string },
     proof: ReauthProof,
     context?: AuditContext,
+    currentSessionId?: string,
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
@@ -94,7 +95,7 @@ export class AccountService {
       'Sign in with Google again before setting a password.',
     );
     const passwordHash = await this.passwords.hash(input.newPassword, this.config.bcryptRounds);
-    if (!await this.repository.updatePassword(userId, passwordHash)) throw new NotFoundError();
+    if (!await this.repository.updatePassword(userId, passwordHash, currentSessionId)) throw new NotFoundError();
     await this.audit?.record(userId, 'password_changed', context);
   }
 

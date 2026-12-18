@@ -89,7 +89,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
     return withDatabaseError('auth_account_reactivate', async () => {
       const result = await this.pool.query(
         `UPDATE users
-         SET deactivated_at = NULL, updated_at = now()
+         SET deactivated_at = NULL, deactivated_by_admin = false, updated_at = now()
          WHERE id = $1 AND deactivated_at IS NOT NULL`,
         [userId],
       );

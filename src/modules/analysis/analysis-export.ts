@@ -7,7 +7,8 @@ function percent(value: number | null): string {
 function csvCell(value: string | number | boolean | null): string {
   if (value === null) return '';
   const text = String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function formatReportMarkdown(report: AnalysisReportV1): string {

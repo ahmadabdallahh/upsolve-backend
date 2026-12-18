@@ -85,4 +85,15 @@ describe('analysis exports', () => {
     expect(csv).toContain('profile,tourist,rating,1500');
     expect(csv).toContain('topic,dp,solveRate,0.5');
   });
+
+  it('prefixes formula-leading csv cells with a quote', () => {
+    const injected = {
+      ...report,
+      profile: { ...report.profile, handle: '-tourist' },
+      topicStatistics: [{ ...report.topicStatistics[0], tag: '=1+1' }],
+    } as unknown as AnalysisReportV1;
+    const csv = formatReportCsv(injected);
+    expect(csv).toContain("profile,'-tourist,rating,1500");
+    expect(csv).toContain("topic,'=1+1,attemptedProblems,2");
+  });
 });
