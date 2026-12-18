@@ -5,6 +5,7 @@ import {
   parseStoredReport,
   toAnalysisView,
   toHistoryItem,
+  type AnalysisExportFormat,
   type AnalysisExportResult,
   type AnalysisVisualizations,
 } from '../analysis/analysis-report-access';
@@ -253,7 +254,7 @@ export class AdminService {
 
   async exportAnalysis(
     analysisId: string,
-    format: 'markdown' | 'csv',
+    format: AnalysisExportFormat,
   ): Promise<AnalysisExportResult> {
     const analysis = await this.requireAnalysis(analysisId);
     if (analysis.status !== 'completed') throw notCompleted();

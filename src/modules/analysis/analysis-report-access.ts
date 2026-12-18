@@ -1,5 +1,6 @@
 import { AnalysisError } from '../../utils/application-error';
 import { formatReportCsv, formatReportMarkdown } from './analysis-export';
+import { formatReportPdf } from './analysis-pdf';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import type { AnalysisHistoryEntry, AnalysisRecord, AnalysisStatus } from './analysis.types';
@@ -20,10 +21,12 @@ export type AnalysisView = AnalysisHistoryItem & {
   fullContent: AnalysisReportV1 | null;
 };
 
+export type AnalysisExportFormat = 'markdown' | 'csv' | 'pdf';
+
 export interface AnalysisExportResult {
   contentType: string;
   filename: string;
-  body: string;
+  body: string | Buffer;
 }
 
 export interface AnalysisVisualizations {
@@ -41,7 +44,7 @@ export function parseStoredReport(content: unknown): AnalysisReportV1 {
 
 export function buildAnalysisExport(
   analysisId: string,
-  format: 'markdown' | 'csv',
+  format: AnalysisExportFormat,
   report: AnalysisReportV1,
 ): AnalysisExportResult {
   if (format === 'markdown') {
@@ -49,6 +52,13 @@ export function buildAnalysisExport(
       contentType: 'text/markdown; charset=utf-8',
       filename: `analysis-${analysisId}.md`,
       body: formatReportMarkdown(report),
+    };
+  }
+  if (format === 'pdf') {
+    return {
+      contentType: 'application/pdf',
+      filename: `analysis-${analysisId}.pdf`,
+      body: formatReportPdf(report),
     };
   }
   return {

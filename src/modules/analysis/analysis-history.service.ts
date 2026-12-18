@@ -14,6 +14,7 @@ import {
   toHistoryItem,
 } from './analysis-report-access';
 import type {
+  AnalysisExportFormat,
   AnalysisExportResult,
   AnalysisHistoryItem,
   AnalysisListOptions,
@@ -118,7 +119,7 @@ export class AnalysisHistoryService {
   async export(
     userId: string,
     analysisId: string,
-    format: 'markdown' | 'csv',
+    format: AnalysisExportFormat,
   ): Promise<AnalysisExportResult> {
     const analysis = await this.findOwned(userId, analysisId);
     if (analysis.status !== 'completed') {
