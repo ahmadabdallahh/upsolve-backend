@@ -1,8 +1,7 @@
 import 'dotenv/config';
-import { readdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { Pool } from 'pg';
 import { z } from 'zod';
+import { readMigrations } from './migration-files';
 import { applyMigrations } from './migration-runner';
 
 const databaseUrlSchema = z.string().url().refine((value) => {
@@ -16,7 +15,7 @@ async function main(): Promise<void> {
 
   const pool = new Pool({ connectionString: parsedUrl.data });
   try {
-    const migrations = await readMigrations(resolve(process.cwd(), 'src/database/migrations'));
+    const migrations = await readMigrations();
     const applied = await applyMigrations(pool, migrations);
     console.log(applied.length
       ? `Applied migrations: ${applied.join(', ')}`
@@ -24,17 +23,6 @@ async function main(): Promise<void> {
   } finally {
     await pool.end();
   }
-}
-
-async function readMigrations(directory: string) {
-  const files = (await readdir(directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
-    .map((entry) => entry.name)
-    .sort();
-  return Promise.all(files.map(async (name) => ({
-    name,
-    sql: await readFile(resolve(directory, name), 'utf8'),
-  })));
 }
 
 void main().catch((error: unknown) => {
