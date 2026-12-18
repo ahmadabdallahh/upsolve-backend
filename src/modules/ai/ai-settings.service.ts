@@ -38,22 +38,34 @@ function invalidBaseUrl(message = 'The custom base URL must be an http(s) URL wi
   return new HttpError(422, 'AI_BASE_URL_INVALID', message);
 }
 
-function isPrivateIp(address: string): boolean {
+export function isPrivateIp(address: string): boolean {
   const ip = address.toLowerCase().replace(/^\[|\]$/g, '');
   if (ip.includes(':')) {
     if (ip === '::1' || ip === '::') return true;
-    if (ip.startsWith('fe80') || ip.startsWith('fc') || ip.startsWith('fd')) return true;
-    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    return mapped ? isPrivateIp(mapped[1]!) : false;
+    if (ip.startsWith('::')) {
+      const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+      return mapped ? isPrivateIp(mapped[1]!) : true;
+    }
+    if (/^fe[89ab]/.test(ip) || ip.startsWith('fc') || ip.startsWith('fd')) return true;
+    if (ip.startsWith('ff') || ip.startsWith('2001:db8')) return true;
+    return false;
   }
   const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) return true;
-  const [a, b] = parts as [number, number, number, number];
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts as [number, number, number, number];
   return a === 0 || a === 10 || a === 127
+    || (a === 100 && b >= 64 && b <= 127)
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 0 && (c === 0 || c === 2))
+    || (a === 192 && b === 88 && c === 99)
     || (a === 192 && b === 168)
-    || (a === 100 && b >= 64 && b <= 127);
+    || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
+    || a >= 224;
 }
 
 export async function normalizeBaseUrl(input: string): Promise<string> {

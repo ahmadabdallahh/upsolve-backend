@@ -56,14 +56,21 @@ export class PostgresAccountRepository implements AccountRepository {
     });
   }
 
-  updatePassword(userId: string, passwordHash: string): Promise<boolean> {
-    return withDatabaseError('account_password_update', async () => {
-      const result = await this.pool.query(
+  updatePassword(userId: string, passwordHash: string, currentSessionId?: string): Promise<boolean> {
+    return withDatabaseError('account_password_update', () => inTransaction(this.pool, async (client) => {
+      const result = await client.query(
         'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
         [userId, passwordHash],
       );
-      return result.rowCount === 1;
-    });
+      if (result.rowCount !== 1) return false;
+      if (currentSessionId) {
+        await client.query(
+          "DELETE FROM session WHERE sess->>'userId' = $1 AND sid <> $2",
+          [userId, currentSessionId],
+        );
+      }
+      return true;
+    }));
   }
 
   deactivateAccount(userId: string): Promise<AccountMutationOutcome> {
@@ -75,7 +82,8 @@ export class PostgresAccountRepository implements AccountRepository {
         );
         if (isLastActiveAdmin(activeAdmins.rows, userId)) return 'last_admin';
         const updated = await client.query(
-          `UPDATE users SET deactivated_at = COALESCE(deactivated_at, now()), updated_at = now()
+          `UPDATE users
+           SET deactivated_at = COALESCE(deactivated_at, now()), deactivated_by_admin = false, updated_at = now()
            WHERE id = $1`,
           [userId],
         );

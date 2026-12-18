@@ -163,6 +163,18 @@ describe('GoogleOAuthService', () => {
     expect(result).toMatchObject({ type: 'login', reactivated: true });
     expect(googleOnly.repository.reactivateGoogleUser).toHaveBeenCalledWith(user.id);
   });
+
+  it('keeps admin-deactivated Google-only accounts deactivated on Google login', async () => {
+    const deactivated = { ...user, deactivatedAt: '2026-01-04T10:15:00.000Z' };
+    const { service, repository } = createOAuthService({
+      findUserByGoogleSubject: jest.fn().mockResolvedValue({ ...deactivated, hasLocalPassword: false }),
+      reactivateGoogleUser: jest.fn().mockResolvedValue(false),
+    });
+
+    await expect(service.complete({ state: 'state', code: 'code' }, validState('login')))
+      .rejects.toMatchObject({ status: 403, code: 'ACCOUNT_DEACTIVATED' });
+    expect(repository.reactivateGoogleUser).toHaveBeenCalledWith(user.id);
+  });
 });
 
 function validState(mode: 'login' | 'link'): GoogleSessionState {

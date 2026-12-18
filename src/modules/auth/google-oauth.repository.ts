@@ -89,8 +89,9 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
   reactivateGoogleUser(userId: string): Promise<boolean> {
     return withDatabaseError('google_account_reactivate', async () => {
       const result = await this.pool.query(
-        `UPDATE users SET deactivated_at = NULL, updated_at = now()
-         WHERE id = $1`,
+        `UPDATE users
+         SET deactivated_at = NULL, deactivated_by_admin = false, updated_at = now()
+         WHERE id = $1 AND deactivated_at IS NOT NULL AND deactivated_by_admin = false`,
         [userId],
       );
       return result.rowCount === 1;

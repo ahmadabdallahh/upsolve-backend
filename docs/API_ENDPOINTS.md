@@ -87,7 +87,7 @@ Authenticates a verified account, regenerates the session ID, and sets the sessi
 {"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
 ```
 `publicUser` includes `role` (`user|admin|coach`) in login, reactivate, and profile responses.
-**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; Google-linked deactivated accounts reactivate on successful Google login.
+**Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; self-deactivated Google-linked accounts reactivate on successful Google login, while admin-deactivated Google-only accounts stay blocked until admin reactivation.
 
 ### `POST /api/v1/auth/logout`
 
@@ -159,13 +159,13 @@ Handles Google's OAuth callback, validates state/PKCE/nonce and the verified ID 
 ```text
 /api/v1/auth/google/callback?code=authorization-code&state=one-time-state
 ```
-**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
+**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A self-deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; an admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED` until an admin reactivates it; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
 ```http
 HTTP/1.1 302 Found
 Location: https://frontend.example/auth/callback?status=success
 Set-Cookie: cfai.sid=...; HttpOnly; Path=/; SameSite=Lax
 ```
-**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
+**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account or admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
 
 ### `POST /api/v1/auth/google/link`
 
@@ -252,7 +252,7 @@ Confirms the new email after strict re-auth with the code and notifies the old a
 Changes the password (current password required) or sets a first password for a Google-only account after recent (15 minute) Google login re-auth. Authentication required. Rate category: `profile-write`.
 
 **Body schema:** `{currentPassword?: string, newPassword: string (12–72 UTF-8 bytes)}`.
-**Success:** `204 No Content`.
+**Success:** `204 No Content`; revokes all other serialized sessions in the same transaction (current session kept).
 **Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `DELETE /api/v1/users/me`
@@ -544,8 +544,8 @@ All admin reads use `profile-read`, writes use `profile-write` (CSRF required on
 | GET | `/api/v1/admin/users` | `profile-read` | `200 {data:{users,nextCursor}}` | Query `query` (1–100 substring over username/email/codeforcesHandle/displayName), `role`, `status` (`active` or `deactivated`), `limit` 1–50 default 20, `cursor`. Ordered newest `created_at` ms desc, `id` desc. |
 | GET | `/api/v1/admin/users/:userId` | `profile-read` | `200 {data:{user:AdminUserDetail}}` | Detail = summary + `coachLinks:{students:[AdminUserSummary],coaches:[AdminUserSummary]}` (username asc); links returned regardless of eligibility. `404 NOT_FOUND`. |
 | PATCH | `/api/v1/admin/users/:userId/role` | `profile-write` | `200 {data:{user}}` | Strict body `{role}`. Precedence: missing target `404`; same role `200` no-op before eligibility/last-admin, no audit; active admin demotion last-admin guard `409 LAST_ADMIN_REQUIRED` before eligibility (sole unverified admin -> coach is `409`); setting `admin`/`coach` on a real change requires active verified target else `422 ROLE_NOT_ELIGIBLE`; demotion to `user` allowed. Audit `role_changed {fromRole,toRole}` + actor/target snapshots. |
-| POST | `/api/v1/admin/users/:userId/deactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already deactivated idempotent `200` no-op before session deletion/audit; owns advisory lock `740001`; last active admin -> `409 LAST_ADMIN_REQUIRED`; otherwise sets `deactivated_at`, revokes all sessions, preserves fields, audits `user_deactivated` with actor/target snapshots. |
-| POST | `/api/v1/admin/users/:userId/reactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already active idempotent `200` no-op with no audit; clears `deactivated_at` only (+ `updated_at`; preserves role/profile/fields, sessions not restored), audits `user_reactivated` with actor/target snapshots. No advisory lock. |
+| POST | `/api/v1/admin/users/:userId/deactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already deactivated idempotent `200` no-op before session deletion/audit; owns advisory lock `740001`; last active admin -> `409 LAST_ADMIN_REQUIRED`; otherwise sets `deactivated_at` and `deactivated_by_admin=true`, revokes all sessions, preserves fields, audits `user_deactivated` with actor/target snapshots. |
+| POST | `/api/v1/admin/users/:userId/reactivate` | `profile-write` | `200 {data:{user}}` | Missing `404`; already active idempotent `200` no-op with no audit; clears `deactivated_at` and `deactivated_by_admin` (+ `updated_at`; preserves role/profile/fields, sessions not restored), audits `user_reactivated` with actor/target snapshots. No advisory lock. |
 | DELETE | `/api/v1/admin/users/:userId/sessions` | `profile-write` | `200 {data:{userId,revokedSessions}}` | Missing user `404`; deletes all serialized session rows for target and audits `user_sessions_revoked {revokedSessions}` + actor/target snapshots (including 0 sessions). No advisory lock. |
 | GET | `/api/v1/admin/coaches/:coachId/students` | `profile-read` | `200 {data:{coachId,students:[{student:AdminUserSummary,eligible,createdAt,createdBy|null}],nextCursor}}` | Query `limit` 1–50 default 20, canonical cursor `{username,studentId}`; coach must exist as user else `404 NOT_FOUND`. Shows **all stored links** with `eligible` flag (true only for active verified coach + active verified user pair), ordered student username asc; links persist across role/status changes. |
 | PUT | `/api/v1/admin/coaches/:coachId/students/:studentId` | `profile-write` | `200 {data:{link:{coachId,studentId,createdBy,createdAt}}}` | Precedence: missing coach or student user `404`; distinct and eligibility (coach active verified `role=coach`, student active verified `role=user`) else `422 COACH_LINK_NOT_ELIGIBLE`; existing eligible link idempotent `200` no audit; an existing link whose pair is now ineligible returns `422` (eligibility before idempotence); new link audits `coach_link_assigned {coachId,studentId}` targeting student (+ actor/target snapshots). No body. |
@@ -605,7 +605,7 @@ Success: `200 OK {"data":{"catalog":{...},"credentials":[...],"preference":...}}
 ### `PUT /api/v1/ai/keys/:provider`
 
 `provider` is one of `gemini`, `xai`, `deepseek`, `opencode`, `custom`.
-Body: `{apiKey: string, baseUrl?: string, customName?: string, customModels?: Array<{id,label?,tier?,capabilities?}>}`. `baseUrl` is required for `custom`; production requires a public HTTPS URL. The backend validates the key through the provider's free model-list endpoint (`GET /models`; Gemini REST models list) before saving. Invalid keys preserve the previous saved key.
+Body: `{apiKey: string, baseUrl?: string, customName?: string, customModels?: Array<{id,label?,tier?,capabilities?}>}`. `baseUrl` is required for `custom`; production requires a public HTTPS URL and the backend re-validates the resolved address before every provider call, rejects redirects, and bounds response bodies. The backend validates the key through the provider's free model-list endpoint (`GET /models`; Gemini REST models list) before saving. Invalid keys preserve the previous saved key.
 Success: `200 OK` with masked credential `{provider,keyLast4,status,lastValidatedAt,baseUrl,customName,customModels}`.
 Errors: `422 AI_KEY_INVALID`, `422 AI_BASE_URL_REQUIRED`, `422 AI_BASE_URL_INVALID`, `502 AI_PROVIDER_UNAVAILABLE`, `422 VALIDATION_ERROR`.
 

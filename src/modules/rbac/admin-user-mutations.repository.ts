@@ -62,7 +62,7 @@ export class PostgresAdminUserMutationsRepository {
         if (isLastActiveAdminCount(activeAdmins)) return { status: 'last_admin' };
       }
       const updated = await client.query<AdminUserRow>(
-        `UPDATE users SET deactivated_at = now(), updated_at = now()
+        `UPDATE users SET deactivated_at = now(), deactivated_by_admin = true, updated_at = now()
          WHERE id = $1
          RETURNING ${ADMIN_USER_COLUMNS}`,
         [input.targetUserId],
@@ -89,7 +89,7 @@ export class PostgresAdminUserMutationsRepository {
         return { status: 'unchanged', user: mapAdminUser(row) };
       }
       const updated = await client.query<AdminUserRow>(
-        `UPDATE users SET deactivated_at = NULL, updated_at = now()
+        `UPDATE users SET deactivated_at = NULL, deactivated_by_admin = false, updated_at = now()
          WHERE id = $1
          RETURNING ${ADMIN_USER_COLUMNS}`,
         [input.targetUserId],
