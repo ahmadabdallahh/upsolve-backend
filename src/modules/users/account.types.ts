@@ -11,6 +11,7 @@ export interface AccountCredentials {
   email: string;
   isVerified: boolean;
   twoFactorEnabled?: boolean;
+  deactivatedAt?: string | null;
   passwordHash: string | null;
 }
 

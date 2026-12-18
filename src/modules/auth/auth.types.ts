@@ -97,7 +97,7 @@ export interface AuthServiceConfig {
 }
 
 export type LoginOutcome =
-  | { twoFactorRequired: true; email: string }
+  | { twoFactorRequired: true; email: string; challengeToken: string }
   | { twoFactorRequired: false; user: UserAccount };
 
 export type SignupRequest = SignupInput;

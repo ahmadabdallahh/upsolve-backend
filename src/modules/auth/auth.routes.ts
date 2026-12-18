@@ -18,6 +18,7 @@ import {
   resetPasswordSchema,
   signupSchema,
   twoFactorLoginSchema,
+  twoFactorResendSchema,
 } from './auth.validation';
 
 export function createAuthRouter(
@@ -54,7 +55,7 @@ export function createAuthRouter(
   router.post(
     '/login/two-factor/resend',
     ...endpointRateLimiters.verification,
-    validateBody(emailSchemaBody),
+    validateBody(twoFactorResendSchema),
     controller.resendTwoFactor,
   );
   router.post(
@@ -77,13 +78,19 @@ export function createAuthRouter(
     controller.resetPassword,
   );
   if (googleOAuthService && frontendUrl) {
-    const google = new GoogleOAuthController(googleOAuthService, frontendUrl, { sessionTracker, audit });
+    const google = new GoogleOAuthController(googleOAuthService, frontendUrl, service, { sessionTracker, audit });
     router.get('/google', ...endpointRateLimiters.oauth, google.startLogin);
     router.get(
       '/google/callback',
       ...endpointRateLimiters.oauth,
       validateQuery(googleCallbackQuerySchema, { status: 400, code: 'BAD_REQUEST' }),
       google.callback,
+    );
+    router.get(
+      '/google/link',
+      ...endpointRateLimiters.oauth,
+      authenticate,
+      google.startLink,
     );
     router.post(
       '/google/link',

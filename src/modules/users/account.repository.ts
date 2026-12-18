@@ -30,9 +30,10 @@ export class PostgresAccountRepository implements AccountRepository {
         email: string;
         is_verified: boolean;
         two_factor_enabled: boolean;
+        deactivated_at: Date | string | null;
         password_hash: string | null;
       }>(
-        `SELECT id, email, is_verified, two_factor_enabled, password_hash
+        `SELECT id, email, is_verified, two_factor_enabled, deactivated_at, password_hash
          FROM users WHERE id = $1`,
         [userId],
       );
@@ -43,6 +44,11 @@ export class PostgresAccountRepository implements AccountRepository {
             email: row.email,
             isVerified: row.is_verified,
             twoFactorEnabled: row.two_factor_enabled,
+            deactivatedAt: row.deactivated_at
+              ? (row.deactivated_at instanceof Date
+                ? row.deactivated_at.toISOString()
+                : new Date(row.deactivated_at).toISOString())
+              : null,
             passwordHash: row.password_hash,
           }
         : null;

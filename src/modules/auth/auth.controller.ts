@@ -42,7 +42,11 @@ export class AuthController {
     const outcome = await this.service.login(request.body, requestAuditContext(request));
     if (outcome.twoFactorRequired) {
       response.status(202).json({
-        data: { twoFactorRequired: true, email: outcome.email },
+        data: {
+          twoFactorRequired: true,
+          email: outcome.email,
+          challengeToken: outcome.challengeToken,
+        },
       });
       return;
     }
@@ -55,7 +59,7 @@ export class AuthController {
   };
 
   readonly resendTwoFactor: RequestHandler = async (request, response) => {
-    await this.service.resendTwoFactorCode(request.body.email);
+    await this.service.resendTwoFactorCode(request.body);
     response.status(202).json({
       data: { message: 'If two-factor is enabled, a new code will be sent.' },
     });

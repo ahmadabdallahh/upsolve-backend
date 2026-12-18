@@ -5,6 +5,7 @@ import {
   resetPasswordSchema,
   signupSchema,
   twoFactorLoginSchema,
+  twoFactorResendSchema,
 } from '../../modules/auth/auth.validation';
 import { updateProfileSchema } from '../../modules/users/users.validation';
 import { twoFactorConfirmSchema, twoFactorReauthSchema } from '../../modules/users/account.validation';
@@ -73,9 +74,18 @@ describe('authentication request schemas', () => {
   });
 
   it('validates strict two-factor bodies', () => {
-    expect(twoFactorLoginSchema.safeParse({ email: ' Coder@Example.com ', code: '012345' }).success).toBe(true);
-    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '12345' }).success).toBe(false);
-    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '012345', extra: true }).success).toBe(false);
+    expect(twoFactorLoginSchema.safeParse({
+      email: ' Coder@Example.com ',
+      code: '012345',
+      challengeToken: 'signed.challenge',
+    }).success).toBe(true);
+    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '12345', challengeToken: 'signed.challenge' }).success).toBe(false);
+    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '012345' }).success).toBe(false);
+    expect(twoFactorLoginSchema.safeParse({
+      email: 'coder@example.com', code: '012345', challengeToken: 'signed.challenge', extra: true,
+    }).success).toBe(false);
+    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', challengeToken: 'signed.challenge' }).success).toBe(true);
+    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', extra: true }).success).toBe(false);
     expect(twoFactorReauthSchema.parse({ password: 'current password' })).toEqual({ password: 'current password' });
     expect(twoFactorReauthSchema.safeParse({ extra: true }).success).toBe(false);
     expect(twoFactorConfirmSchema.safeParse({ code: '012345' }).success).toBe(true);

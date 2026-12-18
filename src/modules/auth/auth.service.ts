@@ -39,6 +39,7 @@ export class AuthService {
       mailer,
       config.hmacSecret,
       () => this.expiresAt(this.verificationLifetimeMs),
+      () => this.now(),
       (send, purpose) => this.deliver(send, purpose),
       audit,
     );
@@ -102,22 +103,26 @@ export class AuthService {
       throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before logging in.');
     }
     if (account.twoFactorEnabled) {
-      await this.twoFactor.issueCode(account.id, account.email, 'two_factor');
-      return { twoFactorRequired: true, email: account.email };
+      const { challengeToken } = await this.twoFactor.issueLoginChallenge(account);
+      return { twoFactorRequired: true, email: account.email, challengeToken };
     }
     await this.audit?.record(account.id, 'login', context);
     return { twoFactorRequired: false, user: publicUser(account) };
   }
 
+  issueTwoFactorChallenge(user: { id: string; email: string }): Promise<{ challengeToken: string }> {
+    return this.twoFactor.issueLoginChallenge(user);
+  }
+
   verifyTwoFactorLogin(
-    input: { email: string; code: string },
+    input: { email: string; code: string; challengeToken: string },
     context?: AuditContext,
   ): Promise<UserAccount> {
     return this.twoFactor.verifyLogin(input, context);
   }
 
-  resendTwoFactorCode(email: string): Promise<void> {
-    return this.twoFactor.resend(email);
+  resendTwoFactorCode(input: { email: string; challengeToken?: string }): Promise<void> {
+    return this.twoFactor.resend(input);
   }
 
   async logout(userId: string, context?: AuditContext): Promise<void> {
