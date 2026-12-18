@@ -1,3 +1,5 @@
+import { getTraceContext } from './tracing';
+
 type LogLevel = 'info' | 'warn' | 'error';
 
 interface LogFields {
@@ -11,13 +13,17 @@ interface LogFields {
   port?: number;
   count?: number;
   authEvent?: string;
+  traceId?: string;
+  spanId?: string;
 }
 
 function write(level: LogLevel, event: string, fields: LogFields = {}): void {
+  const trace = getTraceContext();
   const record = JSON.stringify({
     timestamp: new Date().toISOString(),
     level,
     event,
+    ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
     ...fields,
   });
   console[level](record);

@@ -1,5 +1,6 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { Request, RequestHandler } from 'express';
+import { createRateLimitStore } from './rate-limit-store';
 
 type RateLimitCategory =
   | 'auth'
@@ -71,9 +72,16 @@ function createCategoryLimiters(
   overrides: Partial<Record<RateLimitCategory, RateLimitOverride>>,
 ): RequestHandler[] {
   const policy = { ...policies[category], ...overrides[category] };
-  const limiters = [createLimiter(policy.windowMs, policy.ipLimit)];
+  const limiters = [
+    createLimiter(`${category}:ip:${policy.windowMs}`, policy.windowMs, policy.ipLimit),
+  ];
   if (policy.identityLimit !== undefined && policy.identityKey) {
-    limiters.push(createLimiter(policy.windowMs, policy.identityLimit, policy.identityKey));
+    limiters.push(createLimiter(
+      `${category}:identity:${policy.windowMs}`,
+      policy.windowMs,
+      policy.identityLimit,
+      policy.identityKey,
+    ));
   }
   return limiters;
 }
@@ -81,6 +89,7 @@ function createCategoryLimiters(
 export const endpointRateLimiters = createEndpointRateLimiters();
 
 function createLimiter(
+  prefix: string,
   windowMs: number,
   limit: number,
   keyGenerator?: (request: Request) => string,
@@ -88,6 +97,7 @@ function createLimiter(
   return rateLimit({
     windowMs,
     limit,
+    store: createRateLimitStore(prefix, windowMs),
     ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
