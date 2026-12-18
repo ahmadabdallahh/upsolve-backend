@@ -23,6 +23,7 @@ export interface UserAccount {
   links?: UserLinks;
   avatarUrl?: string | null;
   deactivatedAt?: string | null;
+  twoFactorEnabled: boolean;
   hasLocalPassword?: boolean;
 }
 
@@ -47,6 +48,12 @@ export interface IssueVerificationInput {
   expiresAt: Date;
 }
 
+export interface VerifyCodeInput {
+  email: string;
+  userId: string;
+  codeHash: string;
+}
+
 export interface ConfirmEmailInput {
   email: string;
   userId: string;
@@ -63,8 +70,14 @@ export interface ResetPasswordCommand {
 export interface AuthRepository {
   createLocalAccount(input: CreateLocalAccountInput): Promise<UserAccount | null>;
   findByIdentifier(identifier: string): Promise<AuthAccount | null>;
-  findByEmail(email: string): Promise<{ id: string; isVerified: boolean; deactivatedAt?: string | null } | null>;
+  findByEmail(email: string): Promise<{
+    id: string;
+    isVerified: boolean;
+    deactivatedAt?: string | null;
+    twoFactorEnabled?: boolean;
+  } | null>;
   issueVerification(input: IssueVerificationInput): Promise<boolean>;
+  verifyTwoFactor(input: VerifyCodeInput): Promise<boolean>;
   confirmEmail(input: ConfirmEmailInput): Promise<boolean>;
   resetPassword(input: ResetPasswordCommand): Promise<boolean>;
   reactivateAccount(userId: string): Promise<boolean>;
@@ -82,6 +95,10 @@ export interface AuthServiceConfig {
   resetLifetimeMs?: number;
   now?: () => Date;
 }
+
+export type LoginOutcome =
+  | { twoFactorRequired: true; email: string }
+  | { twoFactorRequired: false; user: UserAccount };
 
 export type SignupRequest = SignupInput;
 export type LoginRequest = LoginInput;

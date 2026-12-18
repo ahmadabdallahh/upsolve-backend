@@ -43,6 +43,14 @@ export function analysisCompletedMessage(email: string, analysisId: string): Mai
     };
 }
 
+export function twoFactorCodeMessage(email: string, code: string): MailMessage {
+    return {
+        to: email,
+        subject: 'Your UpSolve AI Analyzer two-factor code',
+        text: `Your two-factor authentication code is ${code}. It expires in ${VERIFICATION_LIFETIME_MINUTES} minutes.`,
+    };
+}
+
 export function analysisFailedMessage(email: string, analysisId: string, errorCode: string): MailMessage {
     return {
         to: email,

@@ -15,6 +15,7 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 
@@ -27,6 +28,7 @@ function createService(
     findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
     findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
     issueVerification: jest.fn().mockResolvedValue(true),
+    verifyTwoFactor: jest.fn().mockResolvedValue(true),
     confirmEmail: jest.fn().mockResolvedValue(true),
     resetPassword: jest.fn().mockResolvedValue(true),
     reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -37,6 +39,7 @@ function createService(
     sendPasswordReset: jest.fn().mockResolvedValue(undefined),
     sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
     sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+    sendTwoFactorCode: jest.fn().mockResolvedValue(undefined),
     sendAnalysisCompleted: jest.fn().mockResolvedValue(undefined),
     sendAnalysisFailed: jest.fn().mockResolvedValue(undefined),
     ...mailerOverrides,
@@ -109,7 +112,7 @@ describe('AuthService', () => {
   it('requires valid credentials and verified email before returning the public user', async () => {
     const { service, passwords } = createService();
     await expect(service.login({ identifier: 'coder_17', password: 'correct password' }))
-      .resolves.toEqual(user);
+      .resolves.toEqual({ twoFactorRequired: false, user });
     expect(passwords.compare).toHaveBeenCalledWith('correct password', 'stored-hash');
 
     const unverifiedService = createService({
@@ -161,6 +164,54 @@ describe('AuthService', () => {
       findByIdentifier: jest.fn().mockResolvedValue({ ...admin, passwordHash: 'stored-hash' }),
     });
     await expect(service.login({ identifier: 'coder_17', password: 'correct password' }))
-      .resolves.toMatchObject({ role: 'admin' });
+      .resolves.toMatchObject({ twoFactorRequired: false, user: { role: 'admin' } });
+  });
+
+  it('challenges two-factor login accounts with an HMAC-protected code and no login audit yet', async () => {
+    const enabled = { ...user, twoFactorEnabled: true };
+    const { service, repository, mailer } = createService({
+      findByIdentifier: jest.fn().mockResolvedValue({ ...enabled, passwordHash: 'stored-hash' }),
+    });
+
+    await expect(service.login({ identifier: 'coder_17', password: 'correct password' }))
+      .resolves.toEqual({ twoFactorRequired: true, email: enabled.email });
+    const issue = (repository.issueVerification as jest.Mock).mock.calls[0]![0];
+    const code = (mailer.sendTwoFactorCode as jest.Mock).mock.calls[0]![1] as string;
+    expect(issue.purpose).toBe('two_factor');
+    expect(issue.codeHash).toBe(createProtectedToken(SECRET, 'two_factor', enabled.id, code));
+  });
+
+  it('verifies a two-factor login code and rejects bad codes', async () => {
+    const enabled = { ...user, twoFactorEnabled: true };
+    const { service, repository } = createService({
+      findByIdentifier: jest.fn().mockResolvedValue({ ...enabled, passwordHash: 'stored-hash' }),
+    });
+
+    await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456' }))
+      .resolves.toEqual(enabled);
+    expect(repository.verifyTwoFactor).toHaveBeenCalledWith({
+      email: enabled.email,
+      userId: enabled.id,
+      codeHash: createProtectedToken(SECRET, 'two_factor', enabled.id, '123456'),
+    });
+
+    repository.verifyTwoFactor = jest.fn().mockResolvedValue(false);
+    await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456' }))
+      .rejects.toMatchObject({ status: 422, code: 'INVALID_VERIFICATION_CODE' });
+  });
+
+  it('resends two-factor codes only for active verified enabled accounts', async () => {
+    const { service, repository, mailer } = createService({
+      findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: true, twoFactorEnabled: true }),
+    });
+    await service.resendTwoFactorCode(user.email);
+    expect(repository.issueVerification).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'two_factor' }));
+    expect(mailer.sendTwoFactorCode).toHaveBeenCalledWith(user.email, expect.stringMatching(/^\d{6}$/));
+
+    const disabled = createService({
+      findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: true, twoFactorEnabled: false }),
+    });
+    await disabled.service.resendTwoFactorCode(user.email);
+    expect(disabled.mailer.sendTwoFactorCode).not.toHaveBeenCalled();
   });
 });

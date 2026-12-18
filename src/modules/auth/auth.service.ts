@@ -5,12 +5,14 @@ import {
   createProtectedToken,
   generateResetToken,
   generateVerificationCode,
+  type VerificationPurpose,
 } from './auth-crypto';
-import type { AuthRepository, AuthServiceConfig, PasswordHasher, UserAccount } from './auth.types';
+import type { AuthRepository, AuthServiceConfig, LoginOutcome, PasswordHasher, UserAccount } from './auth.types';
 import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { LoginRequest, ReactivateInput, ResetPasswordRequest, SignupRequest } from './auth.types';
 import { publicUser } from './auth.mapper';
 import type { MailDelivery } from '../mail/mail.types';
+import { AuthTwoFactorService } from './auth.two-factor';
 
 const DEFAULT_VERIFICATION_LIFETIME_MS = 15 * 60_000;
 const DEFAULT_RESET_LIFETIME_MS = 30 * 60_000;
@@ -20,6 +22,7 @@ export class AuthService {
   private readonly now: () => Date;
   private readonly verificationLifetimeMs: number;
   private readonly resetLifetimeMs: number;
+  private readonly twoFactor: AuthTwoFactorService;
 
   constructor(
     private readonly repository: AuthRepository,
@@ -31,6 +34,14 @@ export class AuthService {
     this.now = config.now ?? (() => new Date());
     this.verificationLifetimeMs = config.verificationLifetimeMs ?? DEFAULT_VERIFICATION_LIFETIME_MS;
     this.resetLifetimeMs = config.resetLifetimeMs ?? DEFAULT_RESET_LIFETIME_MS;
+    this.twoFactor = new AuthTwoFactorService(
+      repository,
+      mailer,
+      config.hmacSecret,
+      () => this.expiresAt(this.verificationLifetimeMs),
+      (send, purpose) => this.deliver(send, purpose),
+      audit,
+    );
   }
 
   async signup(input: SignupRequest, context?: AuditContext): Promise<void> {
@@ -72,7 +83,7 @@ export class AuthService {
     if (issued) this.deliver(() => this.mailer.sendVerification(email, code), 'email_verification');
   }
 
-  async login(input: LoginRequest, context?: AuditContext): Promise<UserAccount> {
+  async login(input: LoginRequest, context?: AuditContext): Promise<LoginOutcome> {
     const account = await this.repository.findByIdentifier(input.identifier);
     if (!account?.passwordHash) {
       await this.passwords.hash(input.password, this.config.bcryptRounds);
@@ -90,8 +101,23 @@ export class AuthService {
     if (!account.isVerified) {
       throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before logging in.');
     }
+    if (account.twoFactorEnabled) {
+      await this.twoFactor.issueCode(account.id, account.email, 'two_factor');
+      return { twoFactorRequired: true, email: account.email };
+    }
     await this.audit?.record(account.id, 'login', context);
-    return publicUser(account);
+    return { twoFactorRequired: false, user: publicUser(account) };
+  }
+
+  verifyTwoFactorLogin(
+    input: { email: string; code: string },
+    context?: AuditContext,
+  ): Promise<UserAccount> {
+    return this.twoFactor.verifyLogin(input, context);
+  }
+
+  resendTwoFactorCode(email: string): Promise<void> {
+    return this.twoFactor.resend(email);
   }
 
   async logout(userId: string, context?: AuditContext): Promise<void> {
@@ -146,7 +172,7 @@ export class AuthService {
   }
 
   private protectedToken(
-    purpose: 'email_verification' | 'password_reset',
+    purpose: VerificationPurpose,
     userId: string,
     token: string,
   ): string {

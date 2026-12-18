@@ -3,7 +3,7 @@ import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
 import { safeEqual } from '../../utils/safe-equal';
 import type { VerificationPurpose } from './auth-crypto';
-import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand } from './auth.types';
+import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand, VerifyCodeInput } from './auth.types';
 import {
   consumePendingVerifications,
   consumeVerification,
@@ -26,9 +26,14 @@ export class VerificationRepository {
   issue(input: IssueVerificationInput): Promise<boolean> {
     return withDatabaseError('verification_issue', () =>
       inTransaction(this.pool, async (client) => {
-        const verified = input.purpose === 'password_reset' ? null : false;
+        const verified = input.purpose === 'password_reset'
+          ? null
+          : input.purpose === 'two_factor' || input.purpose === 'two_factor_setup';
         const account = await client.query<{ id: string }>(
-          'SELECT id FROM users WHERE id = $1 AND email = $2 AND ($3::boolean IS NULL OR is_verified = $3) FOR UPDATE',
+          `SELECT id FROM users WHERE id = $1 AND email = $2
+           AND ($3::boolean IS NULL OR is_verified = $3)
+           AND ($3::boolean IS NOT TRUE OR deactivated_at IS NULL)
+           FOR UPDATE`,
           [input.userId, input.email, verified],
         );
         if (!account.rows[0]) return false;
@@ -50,6 +55,30 @@ export class VerificationRepository {
         if (!record) return false;
         await consumeVerification(client, record.id);
         await client.query('UPDATE users SET is_verified = true, updated_at = now() WHERE id = $1', [record.user_id]);
+        return true;
+      }));
+  }
+
+  verifyTwoFactor(input: VerifyCodeInput): Promise<boolean> {
+    return withDatabaseError('two_factor_login', () =>
+      inTransaction(this.pool, async (client) => {
+        const record = await this.verify(client, input.email, input.userId, 'two_factor', input.codeHash);
+        if (!record) return false;
+        await consumeVerification(client, record.id);
+        return true;
+      }));
+  }
+
+  confirmTwoFactorSetup(input: VerifyCodeInput): Promise<boolean> {
+    return withDatabaseError('two_factor_setup', () =>
+      inTransaction(this.pool, async (client) => {
+        const record = await this.verify(client, input.email, input.userId, 'two_factor_setup', input.codeHash);
+        if (!record) return false;
+        await consumeVerification(client, record.id);
+        await client.query(
+          'UPDATE users SET two_factor_enabled = true, updated_at = now() WHERE id = $1',
+          [record.user_id],
+        );
         return true;
       }));
   }

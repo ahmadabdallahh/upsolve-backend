@@ -3,6 +3,7 @@ export interface MailDelivery {
   sendPasswordReset(email: string, token: string): Promise<void>;
   sendEmailChangeVerification(email: string, code: string): Promise<void>;
   sendEmailChanged(oldEmail: string, newEmail: string): Promise<void>;
+  sendTwoFactorCode(email: string, code: string): Promise<void>;
   sendAnalysisCompleted(email: string, analysisId: string): Promise<void>;
   sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void>;
 }

@@ -12,6 +12,8 @@ export const AUTH_EVENT_TYPES = [
   'account_deactivated',
   'account_reactivated',
   'account_deleted',
+  'two_factor_enabled',
+  'two_factor_disabled',
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

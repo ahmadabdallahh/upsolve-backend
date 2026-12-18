@@ -18,18 +18,21 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 const localAccount: AccountCredentials = {
   id: userId,
   email: 'old@example.com',
   isVerified: true,
+  twoFactorEnabled: false,
   passwordHash: 'stored-hash',
 };
 const googleAccount: AccountCredentials = {
   id: userId,
   email: 'old@example.com',
   isVerified: true,
+  twoFactorEnabled: false,
   passwordHash: null,
 };
 
@@ -43,6 +46,9 @@ function createService(account: AccountCredentials = localAccount) {
     deleteAccount: jest.fn().mockResolvedValue('ok'),
     listGoogleAccounts: jest.fn().mockResolvedValue([]),
     unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'unlinked' }),
+    issueTwoFactorSetup: jest.fn().mockResolvedValue(true),
+    confirmTwoFactorSetup: jest.fn().mockResolvedValue(true),
+    setTwoFactorEnabled: jest.fn(),
   };
   const emailChanges: jest.Mocked<EmailChangeRepository> = {
     issueEmailChange: jest.fn().mockResolvedValue(true),
@@ -163,5 +169,51 @@ describe('AccountService', () => {
       .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
     await local.service.unlinkGoogle(userId, 'current password value');
     expect(local.repository.unlinkGoogleAccount).toHaveBeenCalledWith(userId);
+  });
+
+  it('issues a protected two-factor setup code after re-auth and sends it once', async () => {
+    const { service, repository, mailer } = createService();
+
+    await service.enableTwoFactor(userId, localProof);
+
+    const issue = repository.issueTwoFactorSetup.mock.calls[0]![0];
+    const code = (mailer.sendTwoFactorCode as jest.Mock).mock.calls[0]![1] as string;
+    expect(issue).toMatchObject({ userId, email: 'old@example.com' });
+    expect(issue.codeHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(mailer.sendTwoFactorCode).toHaveBeenCalledWith('old@example.com', code);
+  });
+
+  it('rejects enabling two-factor when already enabled or re-auth is missing', async () => {
+    const enabled = createService({ ...localAccount, twoFactorEnabled: true });
+    await expect(enabled.service.enableTwoFactor(userId, localProof))
+      .rejects.toMatchObject({ status: 409, code: 'TWO_FACTOR_ALREADY_ENABLED' });
+
+    const { service } = createService();
+    await expect(service.enableTwoFactor(userId, googleStaleProof))
+      .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+  });
+
+  it('confirms two-factor setup only with a valid code', async () => {
+    const { service, repository } = createService();
+    const enabledUser = { ...user, twoFactorEnabled: true };
+    repository.findUserAccount.mockResolvedValue(enabledUser);
+
+    await expect(service.confirmTwoFactor(userId, '123456')).resolves.toEqual(enabledUser);
+    expect(repository.confirmTwoFactorSetup).toHaveBeenCalledWith(expect.objectContaining({
+      userId,
+      email: 'old@example.com',
+    }));
+
+    repository.confirmTwoFactorSetup.mockResolvedValueOnce(false);
+    await expect(service.confirmTwoFactor(userId, '123456'))
+      .rejects.toMatchObject({ status: 422, code: 'INVALID_VERIFICATION_CODE' });
+  });
+
+  it('disables two-factor after re-auth and returns the updated user', async () => {
+    const { service, repository } = createService();
+    repository.setTwoFactorEnabled.mockResolvedValue(user);
+
+    await expect(service.disableTwoFactor(userId, localProof)).resolves.toEqual(user);
+    expect(repository.setTwoFactorEnabled).toHaveBeenCalledWith(userId, false);
   });
 });

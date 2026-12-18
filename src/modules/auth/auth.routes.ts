@@ -17,6 +17,7 @@ import {
   reactivateSchema,
   resetPasswordSchema,
   signupSchema,
+  twoFactorLoginSchema,
 } from './auth.validation';
 
 export function createAuthRouter(
@@ -44,6 +45,18 @@ export function createAuthRouter(
     controller.resendVerification,
   );
   router.post('/login', ...endpointRateLimiters.auth, validateBody(loginSchema), controller.login);
+  router.post(
+    '/login/two-factor',
+    ...endpointRateLimiters.verification,
+    validateBody(twoFactorLoginSchema),
+    controller.loginTwoFactor,
+  );
+  router.post(
+    '/login/two-factor/resend',
+    ...endpointRateLimiters.verification,
+    validateBody(emailSchemaBody),
+    controller.resendTwoFactor,
+  );
   router.post(
     '/reactivate',
     ...endpointRateLimiters.auth,

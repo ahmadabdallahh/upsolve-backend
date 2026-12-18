@@ -7,7 +7,12 @@ import type {
   CreateLocalAccountInput,
   UserAccount,
 } from './auth.types';
-import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand } from './auth.types';
+import type {
+  ConfirmEmailInput,
+  IssueVerificationInput,
+  ResetPasswordCommand,
+  VerifyCodeInput,
+} from './auth.types';
 import { toUserAccount, USER_COLUMNS, type UserRow } from './auth.mapper';
 import { VerificationRepository } from './verification.repository';
 
@@ -58,16 +63,27 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
     });
   }
 
-  async findByEmail(email: string): Promise<{ id: string; isVerified: boolean; deactivatedAt?: string | null } | null> {
+  async findByEmail(email: string): Promise<{
+    id: string;
+    isVerified: boolean;
+    deactivatedAt?: string | null;
+    twoFactorEnabled: boolean;
+  } | null> {
     return withDatabaseError('auth_email_lookup', async () => {
-      const result = await this.pool.query<{ id: string; is_verified: boolean; deactivated_at: Date | string | null }>(
-        'SELECT id, is_verified, deactivated_at FROM users WHERE email = $1 LIMIT 1',
+      const result = await this.pool.query<{
+        id: string;
+        is_verified: boolean;
+        two_factor_enabled: boolean;
+        deactivated_at: Date | string | null;
+      }>(
+        'SELECT id, is_verified, two_factor_enabled, deactivated_at FROM users WHERE email = $1 LIMIT 1',
         [email],
       );
       const row = result.rows[0];
       return row ? {
         id: row.id,
         isVerified: row.is_verified,
+        twoFactorEnabled: row.two_factor_enabled,
         deactivatedAt: row.deactivated_at ? (row.deactivated_at instanceof Date ? row.deactivated_at.toISOString() : new Date(row.deactivated_at).toISOString()) : null,
       } : null;
     });
@@ -75,6 +91,10 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
 
   issueVerification(input: IssueVerificationInput): Promise<boolean> {
     return this.verifications.issue(input);
+  }
+
+  verifyTwoFactor(input: VerifyCodeInput): Promise<boolean> {
+    return this.verifications.verifyTwoFactor(input);
   }
 
   confirmEmail(input: ConfirmEmailInput): Promise<boolean> {

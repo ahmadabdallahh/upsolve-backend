@@ -18,6 +18,7 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 
@@ -58,6 +59,7 @@ describe('Google OAuth routes', () => {
       findByIdentifier: jest.fn(),
       findByEmail: jest.fn(),
       issueVerification: jest.fn(),
+      verifyTwoFactor: jest.fn(),
       confirmEmail: jest.fn(),
       resetPassword: jest.fn(),
       reactivateAccount: jest.fn(),
@@ -67,6 +69,7 @@ describe('Google OAuth routes', () => {
       sendPasswordReset: jest.fn(),
       sendEmailChangeVerification: jest.fn(),
       sendEmailChanged: jest.fn(),
+      sendTwoFactorCode: jest.fn(),
       sendAnalysisCompleted: jest.fn(),
       sendAnalysisFailed: jest.fn(),
     };

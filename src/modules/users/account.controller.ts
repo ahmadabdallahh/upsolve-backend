@@ -55,6 +55,31 @@ export class AccountController {
     await this.service.unlinkGoogle(getUserId(request), request.body.password, requestAuditContext(request));
     response.status(204).end();
   };
+
+  readonly enableTwoFactor: RequestHandler = async (request, response) => {
+    await this.service.enableTwoFactor(getUserId(request), proof(request), requestAuditContext(request));
+    response.status(202).json({
+      data: { message: 'If two-factor setup can proceed, a verification code will be sent.' },
+    });
+  };
+
+  readonly confirmTwoFactor: RequestHandler = async (request, response) => {
+    const user = await this.service.confirmTwoFactor(
+      getUserId(request),
+      request.body.code,
+      requestAuditContext(request),
+    );
+    response.status(200).json({ data: { user } });
+  };
+
+  readonly disableTwoFactor: RequestHandler = async (request, response) => {
+    const user = await this.service.disableTwoFactor(
+      getUserId(request),
+      proof(request),
+      requestAuditContext(request),
+    );
+    response.status(200).json({ data: { user } });
+  };
 }
 
 function proof(request: Request): ReauthProof {

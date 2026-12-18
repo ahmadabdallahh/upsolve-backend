@@ -23,6 +23,7 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: 'tourist',
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 
@@ -37,6 +38,7 @@ describe('account routes', () => {
         id: userId,
         email: 'coder@example.com',
         isVerified: true,
+        twoFactorEnabled: false,
         passwordHash: null,
       }),
       findUserAccount: jest.fn().mockResolvedValue(user),
@@ -48,6 +50,9 @@ describe('account routes', () => {
         { provider: 'google', linkedAt: '2026-01-03T10:15:00.000Z' },
       ]),
       unlinkGoogleAccount: jest.fn().mockResolvedValue({ status: 'no_password' }),
+      issueTwoFactorSetup: jest.fn().mockResolvedValue(true),
+      confirmTwoFactorSetup: jest.fn().mockResolvedValue(true),
+      setTwoFactorEnabled: jest.fn(),
     };
     emailChanges = {
       issueEmailChange: jest.fn().mockResolvedValue(true),

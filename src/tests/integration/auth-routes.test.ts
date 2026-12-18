@@ -18,6 +18,7 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 
@@ -30,6 +31,7 @@ describe('authentication routes', () => {
       findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
       findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
       issueVerification: jest.fn().mockResolvedValue(true),
+      verifyTwoFactor: jest.fn().mockResolvedValue(true),
       confirmEmail: jest.fn().mockResolvedValue(true),
       resetPassword: jest.fn().mockResolvedValue(true),
       reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -39,6 +41,7 @@ describe('authentication routes', () => {
       sendPasswordReset: jest.fn().mockResolvedValue(undefined),
       sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
       sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+      sendTwoFactorCode: jest.fn().mockResolvedValue(undefined),
       sendAnalysisCompleted: jest.fn().mockResolvedValue(undefined),
       sendAnalysisFailed: jest.fn().mockResolvedValue(undefined),
     };

@@ -35,3 +35,11 @@ export const deleteAccountSchema = z.strictObject({
 export const unlinkGoogleSchema = z.strictObject({
   password: currentPasswordSchema,
 });
+
+export const twoFactorReauthSchema = z.strictObject({
+  password: currentPasswordSchema.optional(),
+}).optional();
+
+export const twoFactorConfirmSchema = z.strictObject({
+  code: z.string().regex(/^\d{6}$/),
+});

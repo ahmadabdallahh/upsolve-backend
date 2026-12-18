@@ -3,10 +3,11 @@ import { normalizeUserLinks } from '../users/profile.types';
 import type { UserRole } from '../rbac/rbac.types';
 
 export const USER_COLUMNS = `id, username, email, role, codeforces_handle, is_verified, created_at,
-  display_name, bio, links, avatar_key, deactivated_at`;
+  display_name, bio, links, avatar_key, deactivated_at, two_factor_enabled`;
 
 export const ALIASED_USER_COLUMNS = `u.id, u.username, u.email, u.role, u.codeforces_handle,
-  u.is_verified, u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at`;
+  u.is_verified, u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at,
+  u.two_factor_enabled`;
 
 export interface UserRow {
   id: string;
@@ -23,6 +24,7 @@ export interface UserRow {
   links?: unknown;
   avatar_key?: string | null;
   deactivated_at?: Date | string | null;
+  two_factor_enabled?: boolean;
   has_password?: boolean;
 }
 
@@ -40,6 +42,7 @@ export function toUserAccount(row: UserRow): UserAccount {
     links: normalizeUserLinks(row.links),
     avatarUrl: avatarUrl(row.id, row.avatar_key ?? null),
     deactivatedAt: row.deactivated_at ? toIso(row.deactivated_at) : null,
+    twoFactorEnabled: Boolean(row.two_factor_enabled),
     ...(row.has_password !== undefined ? { hasLocalPassword: row.has_password } : {}),
   };
 }
@@ -58,6 +61,7 @@ export function publicUser(user: UserAccount): UserAccount {
     ...(user.links !== undefined ? { links: user.links } : {}),
     ...(user.avatarUrl !== undefined ? { avatarUrl: user.avatarUrl } : {}),
     ...(user.deactivatedAt !== undefined ? { deactivatedAt: user.deactivatedAt } : {}),
+    twoFactorEnabled: user.twoFactorEnabled,
     ...(user.hasLocalPassword !== undefined ? { hasLocalPassword: user.hasLocalPassword } : {}),
   };
 }

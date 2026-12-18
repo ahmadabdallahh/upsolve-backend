@@ -5,6 +5,7 @@ import {
   emailChangedMessage,
   passwordResetMessage,
   verificationMessage,
+  twoFactorCodeMessage,
 } from './mail.messages';
 import type { MailDelivery, MailMessage } from './mail.types';
 
@@ -23,6 +24,10 @@ export abstract class MessageMailDelivery implements MailDelivery {
 
   sendEmailChanged(oldEmail: string, newEmail: string): Promise<void> {
     return this.deliver(emailChangedMessage(oldEmail, newEmail));
+  }
+
+  sendTwoFactorCode(email: string, code: string): Promise<void> {
+    return this.deliver(twoFactorCodeMessage(email, code));
   }
 
   sendAnalysisCompleted(email: string, analysisId: string): Promise<void> {

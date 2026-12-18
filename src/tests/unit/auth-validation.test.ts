@@ -4,8 +4,10 @@ import {
   loginSchema,
   resetPasswordSchema,
   signupSchema,
+  twoFactorLoginSchema,
 } from '../../modules/auth/auth.validation';
 import { updateProfileSchema } from '../../modules/users/users.validation';
+import { twoFactorConfirmSchema, twoFactorReauthSchema } from '../../modules/users/account.validation';
 
 describe('authentication request schemas', () => {
   it('normalizes signup identities and enforces password UTF-8 byte limits', () => {
@@ -68,5 +70,14 @@ describe('authentication request schemas', () => {
     }).success).toBe(true);
     expect(updateProfileSchema.safeParse({ username: 'valid_name' }).success).toBe(true);
     expect(updateProfileSchema.safeParse({ username: 'Invalid Name' }).success).toBe(false);
+  });
+
+  it('validates strict two-factor bodies', () => {
+    expect(twoFactorLoginSchema.safeParse({ email: ' Coder@Example.com ', code: '012345' }).success).toBe(true);
+    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '12345' }).success).toBe(false);
+    expect(twoFactorLoginSchema.safeParse({ email: 'coder@example.com', code: '012345', extra: true }).success).toBe(false);
+    expect(twoFactorReauthSchema.parse({ password: 'current password' })).toEqual({ password: 'current password' });
+    expect(twoFactorReauthSchema.safeParse({ extra: true }).success).toBe(false);
+    expect(twoFactorConfirmSchema.safeParse({ code: '012345' }).success).toBe(true);
   });
 });

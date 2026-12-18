@@ -30,6 +30,7 @@ const baseUser: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
   displayName: null,
   bio: null,

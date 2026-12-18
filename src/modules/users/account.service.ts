@@ -6,7 +6,6 @@ import type { PasswordHasher } from '../auth/auth.types';
 import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
 import type { MailDelivery } from '../mail/mail.types';
 import type {
-  AccountMutationOutcome,
   AccountRepository,
   AccountServiceConfig,
   EmailChangeRepository,
@@ -14,12 +13,20 @@ import type {
   ReauthProof,
   UserAccount,
 } from './account.types';
+import {
+  assertAccountReauth,
+  assertCurrentPassword,
+  assertMutationOutcome,
+  deliverAccountMail,
+} from './account.helpers';
+import { AccountTwoFactorService } from './account-two-factor.service';
 
 const DEFAULT_CHANGE_CODE_LIFETIME_MS = 15 * 60_000;
 
 export class AccountService {
   private readonly now: () => Date;
   private readonly changeCodeLifetimeMs: number;
+  private readonly twoFactor: AccountTwoFactorService;
 
   constructor(
     private readonly repository: AccountRepository,
@@ -31,6 +38,14 @@ export class AccountService {
   ) {
     this.now = config.now ?? (() => new Date());
     this.changeCodeLifetimeMs = config.changeCodeLifetimeMs ?? DEFAULT_CHANGE_CODE_LIFETIME_MS;
+    this.twoFactor = new AccountTwoFactorService(
+      repository,
+      mailer,
+      passwords,
+      config.hmacSecret,
+      () => new Date(this.now().getTime() + this.changeCodeLifetimeMs),
+      audit,
+    );
   }
 
   async requestEmailChange(
@@ -45,7 +60,7 @@ export class AccountService {
       throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before changing it.');
     }
     if (account.email === newEmail) throw new ConflictError('EMAIL_UNCHANGED', 'That is already your email.');
-    await this.assertReauth(account.passwordHash, proof, 'Sign in again before changing email.');
+    await assertAccountReauth(this.passwords, account.passwordHash, proof, 'Sign in again before changing email.');
     if (await this.repository.emailInUse(newEmail, userId)) {
       throw new ConflictError('EMAIL_IN_USE', 'That email is already in use.');
     }
@@ -58,13 +73,13 @@ export class AccountService {
     });
     await this.audit?.record(userId, 'email_change_requested', context);
     if (!issued) return;
-    await this.deliver(() => this.mailer.sendEmailChangeVerification(newEmail, code), 'email_change_verification');
+    await deliverAccountMail(() => this.mailer.sendEmailChangeVerification(newEmail, code), 'email_change_verification');
   }
 
   async confirmEmailChange(userId: string, code: string, proof: ReauthProof, context?: AuditContext): Promise<UserAccount> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    await this.assertReauth(account.passwordHash, proof, 'Sign in again before confirming email.');
+    await assertAccountReauth(this.passwords, account.passwordHash, proof, 'Sign in again before confirming email.');
     const codeHash = createProtectedToken(this.config.hmacSecret, 'email_change', userId, code);
     const changed = await this.emailChanges.confirmEmailChange(userId, codeHash);
     if (changed === 'email_in_use') {
@@ -76,7 +91,7 @@ export class AccountService {
     const user = await this.repository.findUserAccount(userId);
     if (!user) throw new NotFoundError();
     await this.audit?.record(userId, 'email_changed', context);
-    await this.deliver(() => this.mailer.sendEmailChanged(changed.oldEmail, changed.newEmail), 'email_changed');
+    await deliverAccountMail(() => this.mailer.sendEmailChanged(changed.oldEmail, changed.newEmail), 'email_changed');
     return user;
   }
 
@@ -89,7 +104,8 @@ export class AccountService {
   ): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    await this.assertReauth(
+    await assertAccountReauth(
+      this.passwords,
       account.passwordHash,
       { password: input.currentPassword, recentReauth: proof.recentReauth },
       'Sign in with Google again before setting a password.',
@@ -102,25 +118,27 @@ export class AccountService {
   async deactivateAccount(userId: string, proof: ReauthProof, context?: AuditContext): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    await this.assertReauth(
+    await assertAccountReauth(
+      this.passwords,
       account.passwordHash,
       proof,
       'Sign in with Google again before deactivating the account.',
     );
-    this.assertMutationOutcome(await this.repository.deactivateAccount(userId));
+    assertMutationOutcome(await this.repository.deactivateAccount(userId));
     await this.audit?.record(userId, 'account_deactivated', context);
   }
 
   async deleteAccount(userId: string, proof: ReauthProof, context?: AuditContext): Promise<void> {
     const account = await this.repository.findAccount(userId);
     if (!account) throw new NotFoundError();
-    await this.assertReauth(
+    await assertAccountReauth(
+      this.passwords,
       account.passwordHash,
       proof,
       'Sign in with Google again before deleting the account.',
     );
     const avatarKey = this.config.avatarCleanup ? await this.config.avatarCleanup.findAvatarKey(userId) : null;
-    this.assertMutationOutcome(await this.repository.deleteAccount(userId));
+    assertMutationOutcome(await this.repository.deleteAccount(userId));
     await this.audit?.record(null, 'account_deleted', context);
     if (avatarKey && this.config.avatarCleanup) {
       await this.config.avatarCleanup.remove(avatarKey).catch((error: unknown) => {
@@ -129,6 +147,18 @@ export class AccountService {
         });
       });
     }
+  }
+
+  enableTwoFactor(userId: string, proof: ReauthProof, context?: AuditContext): Promise<void> {
+    return this.twoFactor.enableTwoFactor(userId, proof, context);
+  }
+
+  confirmTwoFactor(userId: string, code: string, context?: AuditContext): Promise<UserAccount> {
+    return this.twoFactor.confirmTwoFactor(userId, code, context);
+  }
+
+  disableTwoFactor(userId: string, proof: ReauthProof, context?: AuditContext): Promise<UserAccount> {
+    return this.twoFactor.disableTwoFactor(userId, proof, context);
   }
 
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]> {
@@ -141,46 +171,12 @@ export class AccountService {
     if (account.passwordHash === null) {
       throw new ConflictError('LOCAL_PASSWORD_REQUIRED', 'Set a password before unlinking Google.');
     }
-    await this.assertCurrentPassword(password, account.passwordHash);
+    await assertCurrentPassword(this.passwords, password, account.passwordHash);
     const result = await this.repository.unlinkGoogleAccount(userId);
     if (result.status === 'not_linked' || result.status === 'user_not_found') throw new NotFoundError();
     if (result.status === 'no_password') {
       throw new ConflictError('LOCAL_PASSWORD_REQUIRED', 'Set a password before unlinking Google.');
     }
     await this.audit?.record(userId, 'google_unlinked', context);
-  }
-
-  private assertMutationOutcome(outcome: AccountMutationOutcome): void {
-    if (outcome === 'last_admin') throw new ConflictError('LAST_ADMIN_REQUIRED');
-    if (outcome === 'not_found') throw new NotFoundError();
-  }
-
-  private async assertReauth(
-    passwordHash: string | null,
-    proof: ReauthProof,
-    googleMessage: string,
-  ): Promise<void> {
-    if (passwordHash !== null) {
-      await this.assertCurrentPassword(proof.password, passwordHash);
-      return;
-    }
-    if (!proof.recentReauth) throw new HttpError(403, 'REAUTH_REQUIRED', googleMessage);
-  }
-
-  private async assertCurrentPassword(password: string | undefined, passwordHash: string): Promise<void> {
-    if (!password) throw new HttpError(403, 'REAUTH_REQUIRED', 'Current password is required.');
-    if (!await this.passwords.compare(password, passwordHash)) {
-      throw new HttpError(403, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect.');
-    }
-  }
-
-  private async deliver(send: () => Promise<void>, purpose: string): Promise<void> {
-    try {
-      await send();
-    } catch (error: unknown) {
-      logger.error(`account.${purpose}_email_delivery_failed`, {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-    }
   }
 }
