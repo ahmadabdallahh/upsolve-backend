@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CodeforcesError } from '../../utils/application-error';
 import {
   codeforcesContestSchema,
+  codeforcesProblemsetSchema,
   codeforcesRatingChangeSchema,
   codeforcesSubmissionSchema,
   codeforcesUserSchema,
@@ -10,12 +11,14 @@ import { CodeforcesApiRequester } from './codeforces.request';
 import type { CodeforcesApiRequestOptions } from './codeforces.request';
 import {
   normalizeContestMetadata,
+  normalizeProblemset,
   normalizeProfile,
   normalizeRatingChange,
   normalizeSubmission,
 } from './normalizer';
 import type {
   NormalizedContestMetadata,
+  NormalizedProblem,
   NormalizedProfile,
   NormalizedRatingChange,
   NormalizedSubmission,
@@ -88,6 +91,17 @@ export class CodeforcesHttpClient implements CodeforcesClient {
       signal,
     );
     return contests.map(normalizeContestMetadata);
+  }
+
+
+  async getProblemset(signal: AbortSignal): Promise<NormalizedProblem[]> {
+    const problemset = await this.requester.getResult(
+      'problemset.problems',
+      {},
+      codeforcesProblemsetSchema,
+      signal,
+    );
+    return normalizeProblemset(problemset);
   }
 
   private fetchSubmissionPage(

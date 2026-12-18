@@ -14,6 +14,9 @@ import { AnalysisSectionRunner, type AiInterpreterRun } from './analysis.section
 import type { AnalysisSectionName } from '../ai/section-schemas';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { applyAnalysisSelection } from './analysis.selection';
+import type { ProblemRecommender } from '../recommendations/problem-recommender';
+import type { RecommendedProblem } from '../recommendations/recommendation.selector';
+import { logger } from '../../utils/logger';
 
 const BASE_MESSAGES = {
   fetching: 'Fetching Codeforces activity',
@@ -40,6 +43,7 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     private readonly engine: DeterministicAnalysisEngine,
     private readonly sections: AnalysisSectionRunner,
     now: () => Date = () => new Date(),
+    private readonly recommender?: ProblemRecommender,
   ) {
     this.now = now;
   }
@@ -95,10 +99,27 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     }
     events.progress({ stage: 'normalizing', progress: 15, message: BASE_MESSAGES.normalizing });
     events.progress({ stage: 'calculating_metrics', progress: 25, message: BASE_MESSAGES.calculating });
+    const deterministic = this.engine.analyze({ profile, ratingChanges, submissions });
+    let recommendedProblems: RecommendedProblem[] = [];
+    if (this.recommender) {
+      try {
+        recommendedProblems = await this.recommender.recommend(
+          { profile, deterministic, submissions },
+          signal,
+        );
+      } catch (error) {
+        if (signal.aborted) throw signal.reason;
+        logger.warn('analysis.recommendations_unavailable', {
+          errorName: error instanceof Error ? error.name : undefined,
+          errorCode: error instanceof HttpError ? error.code : undefined,
+        });
+      }
+    }
     return {
-      deterministic: this.engine.analyze({ profile, ratingChanges, submissions }),
+      deterministic,
       submissionsFetched: submissions.length,
       ratingChangesFetched: ratingChanges.length,
+      recommendedProblems,
     };
   }
 }
@@ -107,6 +128,7 @@ interface CalculatedAnalysis {
   deterministic: DeterministicAnalysis;
   submissionsFetched: number;
   ratingChangesFetched: number;
+  recommendedProblems: RecommendedProblem[];
 }
 
 function buildReport(
@@ -138,6 +160,7 @@ function buildReport(
       ai: { provider: ai.provider, model: ai.model, promptVersion: ai.promptVersion },
     },
     ...deterministic,
+    recommendedProblems: calculated.recommendedProblems,
     interpretations: ai.interpretations,
   };
 }

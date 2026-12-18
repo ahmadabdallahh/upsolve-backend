@@ -83,12 +83,24 @@ export interface EvidenceSignal {
   };
 }
 
+export interface TopicStrengthEntry {
+  tag: string;
+  state: 'strong' | 'improving' | 'weak';
+  solveRate: number | null;
+  attemptedProblems: number;
+  solvedProblems: number;
+  recentAcceptanceRate: number | null;
+  earlierAcceptanceRate: number | null;
+  trendDelta: number | null;
+}
+
 export interface DeterministicAnalysis {
   analysisWindow: AnalysisWindow;
   profile: NormalizedProfile;
   activityMetrics: ActivityMetrics;
   performanceMetrics: PerformanceMetrics;
   topicStatistics: TopicStatistic[];
+  topicStrengthMap?: TopicStrengthEntry[];
   difficultyStatistics: DifficultyStatistic[];
   consistencyMetrics: ConsistencyMetrics;
   languageStatistics: LanguageStatistic[];

@@ -1,5 +1,6 @@
 import {
   codeforcesContestSchema,
+  codeforcesProblemsetSchema,
   codeforcesRatingChangeSchema,
   codeforcesSubmissionSchema,
   codeforcesUserSchema,
@@ -46,6 +47,17 @@ export interface NormalizedSubmission {
   verdict: SubmissionVerdict;
   language: string | null;
   participantType: string | null;
+}
+
+
+export interface NormalizedProblem {
+  contestId: number;
+  index: string;
+  identity: string;
+  title: string;
+  rating: number | null;
+  tags: string[];
+  solvedCount: number | null;
 }
 
 export function normalizeProfile(input: unknown): NormalizedProfile {
@@ -104,6 +116,31 @@ export function normalizeSubmission(input: unknown): NormalizedSubmission {
     language: normalizeOptionalText(submission.programmingLanguage),
     participantType: normalizeOptionalText(submission.author?.participantType),
   };
+}
+
+
+export function normalizeProblemset(input: unknown): NormalizedProblem[] {
+  const problemset = codeforcesProblemsetSchema.parse(input);
+  const statistics = new Map<string, number>();
+  for (const statistic of problemset.problemStatistics ?? []) {
+    const key = `${statistic.contestId}:${statistic.index.trim()}`;
+    if (statistic.solvedCount !== undefined) statistics.set(key, statistic.solvedCount);
+  }
+
+  return problemset.problems.map((problem) => {
+    const index = problem.index.trim();
+    const contestId = problem.contestId;
+    const identity = `${contestId}:${index}`;
+    return {
+      contestId,
+      index,
+      identity,
+      title: problem.name.trim(),
+      rating: problem.rating ?? null,
+      tags: normalizeTags(problem.tags ?? []),
+      solvedCount: statistics.get(identity) ?? null,
+    };
+  });
 }
 
 function normalizeOptionalText(value: string | null | undefined): string | null {

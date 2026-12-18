@@ -70,6 +70,26 @@ export const codeforcesSubmissionSchema = z.object({
   programmingLanguage: z.string().nullable().optional(),
 }).passthrough();
 
+
+const problemsetProblemSchema = z.object({
+  contestId: positiveInteger,
+  index: z.string(),
+  name: z.string(),
+  rating: positiveInteger.optional(),
+  tags: z.array(z.string()).optional(),
+}).passthrough();
+
+const problemsetProblemStatisticSchema = z.object({
+  contestId: positiveInteger,
+  index: z.string(),
+  solvedCount: nonNegativeInteger.optional(),
+}).passthrough();
+
+export const codeforcesProblemsetSchema = z.object({
+  problems: z.array(problemsetProblemSchema),
+  problemStatistics: z.array(problemsetProblemStatisticSchema).optional(),
+}).passthrough();
+
 export type CodeforcesUser = z.infer<typeof codeforcesUserSchema>;
 export type CodeforcesRatingChange = z.infer<typeof codeforcesRatingChangeSchema>;
 export type CodeforcesSubmission = z.infer<typeof codeforcesSubmissionSchema>;

@@ -456,7 +456,7 @@ Lists only the authenticated user's analyses, newest first. Authentication requi
 ```json
 {"data":{"analyses":[{"id":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","codeforcesUsername":"tourist","status":"completed","selection":{"dateRange":{"from":"2026-01-01","to":"2026-03-31"}},"startedAt":"2026-01-03T10:15:01.000Z","completedAt":"2026-01-03T10:16:00.000Z","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":null}}
 ```
-`selection` is the persisted normalized selection or `null` for a full-history analysis.
+`selection` is the persisted normalized selection or `null` for a full-history analysis. Completed `fullContent` reports for new analyses also include optional deterministic `topicStrengthMap` (strong/improving/weak per tag) and optional `recommendedProblems` (Codeforces problem links with deterministic reasons); legacy stored reports may omit them.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/analyses/:analysisId`

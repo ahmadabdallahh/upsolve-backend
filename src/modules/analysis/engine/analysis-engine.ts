@@ -9,6 +9,7 @@ import {
 } from './problem-statistics';
 import { calculateLanguages, sortRatingProgression } from './profile-statistics';
 import { indexProblems, uniqueSubmissions } from './problem-index';
+import { calculateTopicStrength } from './topic-strength';
 import { deterministicAnalysisSchema } from './schemas/deterministic-analysis.schema';
 
 export class DeterministicAnalysisEngine {
@@ -18,6 +19,12 @@ export class DeterministicAnalysisEngine {
     const topicStatistics = calculateTopics(submissions);
     const activity = calculateActivity(submissions, problems.size, countSolved(problems));
     const signals = calculateSignals(topicStatistics, activity.activityMetrics.uniqueProblemSolveRate);
+    const topicStrengthMap = calculateTopicStrength(
+      topicStatistics,
+      signals.strengths,
+      signals.weaknesses,
+      submissions,
+    );
 
     const report: DeterministicAnalysis = {
       analysisWindow: activity.analysisWindow,
@@ -25,6 +32,7 @@ export class DeterministicAnalysisEngine {
       activityMetrics: activity.activityMetrics,
       performanceMetrics: calculatePerformance(submissions, problems, input.ratingChanges.length),
       topicStatistics,
+      topicStrengthMap,
       difficultyStatistics: calculateDifficulty(problems),
       consistencyMetrics: activity.consistencyMetrics,
       languageStatistics: calculateLanguages(submissions),
@@ -32,7 +40,8 @@ export class DeterministicAnalysisEngine {
       strengths: signals.strengths,
       weaknesses: signals.weaknesses,
     };
-    return deterministicAnalysisSchema.parse(report);
+    const parsed = deterministicAnalysisSchema.parse(report);
+    return { ...parsed, topicStrengthMap };
   }
 }
 

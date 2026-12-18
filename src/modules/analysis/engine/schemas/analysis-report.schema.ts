@@ -30,10 +30,22 @@ const metadataSchema = z.strictObject({
   }),
 });
 
+const recommendedProblemSchema = z.strictObject({
+  contestId: z.number().safe().int().positive(),
+  problemIndex: z.string().trim().min(1),
+  problemIdentity: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  rating: z.number().safe().int().positive().nullable(),
+  tags: z.array(z.string().trim().min(1)).max(20),
+  reason: z.string().trim().min(1).max(400),
+  url: z.string().url(),
+});
+
 const analysisReportFieldsSchema = z.strictObject({
   schemaVersion: z.literal('1.0.0'),
   metadata: metadataSchema,
   ...deterministicAnalysisFieldsSchema.shape,
+  recommendedProblems: z.array(recommendedProblemSchema).max(10).optional(),
   interpretations: z.strictObject({
     performance: outputSchemas.performance,
     topics: outputSchemas.topics,
@@ -92,6 +104,7 @@ function pickDeterministic(
     activityMetrics,
     performanceMetrics,
     topicStatistics,
+    topicStrengthMap,
     difficultyStatistics,
     consistencyMetrics,
     languageStatistics,
@@ -105,6 +118,7 @@ function pickDeterministic(
     activityMetrics,
     performanceMetrics,
     topicStatistics,
+    topicStrengthMap,
     difficultyStatistics,
     consistencyMetrics,
     languageStatistics,

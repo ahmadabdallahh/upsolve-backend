@@ -1,0 +1,116 @@
+import { ProblemsetCache, PROBLEMSET_CACHE_TTL_MS } from '../../modules/recommendations/problemset-cache';
+import type { NormalizedProblem } from '../../modules/codeforces/normalizer';
+
+function problem(identity: string): NormalizedProblem {
+  const [contestId, index] = identity.split(':');
+  return {
+    contestId: Number(contestId),
+    index: index ?? 'A',
+    identity,
+    title: `Problem ${identity}`,
+    rating: 1200,
+    tags: ['dp'],
+    solvedCount: 1,
+  };
+}
+
+describe('ProblemsetCache', () => {
+  it('uses a 24 hour TTL and caches until expiry', async () => {
+    let now = 1_000;
+    const cache = new ProblemsetCache({ now: () => now });
+    const loader = jest.fn().mockResolvedValue([problem('1:A')]);
+    const signal = new AbortController().signal;
+
+    await cache.load(loader, signal);
+    await cache.load(loader, signal);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(PROBLEMSET_CACHE_TTL_MS).toBe(24 * 60 * 60_000);
+
+    now += PROBLEMSET_CACHE_TTL_MS;
+    await cache.load(loader, signal);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns copies so caller mutation cannot poison the cache', async () => {
+    const loader = jest.fn().mockResolvedValue([problem('1:A')]);
+    const cache = new ProblemsetCache();
+    const signal = new AbortController().signal;
+
+    const first = await cache.load(loader, signal);
+    first[0]!.tags.push('mutated');
+    first.push(problem('2:B'));
+
+    const second = await cache.load(loader, signal);
+    expect(second).toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates concurrent loads with single-flight', async () => {
+    let resolveLoader: ((value: NormalizedProblem[]) => void) | undefined;
+    const loader = jest.fn().mockImplementation(() => new Promise<NormalizedProblem[]>((resolve) => {
+      resolveLoader = resolve;
+    }));
+    const cache = new ProblemsetCache();
+    const signal = new AbortController().signal;
+
+    const first = cache.load(loader, signal);
+    const second = cache.load(loader, signal);
+    resolveLoader?.([problem('1:A')]);
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      [problem('1:A')],
+      [problem('1:A')],
+    ]);
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not cache failures and retries on the next load', async () => {
+    const loader = jest.fn()
+      .mockRejectedValueOnce(new Error('upstream failed'))
+      .mockResolvedValueOnce([problem('1:A')]);
+    const cache = new ProblemsetCache();
+    const signal = new AbortController().signal;
+
+    await expect(cache.load(loader, signal)).rejects.toThrow('upstream failed');
+    await expect(cache.load(loader, signal)).resolves.toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('times out the shared load with CODEFORCES_TIMEOUT and does not cache it', async () => {
+    const loader = jest.fn()
+      .mockImplementationOnce(() => new Promise<NormalizedProblem[]>(() => undefined))
+      .mockResolvedValueOnce([problem('1:A')]);
+    const cache = new ProblemsetCache({ timeoutMs: 10 });
+    const signal = new AbortController().signal;
+
+    await expect(cache.load(loader, signal)).rejects.toMatchObject({
+      status: 504,
+      code: 'CODEFORCES_TIMEOUT',
+    });
+    await expect(cache.load(loader, signal)).resolves.toEqual([problem('1:A')]);
+  });
+
+  it('isolates caller aborts from the shared loader', async () => {
+    let resolveLoader: ((value: NormalizedProblem[]) => void) | undefined;
+    let loaderSignal: AbortSignal | undefined;
+    const loader = jest.fn().mockImplementation((signal: AbortSignal) => {
+      loaderSignal = signal;
+      return new Promise<NormalizedProblem[]>((resolve) => {
+        resolveLoader = resolve;
+      });
+    });
+    const cache = new ProblemsetCache();
+    const controller = new AbortController();
+    const reason = new Error('caller cancelled');
+
+    const abortedCaller = cache.load(loader, controller.signal);
+    const activeCaller = cache.load(loader, new AbortController().signal);
+    controller.abort(reason);
+
+    await expect(abortedCaller).rejects.toBe(reason);
+    expect(loaderSignal?.aborted).toBe(false);
+    resolveLoader?.([problem('1:A')]);
+    await expect(activeCaller).resolves.toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+});

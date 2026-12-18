@@ -76,6 +76,37 @@ describe('analysis report schema', () => {
     }).success).toBe(false);
   });
 
+  it('accepts legacy reports without topicStrengthMap or recommendedProblems', () => {
+    const { topicStrengthMap: _topicStrengthMap, ...legacy } = report;
+    const parsed = analysisReportV1Schema.parse(legacy);
+
+    expect(parsed).not.toHaveProperty('topicStrengthMap');
+    expect(parsed).not.toHaveProperty('recommendedProblems');
+  });
+
+  it('accepts optional recommendedProblems within schema bounds', () => {
+    const withRecommendations = {
+      ...report,
+      recommendedProblems: [{
+        contestId: 20,
+        problemIndex: 'C',
+        problemIdentity: '20:C',
+        title: 'Interesting Problem',
+        rating: 1600,
+        tags: ['dp', 'graphs'],
+        reason: 'Targets your weakest topic with an appropriate rating.',
+        url: 'https://codeforces.com/problemset/problem/20/C',
+      }],
+    };
+    expect(analysisReportV1Schema.parse(withRecommendations)).toMatchObject({
+      recommendedProblems: [{ problemIdentity: '20:C', rating: 1600 }],
+    });
+    expect(analysisReportV1Schema.safeParse({
+      ...withRecommendations,
+      recommendedProblems: [{ ...withRecommendations.recommendedProblems[0]!, url: 'not-a-url' }],
+    }).success).toBe(false);
+  });
+
   it('rejects mismatched profile metadata and unsupported AI references', () => {
     const invalidHandle = {
       ...report,

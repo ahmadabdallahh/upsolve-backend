@@ -18,11 +18,13 @@ AnalysisReportV1 {
   ratingProgression: RatingPoint[],
   strengths: EvidenceSignal[],
   weaknesses: EvidenceSignal[],
+  topicStrengthMap?: TopicStrengthEntry[],
+  recommendedProblems?: RecommendedProblem[],
   interpretations: AIInterpretations
 }
 ```
 
-Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 3339 UTC strings. Counts are safe integers >= 0. Ratios are finite numbers in `[0, 1]`, or `null` when their denominator is zero.
+Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 3339 UTC strings. Counts are safe integers >= 0. Ratios are finite numbers in `[0, 1]`, or `null` when their denominator is zero. `topicStrengthMap` and `recommendedProblems` are optional for backward compatibility with legacy stored reports; new analyses always emit `topicStrengthMap` and emit `recommendedProblems` (empty array when catalog/recommendation generation is unavailable).
 
 ## Fields
 
@@ -37,6 +39,8 @@ Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 333
 - `languageStatistics[]`: `language`; `submissionCount`, `acceptedSubmissionCount`, `uniqueProblemsSolved` (integer); `submissionAcceptanceRate` (ratio|null).
 - `ratingProgression[]`: `contestId` (integer); `contestName`; `date` UTC timestamp; `ratingBefore`, `ratingAfter` (integer); `change` (signed integer).
 - `strengths[]`, `weaknesses[]`: `tag`; `classification` respectively `"relative_strength"` or `"growth_area"`; `evidence:{attemptedProblems:integer, topicSolveRate:ratio, overallSolveRate:ratio|null, differenceFromOverall:number|null}`. No AI-generated numeric score is included.
+- `topicStrengthMap[]` (optional, legacy compatibility): `tag`; `state` (`"strong"|"improving"|"weak"`); `solveRate` (ratio|null); `attemptedProblems`, `solvedProblems` (integer); `recentAcceptanceRate`, `earlierAcceptanceRate` (ratio|null); `trendDelta` (number|null, fraction difference in `[-1,1]`). Sorted by state order `strong|improving|weak` then tag ascending. State priority: `strong` when tag has a strength signal or has >=5 attempted problems with solve rate >=0.6; otherwise `improving` when a tag's chronological recent/earlier half acceptance-rate delta is >=0.1 and the recent half has >=3 submissions; otherwise `weak`.
+- `recommendedProblems[]` (optional, legacy compatibility): `{contestId: positive integer, problemIndex, problemIdentity, title, rating: positive integer|null, tags: string[], reason: string (<=400 chars), url: URL}`. Up to 6 deterministic Codeforces problem recommendations from cached `problemset.problems` (24h in-memory single-flight cache) and cached user submissions: solved problems excluded, weak tags preferred (fallback lowest topic solve rates), rating band around current/max rating widened deterministically if needed, ranked by weak-tag overlap, rating proximity, solved count, contest id, index. Each reason cites matched weak tag(s) with solve rate/attempted count and rating context; no extra AI call and generation failure does not fail the analysis.
 
 `interpretations` contains five separately generated, validated sections:
 
@@ -83,9 +87,13 @@ Buckets are fixed 200-point bands: `<800`, `800-999`, `1000-1199`, continuing in
 
 All dates use UTC. `metadata.analysisWindow` is the timestamp range of included submissions only; both bounds are null when there are no submissions, even if the account has rating changes. `activeDays` is the number of distinct UTC calendar days with at least one included submission. `observedDays` is the inclusive UTC day span from the earliest to latest included submission; both are zero when there are no submissions. `activeDayRatio = activeDays / observedDays` or `null` when `observedDays` is zero. `longestActiveStreakDays` is the longest run of consecutive active UTC dates. `averageSubmissionsPerActiveDay = submissionCount / activeDays`, or `null` with no active days. `medianDaysBetweenActiveDays` is the median of day gaps between sorted active dates; it is `null` with fewer than two active days.
 
-### Strength and weakness signals
+### Strength, weakness, and topic strength signals
 
-Compute the overall unique-problem solve rate and each tag's unique-problem solve rate. Require at least **5** attempted distinct problems for a tag. A tag is a strength when its rate is at least **0.15** above the non-null overall rate; it is a weakness when at least **0.15** below it. Emit no signal for insufficient samples or when the overall rate is null. Signals are sorted by tag ascending for stable output. These are relative descriptive flags, not population rankings or skill scores.
+Compute the overall unique-problem solve rate and each tag's unique-problem solve rate. Require at least **5** attempted distinct problems for a tag. A tag is a strength when its rate is at least **0.15** above the non-null overall rate; it is a weakness when at least **0.15** below it. Emit no signal for insufficient samples or when the overall rate is null. Signals are sorted by tag ascending for stable output. These are relative descriptive flags, not population rankings or skill scores. `topicStrengthMap` separately classifies every topic with three states (strong/improving/weak) using the rules above; `trendDelta` compares acceptance rate across chronological halves of that tag's submissions and is `null` when either half is empty.
+
+### Recommended problems
+
+During analysis, after deterministic metrics are computed, the backend may fetch the Codeforces problemset through `problemset.problems` (cached in process memory for 24 hours, single-flight, 30-second load timeout; failures are not cached). The selector excludes already-solved problem identities, prefers weak tags/difficulty context, targets a rating band around the profile's current (or max) rating, widens deterministically when fewer than five candidates exist, and returns up to six deterministic items with stable reasons and Codeforces URLs. Recommendation generation is best-effort: failures log a warning and produce an empty array without failing the analysis; old stored reports without the field remain valid.
 
 ## Contest performance analysis
 
