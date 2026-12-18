@@ -4,13 +4,13 @@ The backend analyzes public Codeforces activity and produces validated, personal
 
 ## Features
 
-- Signup, email verification, login/logout, password recovery, Google sign-in/account linking, and profile management.
+- Signup, email verification, login/logout, email-OTP two-factor authentication, password recovery, Google sign-in/account linking, and profile management.
 - Global role-based access control (`user`/`admin`/`coach`, default `user`): DB-backed immediate role checks, optional `INITIAL_ADMIN_EMAIL` bootstrap (cached `admin_exists`/`promoted`; `no_candidate` retries every 30s with a warning; runs at startup and on all `/api/v1` requests including `/api/v1/auth/csrf`), unified last-active-admin protection locked by `pg_advisory_xact_lock(740001)`, admin user/role/session/coach-link management, admin read-only `/api/v1/admin/analyses*` (self-service `/api/v1/analyses*` retained) and audit log (append-only, actor/target snapshots), and read-only coach access to active verified assigned students' profiles and analyses (no coach email/deactivatedAt exposure; links persist but access is gated at read time).
-- Codeforces profile, submission, and rating-history analysis with normalized, validated source data, plus analysis time-window/contest-subset selection persisted per run (`metadata.selection`).
+- Codeforces profile, submission, and rating-history analysis with normalized, validated source data, 15-minute bounded in-process caching for full analyses, >50k submission pagination up to a 500,000 safety cap, plus analysis time-window/contest-subset selection persisted per run (`metadata.selection`).
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
 - Complete JSONB reports, owned history/pagination with strict status/handle filters and selection exposure, owner-only deterministic analysis comparison (scalar deltas/directions + collection diffs), atomic owner-only bulk delete, visualization data, and POST + fetch-based SSE progress with durable background processing.
 - Deterministic participant-aware contest performance analysis with cursor-paginated rated contest list/detail, official `CONTESTANT` vs non-official classification, `windowSource` fallback marker, missed opportunities and later upsolves, and duplicate-conflict `502 CONFLICTING_SUBMISSION_ID`; bounded 15-minute in-memory cache (100 handles / 200,000 submissions / 4 pending loads), 75-second cold-load timeout, cancel-isolated single-flight, and no database schema changes.
-- PostgreSQL transactions, session storage, request validation, CSRF defenses, and endpoint-specific rate limits.
+- PostgreSQL transactions, session storage, request validation, CSRF defenses, endpoint-specific rate limits (optional shared Redis store via `REDIS_URL`), W3C traceparent distributed tracing, and automated deploy/startup migrations.
 
 ## Technology
 
@@ -45,6 +45,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `UPLOAD_DIR` | Local avatar upload directory (default `uploads`, gitignored) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
 | `INITIAL_ADMIN_EMAIL` | Optional email of an active verified user to promote to admin while no active admin exists (startup on non-Vercel and all `/api/v1` request bootstrap; empty = disabled) |
+| `REDIS_URL` | Optional `redis:`/`rediss:` URL for shared rate-limit counters across instances (memory fallback when unset/unavailable) |
 
 ## Database setup
 
@@ -56,7 +57,7 @@ npm run db:seed
 npm run dev
 ```
 
-`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types; migration 009 adds global `users.role` (`user|admin|coach`), `coach_students` links, and `admin_audit_events`; migration 010 normalizes admin audit timestamps to milliseconds, sets the millisecond default, and recreates the created_at cursor index for raw `(created_at DESC, id DESC)` reads; migration 011 adds nullable `analyses.selection` (`jsonb`) for scoped analysis selection. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
+`db:seed` applies pending SQL migrations in filename order, records them in `schema_migrations`, and runs them in a transaction. It is safe to rerun; `npm run db:migrate` is an alias. Migration 001 creates the application and PostgreSQL session tables; migration 002 enables Google OAuth persistence; migration 004 adds account/sharing/mail-outbox schema; migration 005 adds durable Gemini daily usage tracking; migration 006 adds BYOK AI settings; migration 007 adds account profile/settings, sessions tracking, and audit events; migration 008 expands audit event types; migration 009 adds global `users.role` (`user|admin|coach`), `coach_students` links, and `admin_audit_events`; migration 010 normalizes admin audit timestamps to milliseconds, sets the millisecond default, and recreates the created_at cursor index for raw `(created_at DESC, id DESC)` reads; migration 011 adds nullable `analyses.selection` (`jsonb`) for scoped analysis selection; migration 014 adds email-OTP two-factor authentication (`users.two_factor_enabled`, `two_factor`/`two_factor_setup` verification purposes, two-factor audit events). `vercel.json` build runs pending migrations automatically, and non-Vercel server startup runs them before boot. Configure `GOOGLE_OAUTH_REDIRECT_URL` to the exact callback URL registered with Google, such as `http://localhost:8000/api/v1/auth/google/callback` for local development.
 
 ## Vercel demo deployment
 
@@ -110,8 +111,9 @@ src/
 - [Security](docs/SECURITY.md)
 - [Development conventions](docs/DEVELOPMENT.md)
 - [Test report](docs/TEST_REPORT.md)
+- [Secret rotation runbook](docs/SECRET_ROTATION.md)
 - [Feature checklist](TODO.md)
 
 ## Initial decisions and unresolved items
 
-The project uses a modular monolith, PostgreSQL-backed sessions, cookie sessions, versioned JSON endpoints, durable mail outbox/cleanup jobs, durable Gemini daily quota, health/metrics endpoints, and one POST-based SSE endpoint. Authenticated sessions expire after seven days absolutely, in addition to the rolling 24-hour idle expiry. Production still requires deployment-specific shared rate-limit storage for multiple instances, SMTP delivery operations, external key rotation, and deployment topology decisions. The dedicated aggressive testing phase is separate; `npm test` is not a production-readiness certification. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](docs/SECURITY.md).
+The project uses a modular monolith, PostgreSQL-backed sessions, cookie sessions, versioned JSON endpoints, durable mail outbox/cleanup jobs, durable Gemini daily quota, health/metrics endpoints, and one POST-based SSE endpoint. Authenticated sessions expire after seven days absolutely, in addition to the rolling 24-hour idle expiry. Production still requires SMTP delivery operations, executing external key rotation ([SECRET_ROTATION.md](docs/SECRET_ROTATION.md)), and deployment topology decisions. The dedicated aggressive testing phase is separate; `npm test` is not a production-readiness certification. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](docs/SECURITY.md).

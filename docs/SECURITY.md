@@ -108,7 +108,7 @@ RBAC persistence and mutations are summarized in [DATABASE_SCHEMA.md](DATABASE_S
 
 ## Rate limits and enumeration
 
-Apply the global and route-specific quotas in `API_ENDPOINTS.md`. Authentication, verification, recovery, profile-write, and analysis creation need tighter categories. The initial in-memory limiter is per process; multi-replica production needs a shared store or trusted edge enforcement before relying on aggregate quotas.
+Apply the global and route-specific quotas in `API_ENDPOINTS.md`. Authentication, verification, recovery, profile-write, and analysis creation need tighter categories. When `REDIS_URL` (`redis:` or `rediss:`) is configured, both global and endpoint limiters use an atomic Redis fixed-window store with unique per-limiter prefixes so multiple instances share quotas; missing or failing Redis falls back to the in-memory `MemoryStore` and logs one warning. Without `REDIS_URL`, limiters stay process-local.
 
 Signup, verification resend, and forgot-password responses do not reveal account existence. Verification/resend/email-change issuance has a 60-second per-user/purpose cooldown. Outbound mail is queued in the durable `mail_outbox` table after state changes and delivered by a single-instance background processor with up to 5 attempts and exponential backoff (capped at 1 hour); enqueue failures are logged, and overlapping processor runs are guarded in-process. Incorrect login credentials use a generic invalid-credentials response; a correct password for an unverified account receives the documented verification-required response.
 
@@ -124,9 +124,18 @@ Signup, verification resend, and forgot-password responses do not reveal account
 
 Send only aggregate, validated metrics and a normalized Codeforces handle when needed. Do not send raw submission text/source code, email, password, session data, or verification/reset material. Treat handles and any external strings as untrusted data, never prompt instructions. Use fixed versioned prompts and validate every structured response before persistence.
 
+## Two-factor authentication
+
+- Email-OTP two-factor is optional per user (`users.two_factor_enabled`). When enabled, password login verifies the password, stores a single-use HMAC-protected 6-digit `two_factor` verification code (15-minute lifetime, 5-attempt limit, 60-second issuance cooldown), sends it through the mail outbox, and returns `202` with `twoFactorRequired`; no session is created and `login` is audited only after `POST /auth/login/two-factor` consumes the code, rotates the session, and preserves the session-bound CSRF token.
+- Enabling requires re-authentication (current password for local accounts or recent 15-minute Google login for Google-only accounts), issues a `two_factor_setup` code, and only enables after `POST /users/me/two-factor/confirm`. Disabling requires the same re-authentication. Enabled/disabled actions are recorded as `two_factor_enabled`/`two_factor_disabled` auth audit events. Two-factor login/resend uses the `verification` rate category (`5/15 min/IP + normalized account`).
+
+## Distributed tracing
+
+- Every request parses a valid W3C `traceparent` (version `00`, non-zero 32-hex trace id / 16-hex span id) or generates one, stores the trace context in `AsyncLocalStorage`, and responds with refreshed `traceparent` + `X-Trace-Id`. Structured logger JSON includes `traceId`/`spanId` under active context. Outbound Codeforces and OpenAI-compatible BYOK requests propagate `traceparent`. Context is lightweight (no external collector dependency); pair with the deployment log pipeline for distributed search.
+
 ## Secrets and transport
 
-Provide secrets through the deployment secret manager or local untracked `.env`. `.env.example` contains placeholders only. Required secrets include `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, SMTP credentials, and `GOOGLE_GENAI_API_KEY`; never print them during startup or include them in logs. Require HTTPS in production and protect PostgreSQL/SMTP/provider credentials with least privilege.
+Provide secrets through the deployment secret manager or local untracked `.env`. `.env.example` contains placeholders only. Required secrets include `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, SMTP credentials, and `GOOGLE_GENAI_API_KEY`; optional `REDIS_URL` enables shared rate limits. Never print them during startup or include them in logs. Require HTTPS in production and protect PostgreSQL/SMTP/provider credentials with least privilege. Follow [SECRET_ROTATION.md](SECRET_ROTATION.md) for rotating exposed external provider keys and session/HMAC secrets; deployments now run pending migrations automatically (`vercel.json` build + local server startup with advisory-lock migration runner).
 
 ## Operational settings selected
 

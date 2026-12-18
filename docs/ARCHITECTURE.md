@@ -45,24 +45,24 @@ HTTP app
 
 | Module | Responsibility |
 |---|---|
-| `auth` | Registration, verification, login/logout/reactivation, password recovery, Google OAuth login/linking, session identity, CSRF token; public user responses include global `role` |
+| `auth` | Registration, verification, login/logout/reactivation, email-OTP two-factor login/enable/disable, password recovery, Google OAuth login/linking, session identity, CSRF token; public user responses include global `role` and `twoFactorEnabled` |
 | `users` | Authenticated account profile (including `role` and active `coachIds`), active assigned coach summaries (`/users/me/coaches`), preferences, local avatars, active sessions, deactivation (last-admin guard), data export (role included), Google/email/password account operations |
 | `rbac` | Global `user|admin|coach` role model and `require-role` DB lookup guard (`src/middlewares/require-role.middleware.ts`, `src/modules/rbac/`), initial-admin bootstrap (`INITIAL_ADMIN_EMAIL`; cached outcomes/cooldown), admin user listing/detail/role/deactivate/reactivate/session revocation, admin coach-student link management (`GET /api/v1/admin/coaches/:coachId/students`, `PUT/DELETE /api/v1/admin/coaches/:coachId/students/:studentId`), admin read-only `/api/v1/admin/analyses*` (admins keep self-service `/api/v1/analyses*`), admin audit-event list, coach read-only assigned-student/analyses routes, admin audit events repository. Canonical contracts: [API_ENDPOINTS.md](API_ENDPOINTS.md), [ROUTES.md](ROUTES.md), [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md), [SECURITY.md](SECURITY.md) |
 | `audit` | Security event recording and cursor-paginated activity log |
 | `mail` | Email message composition and durable outbox delivery boundary |
-| `codeforces` | HTTP client, response schemas, request gate, and normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`, `contest.list`), preserving rating `rank` and submission `author.participantType` |
+| `codeforces` | HTTP client, response schemas, request gate, normalization of public Codeforces data (`user.info`, `user.rating`, `user.status`, `contest.list`), preserving rating `rank` and submission `author.participantType`; `CachedCodeforcesClient` caches full-analysis profile/rating/submissions for 15 minutes (100 handles, 500,000 submissions, 4 pending loads per resource, single-flight, 75s deadline) and paginates submissions until exhaustion up to a 500,000 safety cap |
 | `ai` | `AnalysisInterpreter` interface plus Gemini adapter, prompt versioning, structured-output parsing and validation |
 | `analysis` | Analysis lifecycle, stream orchestration, report persistence, optional selection filtering/full-history fetch, owner-only deterministic comparison, atomic bulk delete (migration 011 `analyses.selection`) |
 | `analysis/engine` | Deterministic, framework-independent metric calculations and report schemas |
 | `analysis/streaming` | SSE framing, section/progress events, explicit cancellation events |
 | `contests` | Deterministic participant-aware contest performance analysis, cursor-paginated rated contest list/detail with `windowSource`, bounded in-memory TTL cache (100 handles / 200,000 submissions / 4 pending loads / 75-second deadline / cancel-isolated single-flight) |
 | `database` | PostgreSQL pool, SQL migration runner, transaction/error helpers (repositories live in feature modules) |
-| `utils/logger` | Structured, allowlisted operational/security event logging |
+| `utils/logger` | Structured, allowlisted operational/security event logging with traceId/spanId from active W3C trace context |
 
 ## Request lifecycle
 
 1. `server.ts` validates configuration, initializes dependencies (including RBAC repositories/services and `createRequireRole`), checks PostgreSQL connectivity, runs initial-admin bootstrap on non-Vercel runtimes (`promoted`/`admin_exists` cached per process; `no_candidate` retries with 30s cooldown and warning; if active admin exists or no matching eligible user exists, nothing changes), claims leftover `pending`/`processing` analyses for background resume, and starts Express.
-2. `app.ts` installs request IDs, security headers, exact-origin CORS, global rate limiting, JSON parsing, PostgreSQL-backed sessions, and session metadata tracking; it mounts the initial-admin bootstrap middleware for all `/api/v1` requests (including `GET /api/v1/auth/csrf`, before the CSRF-token route and CSRF protection) so Vercel's first API request bootstraps, then mounts module routers.
+2. `app.ts` installs trace-context middleware (`traceparent`/`X-Trace-Id` + AsyncLocalStorage), request IDs, security headers, exact-origin CORS, global rate limiting (Redis-backed when `REDIS_URL` is set), JSON parsing, PostgreSQL-backed sessions, and session metadata tracking; it mounts the initial-admin bootstrap middleware for all `/api/v1` requests (including `GET /api/v1/auth/csrf`, before the CSRF-token route and CSRF protection) so Vercel's first API request bootstraps, then mounts module routers.
 3. Routers apply endpoint rate limits, authentication, [Zod](https://zod.dev) validation, and authorization in route-specific order. Unsafe browser methods also pass a session-bound CSRF (cross-site request forgery) token and origin guard. CSRF token is preserved across login session rotation. Self-service `/api/v1/users`, `/api/v1/analyses`, `/api/v1/users/me*`, and `/api/v1/contests` routes require any authenticated user; `/api/v1/admin` routes use `authenticate` + DB-backed `requireRole('admin')` (with `/api/v1/admin/analyses*` read-only alongside self-service `/api/v1/analyses*`); `/api/v1/coach` routes use `authenticate` + DB-backed `requireRole('coach')`. Roles are a single global `text + CHECK` value (`user|admin|coach`, default `user`) with fixed capabilities; coach-side ineligibility returns `403 FORBIDDEN` from the guard, missing user `401 AUTH_REQUIRED`, and eligible-coach hidden student-side misses `404 NOT_FOUND`.
 4. Controllers handle HTTP input/output; services coordinate use cases and adapters; repositories live in feature modules and own SQL. See [DEVELOPMENT.md](DEVELOPMENT.md) for layer conventions.
 
@@ -96,7 +96,7 @@ Use `pg` with parameterized SQL in a bounded connection pool. The `database` mod
 
 | Risk | Impact | Mitigation / current state | Trigger to revisit |
 |---|---|---|---|
-| Single-process rate limit and Codeforces request gate | Multiple replicas exceed Codeforces throttle or apply inconsistent quotas | Current deployment assumes one process; in-memory limiter and process-local request gate | Add replica: shared rate-limit store and shared Codeforces throttle, or trusted edge enforcement |
+| Single-process rate limit and Codeforces request gate | Multiple replicas exceed Codeforces throttle or apply inconsistent quotas | Global/endpoint quota limiters use shared Redis store when `REDIS_URL` is configured (memory fallback); Codeforces request gate remains process-local | Add replicas: configure `REDIS_URL` and shared Codeforces throttle or trusted edge enforcement |
 | Process-local contest cache | Restart clears cache; replica data can differ; data can be up to 15 minutes old; metadata failures can change `windowSource` | Bounded cache (15-minute TTL, max 100 handles, max 200,000 submissions, max 4 pending loads, insertion-oldest eviction, cancel-isolated single-flight, 75-second deadline); public handle override shares lowercase-handle history; malformed metadata fails `502`, transient Codeforces errors reuse last-known-good metadata else log and fall back to rating-update cutoff; `windowSource` exposes fallback | Add replicas, need persisted contest reports, or memory/latency limits are exceeded |
 | Codeforces outage or throttling | Analysis fails or stalls before metrics | Bounded timeout, retry, request gate; explicit provider error maps to terminal analysis failure | Sustained provider error rate |
 | Gemini timeout/quota/outage or invalid output | Analysis fails after Codeforces work | Per-section timeout and retry budget; invalid/missing section fails whole analysis; sanitized error only | Production usage or spend |
@@ -121,4 +121,4 @@ Use `pg` with parameterized SQL in a bounded connection pool. The `database` mod
 
 ## Not yet decided
 
-Production hosting and topology; shared rate-limit/Codeforces throttle strategy for replicas; distributed tracing; external key rotation process; deployment-specific cookie `SameSite` value.
+Production hosting and topology; shared Codeforces throttle strategy for replicas; external key rotation execution (runbook in SECURITY.md); deployment-specific cookie `SameSite` value. Shared rate-limit Redis store, lightweight W3C distributed tracing, and deploy-time migrations are now implemented.

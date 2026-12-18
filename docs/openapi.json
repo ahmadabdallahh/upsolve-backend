@@ -2107,7 +2107,8 @@
                             "type": "string",
                             "enum": [
                                 "markdown",
-                                "csv"
+                                "csv",
+                                "pdf"
                             ],
                             "default": "markdown"
                         }
@@ -3824,7 +3825,8 @@
                             "type": "string",
                             "enum": [
                                 "markdown",
-                                "csv"
+                                "csv",
+                                "pdf"
                             ],
                             "default": "markdown"
                         }
@@ -4364,7 +4366,8 @@
                             "type": "string",
                             "enum": [
                                 "markdown",
-                                "csv"
+                                "csv",
+                                "pdf"
                             ],
                             "default": "markdown"
                         }
