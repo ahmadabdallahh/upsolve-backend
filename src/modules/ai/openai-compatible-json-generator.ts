@@ -1,6 +1,7 @@
 import type { Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
 import { readBoundedText } from '../../utils/read-bounded-text';
+import { getTraceHeaders } from '../../utils/tracing';
 import type { GeminiJsonGenerator } from './ai.types';
 import { normalizeBaseUrl } from './ai-settings.service';
 import type { AiReportProvider } from './model-catalog';
@@ -45,6 +46,7 @@ export class OpenAiCompatibleJsonGenerator implements GeminiJsonGenerator {
           Accept: 'application/json',
           Authorization: `Bearer ${this.options.apiKey}`,
           'Content-Type': 'application/json',
+          ...getTraceHeaders(),
         },
         body: JSON.stringify({
           model: this.options.model,

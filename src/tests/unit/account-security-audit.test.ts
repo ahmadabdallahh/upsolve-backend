@@ -13,6 +13,7 @@ const activeUser: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 const deactivatedAccount: AuthAccount = {
@@ -32,6 +33,7 @@ describe('auth account lifecycle', () => {
       findByIdentifier: jest.fn().mockResolvedValue(account),
       findByEmail: jest.fn(),
       issueVerification: jest.fn(),
+      verifyTwoFactor: jest.fn(),
       confirmEmail: jest.fn(),
       resetPassword: jest.fn(),
       reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -93,6 +95,7 @@ describe('account deactivation and deletion', () => {
         id: userId,
         email: 'coder@example.com',
         isVerified: true,
+        twoFactorEnabled: false,
         passwordHash: 'stored-hash',
       }),
       findUserAccount: jest.fn(),
@@ -102,6 +105,9 @@ describe('account deactivation and deletion', () => {
       deleteAccount: jest.fn().mockResolvedValue('ok'),
       listGoogleAccounts: jest.fn(),
       unlinkGoogleAccount: jest.fn(),
+      issueTwoFactorSetup: jest.fn(),
+      confirmTwoFactorSetup: jest.fn(),
+      setTwoFactorEnabled: jest.fn(),
     };
     const emailChanges: EmailChangeRepository = {
       issueEmailChange: jest.fn(),

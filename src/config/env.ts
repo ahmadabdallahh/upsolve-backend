@@ -48,6 +48,13 @@ const envSchema = z.object({
         'Must be a base64-encoded 32-byte key',
     ),
     UPLOAD_DIR: z.string().trim().min(1).default('uploads'),
+    REDIS_URL: z.preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z.string().url().refine(
+            (value) => ['redis:', 'rediss:'].includes(new URL(value).protocol),
+            'Must be a Redis connection URL',
+        ).optional(),
+    ),
 }).superRefine((config, context) => {
     if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
         context.addIssue({

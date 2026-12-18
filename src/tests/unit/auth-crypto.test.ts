@@ -1,7 +1,9 @@
 import {
   createProtectedToken,
+  createTwoFactorChallenge,
   generateResetToken,
   generateVerificationCode,
+  verifyTwoFactorChallenge,
 } from '../../modules/auth/auth-crypto';
 
 const SECRET = 'a-test-hmac-secret-that-is-long-enough-123';
@@ -23,5 +25,18 @@ describe('authentication token generation', () => {
       .not.toBe(verification);
     expect(createProtectedToken(SECRET, 'email_verification', 'a82e26a7-632a-4627-b508-e1d508adcd53', '012345'))
       .not.toBe(verification);
+  });
+
+  it('binds two-factor challenges to account, expiry, and signature', () => {
+    const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+    const expiresAt = new Date(Date.now() + 60_000);
+    const token = createTwoFactorChallenge(SECRET, userId, 'coder@example.com', expiresAt);
+
+    expect(verifyTwoFactorChallenge(SECRET, token, new Date()))
+      .toEqual({ userId, email: 'coder@example.com' });
+    expect(verifyTwoFactorChallenge(SECRET, `${token}x`, new Date())).toBeNull();
+    expect(verifyTwoFactorChallenge(SECRET, token, new Date(expiresAt.getTime() + 1))).toBeNull();
+    expect(verifyTwoFactorChallenge('other-secret-long-enough-1234567890', token, new Date())).toBeNull();
+    expect(verifyTwoFactorChallenge(SECRET, undefined, new Date())).toBeNull();
   });
 });

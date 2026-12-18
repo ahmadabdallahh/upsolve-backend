@@ -12,7 +12,7 @@
 - Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
 - Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED`/`ANALYSIS_IN_PROGRESS` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. Analysis Intelligence codes: `ANALYSIS_SELECTION_EMPTY` (422), `COMPARE_HANDLE_MISMATCH` (422), `COMPARE_INCOMPATIBLE` (422). RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). `Retry-After` is returned and exposed for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`.
-- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification issuance (resend, forgot, email change) enforces a 60-second per-user/purpose cooldown in addition to rate limits.
+- Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. Verification issuance (resend, forgot, email change, two-factor) enforces a 60-second per-user/purpose cooldown in addition to rate limits. When `REDIS_URL` is configured, all limiters use the shared Redis store; bounded Redis connect and short failure backoff fall back to in-memory counters on Redis errors/unavailability, and shutdown closes the Redis client. Without `REDIS_URL`, limiters stay process-local.
 
 ## Authentication
 
@@ -82,12 +82,33 @@ Authenticates a verified account, regenerates the session ID, and sets the sessi
 ```json
 {"identifier":"coder_17","password":"correct horse battery"}
 ```
-**Success:** `200 OK`; sets `HttpOnly` cookie `cfai.sid`.
+**Success:** `200 OK`; sets `HttpOnly` cookie `cfai.sid` and returns `{"data":{"user":{...publicUser}}}`. If two-factor authentication is enabled, returns `202 Accepted` without a session, emails a 6-digit code, and returns a signed, time-limited `challengeToken` bound to the password-verified challenge:
 ```json
-{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+{"data":{"twoFactorRequired":true,"email":"coder@example.com","challengeToken":"signed-challenge-token"}}
 ```
-`publicUser` includes `role` (`user|admin|coach`) in login, reactivate, and profile responses.
+```json
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"twoFactorEnabled":false,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+```
+`publicUser` includes `role` (`user|admin|coach`) and `twoFactorEnabled` in login, verify-two-factor, reactivate, and profile responses. `challengeToken` must be sent to verify or resend the login code.
 **Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 EMAIL_VERIFICATION_REQUIRED` or `ACCOUNT_DEACTIVATED` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Deactivated local accounts return `403 ACCOUNT_DEACTIVATED`; self-deactivated Google-linked accounts reactivate on successful Google login, while admin-deactivated Google-only accounts stay blocked until admin reactivation.
+
+### `POST /api/v1/auth/login/two-factor`
+
+Completes a two-factor login started by `POST /auth/login`. No prior authentication required. Rate category: `verification`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** strict `{email: valid email, code: exactly six decimal digits, challengeToken: string}`; `challengeToken` is required and must match the challenge issued by `POST /auth/login` (202) or the Google `status=two_factor` redirect, binding the code to that password/Google-verified login attempt.
+**Success:** `200 OK`; rotates session, sets `cfai.sid`, records `login` audit, and returns `{"data":{"user":{...publicUser}}}`.
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID` or `ACCOUNT_DEACTIVATED` or `EMAIL_VERIFICATION_REQUIRED`, `422 VALIDATION_ERROR` or `INVALID_TWO_FACTOR_CHALLENGE` (invalid/expired/mismatched challenge token) or `INVALID_VERIFICATION_CODE` (invalid/expired code), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/auth/login/two-factor/resend`
+
+Requests a new login two-factor code without disclosing account existence. No prior authentication required. Rate category: `verification`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `X-CSRF-Token`.
+**Body schema:** strict `{email: valid email, challengeToken: string}`; `challengeToken` from the original password login (202) or Google `two_factor` redirect is required so resend cannot be triggered from email alone.
+**Success:** `202 Accepted` with `{"data":{"message":"If two-factor is enabled, a new code will be sent."}}`.
+**Errors:** `400 BAD_REQUEST`, `403 CSRF_INVALID`, `422 VALIDATION_ERROR` or `INVALID_TWO_FACTOR_CHALLENGE` (missing/invalid/expired challenge token or email/user mismatch), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/auth/logout`
 
@@ -106,7 +127,7 @@ Reactivates a soft-deactivated local account with verified credentials. No prior
 **Body schema:** `{email: valid email, password: string}`.
 **Success:** `200 OK`.
 ```json
-{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z","deactivatedAt":null},"message":"Account reactivated. You can now log in."}}
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"twoFactorEnabled":false,"createdAt":"2026-01-03T10:15:00.000Z","deactivatedAt":null},"message":"Account reactivated. You can now log in."}}
 ```
 **Errors:** `400 BAD_REQUEST`, `401 INVALID_CREDENTIALS`, `403 CSRF_INVALID`, `409 ACCOUNT_NOT_DEACTIVATED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
@@ -159,26 +180,29 @@ Handles Google's OAuth callback, validates state/PKCE/nonce and the verified ID 
 ```text
 /api/v1/auth/google/callback?code=authorization-code&state=one-time-state
 ```
-**Success:** `302 Found` to the fixed frontend path `/auth/callback?status=success` after login or `status=linked` after linking. Login regenerates the session; no OAuth token is returned to the browser. A self-deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`; an admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED` until an admin reactivates it; a deactivated local account with linked Google returns `403 ACCOUNT_DEACTIVATED` and must reactivate with email + password.
+**Success:** `302 Found` to the fixed frontend path `/auth/callback` with one of:
+- `status=success` after login (session regenerated; no OAuth token returned to the browser). A self-deactivated Google-only account is reactivated automatically and audited as `login` + `account_reactivated`.
+- `status=linked` after linking.
+- `status=two_factor&email=<email>&challengeToken=<token>` when two-factor is enabled; no session is created until the emailed code is verified with `POST /auth/login/two-factor` using `{email, code, challengeToken}`. Google-only accounts have no password login, so their 2FA is enforced through this Google redirect challenge.
 ```http
 HTTP/1.1 302 Found
 Location: https://frontend.example/auth/callback?status=success
 Set-Cookie: cfai.sid=...; HttpOnly; Path=/; SameSite=Lax
 ```
-**Errors:** malformed/missing/expired state returns `400 BAD_REQUEST`; Google denial or token failure redirects to the fixed frontend callback with a generic `status=error&code=OAUTH_FAILED`; an existing local account is not silently linked and redirects with `code=ACCOUNT_LINK_REQUIRED`; a link callback whose session is missing, unverified, or has a different verified email returns `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED`, or `403 OAUTH_EMAIL_MISMATCH`; a deactivated linked local account or admin-deactivated Google-only account returns `403 ACCOUNT_DEACTIVATED`; `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. Provider error text and tokens are never forwarded.
+**Errors:** callback handling errors redirect to the fixed frontend callback with `status=error&code=<ERROR_CODE>` (never provider error text or tokens), using stable codes such as `OAUTH_FAILED` (Google denial/token failure), `ACCOUNT_LINK_REQUIRED` (existing local account not silently linked), `ACCOUNT_DEACTIVATED` (deactivated linked local account or admin-deactivated Google-only account), `EMAIL_VERIFICATION_REQUIRED`, `OAUTH_EMAIL_MISMATCH`, `AUTH_REQUIRED` (expired/missing link session), `BAD_REQUEST` (expired/mismatched state), and `OAUTH_ACCOUNT_CREATE_FAILED`. Malformed callback query validation (`400 BAD_REQUEST`) and pre-handler OAuth rate limiting (`429 RATE_LIMITED`) return JSON before the controller. Admin-deactivated Google-only accounts stay blocked until admin reactivation; deactivated local accounts with linked Google must reactivate with email + password.
 
-### `POST /api/v1/auth/google/link`
+### `GET /api/v1/auth/google/link` (and `POST` compatibility)
 
-Starts linking Google to the currently authenticated, verified account. The callback accepts only the same verified email as that account. Authentication required. Rate category: `oauth`.
+Starts linking Google to the currently authenticated, verified account. GET is the browser-friendly form (session cookie required, no CSRF); POST `/api/v1/auth/google/link` remains available with CSRF protection. The callback accepts only the same verified email as that account. Authentication required. Rate category: `oauth`.
 
-**Headers:** `Accept: text/html`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Headers:** `Accept: text/html`, `Cookie: cfai.sid=...`; POST also requires `X-CSRF-Token`.
 **Request body:** none.
 **Success:** `302 Found` to Google's authorization endpoint; completion returns to the fixed frontend callback with `status=linked`.
 ```http
 HTTP/1.1 302 Found
 Location: https://accounts.google.com/o/oauth2/v2/auth?...
 ```
-**Errors:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` or `CSRF_INVALID`, `409 OAUTH_ACCOUNT_ALREADY_LINKED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`. An account that already has a Google identity is rejected before redirecting.
+**Errors:** `401 AUTH_REQUIRED`, `403 EMAIL_VERIFICATION_REQUIRED` (or `CSRF_INVALID` for POST), `409 OAUTH_ACCOUNT_ALREADY_LINKED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR` (callback errors redirect with `status=error&code=...`). An account that already has a Google identity is rejected before redirecting.
 
 ## Users
 
@@ -195,13 +219,13 @@ Checks whether a username is available for the authenticated account (case-insen
 
 ### `GET /api/v1/users/me`
 
-Returns the authenticated user's account profile (`role` plus identity/settings fields `displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`) and the IDs of active, verified, assigned coaches. Authentication required. Rate category: `profile-read`.
+Returns the authenticated user's account profile (`role`, `twoFactorEnabled`, plus identity/settings fields `displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`) and the IDs of active, verified, assigned coaches. Authentication required. Rate category: `profile-read`.
 
 **Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
 **Request body:** none.
 **Success:** `200 OK`.
 ```json
-{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"},"coachIds":["0f8c7a2e-9d6f-4b3a-b2d1-9d5e6f1a2b3c"]}}
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"coder_17","email":"coder@example.com","role":"user","isVerified":true,"twoFactorEnabled":false,"createdAt":"2026-01-03T10:15:00.000Z"},"coachIds":["0f8c7a2e-9d6f-4b3a-b2d1-9d5e6f1a2b3c"]}}
 ```
 `coachIds` contains only coaches linked to the user who currently have `role='coach'`, `is_verified=true`, and `deactivated_at IS NULL`.
 **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND` (user row missing), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
@@ -227,7 +251,7 @@ Changes the authenticated user's profile fields. Authentication required. Rate c
 ```
 **Success:** `200 OK` with updated profile including `role`.
 ```json
-{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"new_coder_17","email":"coder@example.com","role":"user","isVerified":true,"createdAt":"2026-01-03T10:15:00.000Z"}}}
+{"data":{"user":{"id":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","username":"new_coder_17","email":"coder@example.com","role":"user","isVerified":true,"twoFactorEnabled":false,"createdAt":"2026-01-03T10:15:00.000Z"}}}
 ```
 **Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 CONFLICT`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
@@ -244,7 +268,7 @@ Requests an email change after strict re-auth. The new address receives a 6-digi
 Confirms the new email after strict re-auth with the code and notifies the old address. Authentication required. Rate category: `profile-write`.
 
 **Body schema:** `{code: exactly six decimal digits, password?: string}`; local accounts require `password`; Google-only accounts require a recent (15 minute) Google login and may omit it.
-**Success:** `200 OK` with the updated `{data:{user}}` profile including `role`.
+**Success:** `200 OK` with the updated `{data:{user}}` publicUser profile including `role` and `twoFactorEnabled`.
 **Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 EMAIL_IN_USE`, `422 INVALID_VERIFICATION_CODE`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/password`
@@ -279,6 +303,30 @@ Unlinks the Google identity. Requires a local password and current-password re-a
 **Body schema:** `{password: string}`.
 **Success:** `204 No Content`.
 **Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `404 NOT_FOUND`, `409 LOCAL_PASSWORD_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/users/me/two-factor`
+
+Requests enabling email-OTP two-factor authentication after re-authentication. Local accounts require current `password`; Google-only accounts require recent Google login re-auth. Sends a 6-digit setup code. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** strict `{password?: string}`.
+**Success:** `202 Accepted` with `{"data":{"message":"If two-factor setup can proceed, a verification code will be sent."}}`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID` or `ACCOUNT_DEACTIVATED` or `EMAIL_VERIFICATION_REQUIRED`, `404 NOT_FOUND` (account row missing), `409 TWO_FACTOR_ALREADY_ENABLED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `POST /api/v1/users/me/two-factor/confirm`
+
+Consumes the setup code and enables two-factor authentication. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** strict `{code: exactly six decimal digits}`.
+**Success:** `200 OK` with `{"data":{"user":{...publicUser}}}` and `twoFactorEnabled: true`.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (account row missing before/after confirmation), `409 TWO_FACTOR_ALREADY_ENABLED`, `422 INVALID_VERIFICATION_CODE` or `VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `DELETE /api/v1/users/me/two-factor`
+
+Disables two-factor authentication after re-authentication. Local accounts require current `password`; Google-only accounts require recent Google login re-auth. Authentication required. Rate category: `profile-write`.
+
+**Body schema:** strict `{password?: string}`.
+**Success:** `200 OK` with `{"data":{"user":{...publicUser}}}` and `twoFactorEnabled: false`.
+**Errors:** `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED` or `INVALID_CURRENT_PASSWORD` or `CSRF_INVALID`, `422 VALIDATION_ERROR`, `404 NOT_FOUND`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/users/me/deactivate`
 
@@ -354,7 +402,7 @@ Revokes one owned session. Revoking the current session destroys it and clears t
 Paginated security audit log for the authenticated account. Authentication required. Rate category: `profile-read`.
 
 **Query:** `limit` 1–100 (default 20), `cursor` opaque cursor from `nextCursor`.
-**Success:** `200 OK {"data":{"events":[{"id":"uuid","event":"login","ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":"..."}}`. Event values: `signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`. Cursor compares millisecond-truncated timestamps plus event UUID.
+**Success:** `200 OK {"data":{"events":[{"id":"uuid","event":"login","ip":"127.0.0.1","userAgent":"Mozilla/5.0","createdAt":"2026-01-03T10:15:00.000Z"}],"nextCursor":"..."}}`. Event values: `signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`, `two_factor_enabled`, `two_factor_disabled`. Cursor compares millisecond-truncated timestamps plus event UUID.
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/users/me/export`
@@ -368,6 +416,8 @@ Downloads the authenticated account data as an attachment. Authentication requir
 **Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ## Analysis
+
+Full-analysis Codeforces profile/rating/submission data is cached in process memory by `CachedCodeforcesClient` (used only by `AnalysisPipeline`) for 15 minutes (max 100 handles per resource, max 500,000 cached submissions, max 4 pending loads per resource, single-flight, caller cancellation isolated, 180-second shared load deadline). `user.status` paginates in 5,000-row pages until a short page; the safety cap is 500,000 submissions (`422 CODEFORCES_HISTORY_LIMIT_EXCEEDED` only beyond it). `ContestService` uses the raw `CodeforcesHttpClient` with its own separate `ContestCache`.
 
 ### `POST /api/v1/analyses`
 
@@ -495,9 +545,9 @@ Atomically deletes selected owned analyses. Authentication required. CSRF requir
 
 ### `GET /api/v1/analyses/:analysisId/export`
 
-Exports an owned completed report. Query: `format=markdown` (default) or `format=csv`. Authentication required. Rate category: `analysis-read`.
+Exports an owned completed report. Query: `format=markdown` (default), `format=csv`, or `format=pdf`. Authentication required. Rate category: `analysis-read`.
 
-**Success:** `200 OK` with `Content-Type: text/markdown; charset=utf-8` or `text/csv; charset=utf-8` and an attachment `Content-Disposition`.
+**Success:** `200 OK` with `Content-Type: text/markdown; charset=utf-8`, `text/csv; charset=utf-8`, or `application/pdf` and an attachment `Content-Disposition` (`analysis-<id>.md|csv|pdf`). Markdown includes profile/activity/topics/difficulty/strengths/growth/AI interpretations; CSV has `section,label,metric,value` rows; PDF is a paginated text-rendered attachment of the same Markdown report (Helvetica/Courier text, non-ASCII sanitized). Scoped reports include `metadata.selection`.
 **Errors:** `401 AUTH_REQUIRED`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `POST /api/v1/analyses/:analysisId/share`
@@ -526,7 +576,7 @@ Public read-only completed analysis report by share token; no cookie or CSRF req
 
 ## Contest performance
 
-Deterministic, participant-aware contest analysis for authenticated users. Both endpoints use `{"data": ...}` envelopes and rate category `analysis-read`. `handle` is optional on both endpoints and falls back to the user's saved `codeforcesHandle`; when neither exists the API returns `422 CODEFORCES_HANDLE_REQUIRED`. A malformed query `handle` fails route Zod validation as `422 VALIDATION_ERROR`; `422 CODEFORCES_INVALID_HANDLE` applies to validated/saved handles reaching Codeforces client validation. Handle overrides read public Codeforces data: any authenticated user may query any valid handle, and the cache shares public normalized history by trimmed lowercase handle. Only rated contests from Codeforces `user.rating` are listed, newest first. Per-handle data and `contest.list` metadata are cached independently in process memory for 15 minutes. Cache limits: max 100 handles, max 200,000 cached submissions total, max 4 pending handle loads, single-flight per key, insertion-oldest eviction, expired entries refreshed, caller cancellation isolated from shared loader; cold loads have a 75-second deadline. No database rows are written and no schema changes are required. Normalized submissions preserve `author.participantType`: only `CONTESTANT` is official; `PRACTICE`, `VIRTUAL`, and `OUT_OF_COMPETITION` are non-official; null/absent falls back to timestamp classification and is approximate. Problem status: `solved_in_contest` for official accepted in-contest; otherwise `upsolved` if any accepted submission is non-official or after the contest window; otherwise `unsolved`. `firstAcceptedAt` remains lifetime first accepted; `missedOpportunity` is true when status is not `solved_in_contest`. Duplicate submission IDs are validated over the full handle history before contest filtering: exact duplicates dedupe and conflicting rows return `502 CONFLICTING_SUBMISSION_ID`. Malformed metadata (`CODEFORCES_INVALID_RESPONSE`) fails `502`; other Codeforces metadata errors reuse last-known-good metadata, else log and use an empty fallback; non-Codeforces programming errors fail `500`. Ratios are unrounded quotients in `[0, 1]`. Full deterministic rules and response definitions are in [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
+Deterministic, participant-aware contest analysis for authenticated users. Both endpoints use `{"data": ...}` envelopes and rate category `analysis-read`. `handle` is optional on both endpoints and falls back to the user's saved `codeforcesHandle`; when neither exists the API returns `422 CODEFORCES_HANDLE_REQUIRED`. A malformed query `handle` fails route Zod validation as `422 VALIDATION_ERROR`; `422 CODEFORCES_INVALID_HANDLE` applies to validated/saved handles reaching Codeforces client validation. Handle overrides read public Codeforces data: any authenticated user may query any valid handle, and the cache shares public normalized history by trimmed lowercase handle. Only rated contests from Codeforces `user.rating` are listed, newest first. `ContestService` uses the raw `CodeforcesHttpClient` (not the analysis cache) with its own `ContestCache`. Per-handle data and `contest.list` metadata are cached independently in process memory for 15 minutes. Cache limits: max 100 handles, max 200,000 cached submissions total, max 4 pending handle loads, single-flight per key, insertion-oldest eviction, expired entries evicted on lookup, caller cancellation isolated from shared loader; cold loads have a 180-second deadline aligned with `vercel.json` `maxDuration`. No database rows are written and no schema changes are required. Normalized submissions preserve `author.participantType`: only `CONTESTANT` is official; `PRACTICE`, `VIRTUAL`, and `OUT_OF_COMPETITION` are non-official; null/absent falls back to timestamp classification and is approximate. Problem status: `solved_in_contest` for official accepted in-contest; otherwise `upsolved` if any accepted submission is non-official or after the contest window; otherwise `unsolved`. `firstAcceptedAt` remains lifetime first accepted; `missedOpportunity` is true when status is not `solved_in_contest`. Duplicate submission IDs are validated over the full handle history before contest filtering: exact duplicates dedupe and conflicting rows return `502 CONFLICTING_SUBMISSION_ID`. Malformed metadata (`CODEFORCES_INVALID_RESPONSE`) fails `502`; other Codeforces metadata errors reuse last-known-good metadata, else log and use an empty fallback; non-Codeforces programming errors fail `500`. Ratios are unrounded quotients in `[0, 1]`. Full deterministic rules and response definitions are in [CONTEST_PERFORMANCE_ANALYSIS.md](CONTEST_PERFORMANCE_ANALYSIS.md).
 
 ### `GET /api/v1/contests`
 
@@ -538,7 +588,7 @@ Lists the selected handle's rated contests newest first with summary metrics and
 ```json
 {"data":{"handle":"tourist","contests":[{"contestId":1900,"contestName":"Codeforces Round 900 (Div. 1)","date":"2023-09-28T15:35:00.000Z","ratingBefore":3500,"ratingAfter":3490,"ratingChange":-10,"rank":12,"windowSource":"contest_metadata","attemptedProblems":3,"solvedProblems":2,"upsolvedProblems":1,"stillUnsolvedProblems":0,"missedOpportunityCount":1,"highPriorityMissedCount":0,"mediumPriorityMissedCount":1,"submissionCount":6,"failedSubmissionCount":4}],"nextCursor":"eyJyYXRpbmdVcGRhdGVUaW1lU2Vjb25kcyI6MTY5NTkxNTMwMCwiY29udGVzdElkIjoxOTAwfQ"}}
 ```
-**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR` (query/cursor; malformed query `handle` returns this generic code), `422 CODEFORCES_HANDLE_REQUIRED`, `422 CODEFORCES_INVALID_HANDLE` (validated/saved handle fails client validation), `404 CODEFORCES_PROFILE_NOT_FOUND`, `422 CODEFORCES_HISTORY_LIMIT_EXCEEDED`, `502 CODEFORCES_UNAVAILABLE`/`CODEFORCES_HTTP_ERROR`/`CODEFORCES_INVALID_RESPONSE`/`CODEFORCES_RESPONSE_TOO_LARGE`/`CONFLICTING_SUBMISSION_ID`, `503 CODEFORCES_BUSY` (pending handle-load cap), `504 CODEFORCES_TIMEOUT` (75-second cold-load deadline), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+**Errors:** `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR` (query/cursor; malformed query `handle` returns this generic code), `422 CODEFORCES_HANDLE_REQUIRED`, `422 CODEFORCES_INVALID_HANDLE` (validated/saved handle fails client validation), `404 CODEFORCES_PROFILE_NOT_FOUND`, `422 CODEFORCES_HISTORY_LIMIT_EXCEEDED`, `502 CODEFORCES_UNAVAILABLE`/`CODEFORCES_HTTP_ERROR`/`CODEFORCES_INVALID_RESPONSE`/`CODEFORCES_RESPONSE_TOO_LARGE`/`CONFLICTING_SUBMISSION_ID`, `503 CODEFORCES_BUSY` (pending handle-load cap), `504 CODEFORCES_TIMEOUT` (180-second cold-load deadline), `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
 
 ### `GET /api/v1/contests/:contestId`
 
@@ -581,7 +631,7 @@ All admin reads use `profile-read`, writes use `profile-write` (CSRF required on
 | GET | `/api/v1/admin/analyses/:analysisId` | `profile-read` | `200 {data:{analysis:{...AnalysisView,userId}}}` | Read-only across owners: `{id,userId,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt,fullContent}`; `fullContent` null unless completed; `404 NOT_FOUND`. |
 | GET | `/api/v1/admin/analyses/:analysisId/status` | `profile-read` | `200 {data:{analysis:{id,userId,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt}}}` | Lightweight polling view; `404 NOT_FOUND`. |
 | GET | `/api/v1/admin/analyses/:analysisId/visualizations` | `profile-read` | `200 {data:{analysisId,ratingProgression,topicSolveRates,difficultySolveRates}}` | Requires completed + valid stored report else `409 ANALYSIS_NOT_COMPLETED`; `404 NOT_FOUND`. |
-| GET | `/api/v1/admin/analyses/:analysisId/export` | `profile-read` | `200` raw attachment | Query `format=markdown` (default) or `csv`; attachment `analysis-<analysisId>.md` or `.csv`; requires completed + valid stored report else `409 ANALYSIS_NOT_COMPLETED`; `404 NOT_FOUND`. |
+| GET | `/api/v1/admin/analyses/:analysisId/export` | `profile-read` | `200` raw attachment | Query `format=markdown` (default), `csv`, or `pdf`; attachment `analysis-<analysisId>.md`, `.csv`, or `.pdf` (PDF is paginated text-rendered Markdown; CSV rows `section,label,metric,value`); requires completed + valid stored report else `409 ANALYSIS_NOT_COMPLETED`; `404 NOT_FOUND`. |
 | GET | `/api/v1/admin/audit-events` | `profile-read` | `200 {data:{events,nextCursor}}` | Strict query `actorUserId?`, `targetUserId?`, `action?` enum `admin_bootstrapped`, `role_changed`, `user_deactivated`, `user_reactivated`, `user_sessions_revoked`, `coach_link_assigned`, `coach_link_unassigned`, `limit` 1–50 default 20, canonical cursor `{createdAt,id}`. Event `{id,actorUserId|null,targetUserId|null,action,metadata,ip|null,userAgent|null,createdAt}` newest first by raw `(created_at, id)` matching index `(created_at DESC, id DESC)`. Metadata includes actor/target `{id,username,email}` snapshots plus action fields as above; bootstrap actor snapshot null with target promoted user and `{email}`. Rows append-only and retained indefinitely (revisit threshold 1M rows/volume; cleanup unchanged). |
 
 Admin analysis/audit list filters and errors: `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR` (plus `404 NOT_FOUND` for missing analyses/users; `409 ANALYSIS_NOT_COMPLETED` for report endpoints; `409 LAST_ADMIN_REQUIRED`/`422 ROLE_NOT_ELIGIBLE`/`422 COACH_LINK_NOT_ELIGIBLE` as above).
@@ -598,7 +648,7 @@ All coach routes are read-only GETs with `A + coach` (CSRF not required), return
 | GET | `/api/v1/coach/students/:studentId/analyses/:analysisId` | `analysis-read` | `200 {data:{analysis:{id,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt,fullContent}}}` | Scoped to student; `fullContent` null unless completed; `404` hidden student/analysis not owned by student. |
 | GET | `/api/v1/coach/students/:studentId/analyses/:analysisId/status` | `analysis-read` | `200 {data:{analysis:{id,codeforcesUsername,status,errorCode,startedAt,completedAt,createdAt}}}` | Lightweight polling without `fullContent`; `404` hidden. |
 | GET | `/api/v1/coach/students/:studentId/analyses/:analysisId/visualizations` | `analysis-read` | `200 {data:{analysisId,ratingProgression,topicSolveRates,difficultySolveRates}}` | Completed + valid stored report else `409 ANALYSIS_NOT_COMPLETED`; `404` hidden. |
-| GET | `/api/v1/coach/students/:studentId/analyses/:analysisId/export` | `analysis-read` | `200` raw attachment | Query `format=markdown` (default) or `csv`; attachment `analysis-<analysisId>.md` or `.csv`; completed required else `409 ANALYSIS_NOT_COMPLETED`; `404` hidden. |
+| GET | `/api/v1/coach/students/:studentId/analyses/:analysisId/export` | `analysis-read` | `200` raw attachment | Query `format=markdown` (default), `csv`, or `pdf`; attachment `analysis-<analysisId>.md`, `.csv`, or `.pdf` (PDF is paginated text-rendered Markdown; CSV rows `section,label,metric,value`); completed required else `409 ANALYSIS_NOT_COMPLETED`; `404` hidden. |
 
 Coach paths validate UUID params (`422 VALIDATION_ERROR`); failure modes are `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED` (visualizations/export), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR` (or stored-report-invalid code). Contests reuse existing authenticated `GET /api/v1/contests` and `GET /api/v1/contests/:contestId` with optional `handle` (public-to-auth handle override applies to coaches too).
 

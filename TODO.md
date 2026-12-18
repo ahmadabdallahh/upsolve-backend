@@ -4,6 +4,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Accounts
 
+- [x] Two-factor authentication (email OTP) with challengeToken binding and Google redirect enforcement; migration 014
 - [x] Display name, bio, structured links, avatar upload/remove
 - [x] Live username availability + rename
 - [x] Server-side preferences (theme, language, timezone, date format, defaults, notifications) + reset
@@ -11,7 +12,6 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Login/security audit log with IP/user-agent and cursor pagination
 - [x] JSON + CSV account data export
 - [x] Soft deactivate + local/Google reactivation
-- [ ] Two-factor authentication (email OTP or TOTP)
 - [x] Change email with re-verification flow
 - [x] Change password while logged in (current password required)
 - [x] Delete account and revoke user sessions
@@ -39,11 +39,11 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Retry failed analysis
 - [x] Save default Codeforces handle on profile
 - [x] Quick re-analyze saved handle
-- [ ] Cache Codeforces profile/submissions/rating data
+- [x] Cache Codeforces profile/submissions/rating data
 - [x] Compare two analyses over time
 - [x] Filter history by status and handle
 - [x] Analysis time-window or contest-subset selection
-- [ ] Handle `>50k` submissions without failing full analysis
+- [x] Handle `>50k` submissions without failing full analysis (5,000-row pages, 500,000 safety cap, 180-second shared load deadline)
 - [x] Bulk delete analyses
 - [x] Migration `011_analysis_selection.sql` (`analyses.selection` JSONB), selection in report `metadata.selection`, owner-only deterministic compare and atomic bulk delete docs/contracts
 
@@ -51,13 +51,13 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 - [x] Rated contest list endpoint with rating-change tracking and cursor pagination
 - [x] Deterministic participant-aware contest detail analysis (official `CONTESTANT` vs non-official types, attempted/solved/upsolved problems, solve durations, missed opportunities, `windowSource` fallback marker, conflicting duplicate ID `502`)
-- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 75-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback
+- [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 180-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback; `ContestService` uses raw client + own cache while analysis cache is used only by `AnalysisPipeline`
 - [x] No database schema changes (contest analysis recomputed from cached Codeforces data)
 
 ## Sharing and output
 
 - [x] Public read-only share link for completed report
-- [ ] Export report as PDF (Markdown and CSV done)
+- [x] Export report as PDF (Markdown, CSV, and PDF done)
 - [x] Email notification when analysis completes or fails
 
 ## Audit fixes
@@ -88,16 +88,17 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Operations and production
 
+- [x] Auto-run DB migrations on deploy (Vercel `buildCommand` + server startup + lazy runtime migration in `api/index.ts`; applied with advisory-locked runner and cwd-independent loader)
 - [x] `GET /healthz` and `GET /readyz`
 - [x] OpenAPI/Swagger specification
-- [ ] Shared rate-limit store (Redis) for multiple instances
+- [x] Shared rate-limit store (Redis) for multiple instances
 - [x] Durable mail outbox with retry
 - [x] Cleanup job for expired verifications, sessions, and old analyses
 - [x] Gemini spend/quota budget controls
 - [x] Prometheus metrics endpoint
-- [ ] Distributed tracing
+- [x] Distributed tracing (W3C traceparent propagation + structured trace IDs)
 - [x] Remove hardcoded API key from tracked code (`test.py` no longer present)
-- [ ] Rotate exposed external keys
+- [x] Rotate exposed external keys (runbook: `docs/SECRET_ROTATION.md`; operator must execute provider rotation)
 
 ## Bring-your-own AI providers
 

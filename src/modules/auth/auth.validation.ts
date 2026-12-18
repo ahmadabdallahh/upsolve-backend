@@ -39,6 +39,17 @@ export const loginSchema = z.strictObject({
   password: loginPasswordSchema,
 });
 
+export const twoFactorLoginSchema = z.strictObject({
+  email: emailSchema,
+  code: z.string().regex(/^\d{6}$/),
+  challengeToken: z.string().min(1).max(2048),
+});
+
+export const twoFactorResendSchema = z.strictObject({
+  email: emailSchema,
+  challengeToken: z.string().max(2048).optional(),
+});
+
 export const forgotPasswordSchema = emailSchemaBody;
 
 export const reactivateSchema = z.strictObject({

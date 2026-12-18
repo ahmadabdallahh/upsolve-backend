@@ -43,7 +43,7 @@ The available unit suite passes: **18 suites, 54 tests**. Type checking and buil
 | SSE | Unit tests cover report persistence before completion and cancellation paths. Existing route tests cover stream framing/order when executable. | Partial; HTTP stream tests were blocked, and database-failure/disconnect races were not verified end to end. There is no client-side chunk parser in this backend. |
 | Property/fuzz testing | New fast-check property test ran 100 cases for valid submission arrays and independent activity-rate calculations. | Partial; arbitrary JSON and malformed request/provider fuzzing were not run. |
 | Mutation testing | `stryker.config.mjs` targets analysis metrics, report/history services, AI references, auth crypto, and validation. | Not run. No mutation score or surviving-mutant review is available. |
-| Performance/reliability | Static bounds include a 50,000-submission cap, 5 MiB per-response cap, provider timeouts, and bounded retries. | Not measured; no concurrency, pool exhaustion, memory, or load test ran. |
+| Performance/reliability | Static bounds include a 500,000-submission safety cap (5,000-row pages), 180-second shared cache/cold-load deadline, 5 MiB per-response cap, provider timeouts, and bounded retries. | Not measured; no concurrency, pool exhaustion, memory, or load test ran. |
 
 ## Test execution evidence
 
@@ -123,9 +123,9 @@ Latest local verification:
 
 | Command | Result |
 |---|---|
-| `npm test -- --runInBand` | **Pass:** 35 suites, 114 tests, including HTTP/SSE suites via Supertest. |
-| `npm run typecheck` | **Pass.** |
-| `npm run build` | **Pass.** |
+| `npm test -- --runInBand` | **Latest reviewer verification (PR #6 head `e127c31`): Pass — 61 suites, 298 tests, including HTTP/SSE suites via Supertest. Follow-up auth/ops edits add focused coverage; re-run on final head for exact counts.** |
+| `npm run typecheck` | **Pass (latest verification).** |
+| `npm run build` | **Pass (latest verification).** |
 | `npm run test:mutation` | **Completed:** 44.97% mutation score; 487 mutants killed, 380 survived, 216 had no coverage, and 71 errored. This is a signal for more focused assertions, not a passing mutation-quality gate. |
 
 PostgreSQL-backed repository/migration tests and performance/load tests remain unavailable and unrun. No live Codeforces, Gemini, SMTP, or OAuth provider was contacted. The initial HTTP-bind blocker is resolved for the checked-in suite, but fake repositories still do not validate PostgreSQL ownership, transaction rollback, or concurrency.

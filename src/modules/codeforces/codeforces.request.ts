@@ -4,6 +4,7 @@ import { CodeforcesError } from '../../utils/application-error';
 import { IntervalRequestGate } from './request-gate';
 import type { CodeforcesRequestGate } from './request-gate';
 import { readBoundedText } from './response-reader';
+import { getTraceHeaders } from '../../utils/tracing';
 
 const API_BASE_URL = 'https://codeforces.com/api/';
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
@@ -76,7 +77,11 @@ export class CodeforcesApiRequester {
         const response = await this.fetcher(url, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
           redirect: 'error',
-          headers: { Accept: 'application/json', 'User-Agent': 'codeforces-ai-analyzer/0.1.0' },
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'codeforces-ai-analyzer/0.1.0',
+            ...getTraceHeaders(),
+          },
         });
         if (await this.retryableResponse(response, attempt, signal)) continue;
         if (!response.ok) {

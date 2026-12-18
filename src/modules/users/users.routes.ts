@@ -4,7 +4,7 @@ import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.midd
 import { validateBody, validateParams, validateQuery } from '../../middlewares/validate.middleware';
 import { AccountController } from './account.controller';
 import type { AccountService } from './account.service';
-import { deleteAccountSchema, changePasswordSchema, confirmEmailChangeSchema, requestEmailChangeSchema, unlinkGoogleSchema } from './account.validation';
+import { deleteAccountSchema, changePasswordSchema, confirmEmailChangeSchema, requestEmailChangeSchema, twoFactorConfirmSchema, twoFactorReauthSchema, unlinkGoogleSchema } from './account.validation';
 import { ActivityController } from './activity.controller';
 import type { AuthAuditService } from '../audit/audit.service';
 import { AvatarController } from './avatar.controller';
@@ -103,6 +103,27 @@ export function createUsersRouter(
       ...endpointRateLimiters['profile-write'],
       validateBody(unlinkGoogleSchema),
       account.unlinkGoogle,
+    );
+    router.post(
+      '/me/two-factor',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateBody(twoFactorReauthSchema),
+      account.enableTwoFactor,
+    );
+    router.post(
+      '/me/two-factor/confirm',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateBody(twoFactorConfirmSchema),
+      account.confirmTwoFactor,
+    );
+    router.delete(
+      '/me/two-factor',
+      authenticate,
+      ...endpointRateLimiters['profile-write'],
+      validateBody(twoFactorReauthSchema),
+      account.disableTwoFactor,
     );
   }
 

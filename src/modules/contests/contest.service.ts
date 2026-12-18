@@ -18,7 +18,7 @@ import type {
 import { decodeCursor, encodeCursor } from './contests.validation';
 import type { ContestCursor } from './contests.validation';
 
-export const CONTEST_LOAD_TIMEOUT_MS = 75_000;
+export const CONTEST_LOAD_TIMEOUT_MS = 180_000;
 
 export type ContestCodeforcesClient = Pick<
   CodeforcesClient,

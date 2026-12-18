@@ -1,4 +1,5 @@
 import type {
+  AnalysisExportFormat,
   AnalysisExportResult,
   AnalysisHistoryItem,
   AnalysisListOptions,
@@ -25,7 +26,7 @@ export interface AnalysisHistoryReader {
   export(
     userId: string,
     analysisId: string,
-    format: 'markdown' | 'csv',
+    format: AnalysisExportFormat,
   ): Promise<AnalysisExportResult>;
 }
 

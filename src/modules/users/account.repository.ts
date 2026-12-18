@@ -5,16 +5,23 @@ import type { UserAccount } from '../auth/auth.types';
 import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from '../rbac/rbac.constants';
 import { isLastActiveAdmin } from '../rbac/rbac.rules';
 import { toUserAccount, USER_COLUMNS, type UserRow } from '../auth/auth.mapper';
+import { VerificationRepository } from '../auth/verification.repository';
 import type {
   AccountCredentials,
   AccountMutationOutcome,
   AccountRepository,
+  ConfirmTwoFactorSetupInput,
+  IssueTwoFactorSetupInput,
   LinkedOAuthAccount,
   UnlinkGoogleResult,
 } from './account.types';
 
 export class PostgresAccountRepository implements AccountRepository {
-  constructor(private readonly pool: Pool) {}
+  private readonly verifications: VerificationRepository;
+
+  constructor(private readonly pool: Pool) {
+    this.verifications = new VerificationRepository(pool);
+  }
 
   findAccount(userId: string): Promise<AccountCredentials | null> {
     return withDatabaseError('account_credentials_lookup', async () => {
@@ -22,15 +29,28 @@ export class PostgresAccountRepository implements AccountRepository {
         id: string;
         email: string;
         is_verified: boolean;
+        two_factor_enabled: boolean;
+        deactivated_at: Date | string | null;
         password_hash: string | null;
       }>(
-        `SELECT id, email, is_verified, password_hash
+        `SELECT id, email, is_verified, two_factor_enabled, deactivated_at, password_hash
          FROM users WHERE id = $1`,
         [userId],
       );
       const row = result.rows[0];
       return row
-        ? { id: row.id, email: row.email, isVerified: row.is_verified, passwordHash: row.password_hash }
+        ? {
+            id: row.id,
+            email: row.email,
+            isVerified: row.is_verified,
+            twoFactorEnabled: row.two_factor_enabled,
+            deactivatedAt: row.deactivated_at
+              ? (row.deactivated_at instanceof Date
+                ? row.deactivated_at.toISOString()
+                : new Date(row.deactivated_at).toISOString())
+              : null,
+            passwordHash: row.password_hash,
+          }
         : null;
     });
   }
@@ -119,6 +139,26 @@ export class PostgresAccountRepository implements AccountRepository {
         provider: 'google' as const,
         linkedAt: row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString(),
       }));
+    });
+  }
+
+  issueTwoFactorSetup(input: IssueTwoFactorSetupInput): Promise<boolean> {
+    return this.verifications.issue({ ...input, purpose: 'two_factor_setup' });
+  }
+
+  confirmTwoFactorSetup(input: ConfirmTwoFactorSetupInput): Promise<boolean> {
+    return this.verifications.confirmTwoFactorSetup(input);
+  }
+
+  setTwoFactorEnabled(userId: string, enabled: boolean): Promise<UserAccount | null> {
+    return withDatabaseError('two_factor_toggle', async () => {
+      const result = await this.pool.query<UserRow>(
+        `UPDATE users SET two_factor_enabled = $2, updated_at = now()
+         WHERE id = $1
+         RETURNING ${USER_COLUMNS}`,
+        [userId, enabled],
+      );
+      return result.rows[0] ? toUserAccount(result.rows[0]) : null;
     });
   }
 

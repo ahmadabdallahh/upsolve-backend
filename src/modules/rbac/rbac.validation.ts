@@ -46,7 +46,7 @@ export const adminAnalysisParamsSchema = z.strictObject({
 });
 
 export const adminExportQuerySchema = z.strictObject({
-  format: z.enum(['markdown', 'csv']).default('markdown'),
+  format: z.enum(['markdown', 'csv', 'pdf']).default('markdown'),
 });
 
 export const adminAuditEventsQuerySchema = z.strictObject({
@@ -77,5 +77,5 @@ export const coachStudentAnalysesQuerySchema = z.strictObject({
 });
 
 export const coachExportQuerySchema = z.strictObject({
-  format: z.enum(['markdown', 'csv']).default('markdown'),
+  format: z.enum(['markdown', 'csv', 'pdf']).default('markdown'),
 });

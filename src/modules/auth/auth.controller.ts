@@ -1,10 +1,11 @@
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import type { SessionTracker } from '../users/sessions.types';
 import { requestAuditContext } from '../../utils/request-context';
 import { logger } from '../../utils/logger';
 import type { AuthService } from './auth.service';
 import { publicUser } from './auth.mapper';
 import { destroySession, regenerateSession, saveSession } from './session.operations';
+import type { UserAccount } from './auth.types';
 
 export interface AuthControllerConfig {
   cookieSecure: boolean;
@@ -38,7 +39,37 @@ export class AuthController {
   };
 
   readonly login: RequestHandler = async (request, response) => {
-    const user = await this.service.login(request.body, requestAuditContext(request));
+    const outcome = await this.service.login(request.body, requestAuditContext(request));
+    if (outcome.twoFactorRequired) {
+      response.status(202).json({
+        data: {
+          twoFactorRequired: true,
+          email: outcome.email,
+          challengeToken: outcome.challengeToken,
+        },
+      });
+      return;
+    }
+    await this.establishSession(request, response, outcome.user);
+  };
+
+  readonly loginTwoFactor: RequestHandler = async (request, response) => {
+    const user = await this.service.verifyTwoFactorLogin(request.body, requestAuditContext(request));
+    await this.establishSession(request, response, user);
+  };
+
+  readonly resendTwoFactor: RequestHandler = async (request, response) => {
+    await this.service.resendTwoFactorCode(request.body);
+    response.status(202).json({
+      data: { message: 'If two-factor is enabled, a new code will be sent.' },
+    });
+  };
+
+  private async establishSession(
+    request: Request,
+    response: Response,
+    user: UserAccount,
+  ): Promise<void> {
     const csrfToken = request.session.csrfToken;
     await regenerateSession(request);
     if (csrfToken) request.session.csrfToken = csrfToken;
@@ -53,7 +84,7 @@ export class AuthController {
         }));
     }
     response.status(200).json({ data: { user: publicUser(user) } });
-  };
+  }
 
   readonly logout: RequestHandler = async (request, response) => {
     const userId = request.auth?.userId ?? request.session.userId;

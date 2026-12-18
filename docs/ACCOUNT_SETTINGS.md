@@ -24,7 +24,7 @@ Scope: backend only. No frontend source files changed for this feature.
 
 ### Deferred (Phase 2)
 
-- [ ] Two-factor authentication (email OTP or TOTP).
+- [x] Two-factor authentication (email OTP) — added in migration 014 with challenge binding and Google redirect enforcement.
 - [ ] Weekly summary / product updates / mentions email jobs (toggles stored now).
 - [ ] External IP geolocation (audit log stores IP + user-agent only).
 - [ ] Frontend Settings UI for these endpoints.
@@ -112,7 +112,7 @@ Notification enforcement:
 
 ## Security events recorded
 
-`signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`.
+`signup`, `login`, `login_failed`, `logout`, `password_changed`, `password_reset`, `email_change_requested`, `email_changed`, `google_linked`, `google_unlinked`, `account_deactivated`, `account_reactivated`, `account_deleted`, `two_factor_enabled`, `two_factor_disabled`.
 
 Events include IP and user-agent (truncated to 512 chars). Failed login is recorded for known accounts (wrong password or deactivated local account). Password reset records `password_reset`; Google link/unlink record events; Google-only auto-reactivation records both `login` and `account_reactivated`. `account_deleted` is recorded after successful deletion with `user_id = null`. No external geolocation lookup is done. Pagination uses `date_trunc('milliseconds', created_at)` to match the millisecond cursor serialization and avoid skipped rows.
 

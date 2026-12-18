@@ -1,4 +1,5 @@
 import { NotFoundError } from '../../utils/application-error';
+import type { AnalysisExportFormat } from '../analysis/analysis-report-access';
 import type { AnalysisHistoryReader, CoachRepository, CoachStudentProfile } from './coach.types';
 import { decodeUsernameCursor, encodeUsernameCursor } from './rbac.cursor';
 
@@ -62,7 +63,7 @@ export class CoachService {
     coachId: string,
     studentId: string,
     analysisId: string,
-    format: 'markdown' | 'csv',
+    format: AnalysisExportFormat,
   ) {
     await this.requireEligibleStudent(coachId, studentId);
     return this.history.export(studentId, analysisId, format);

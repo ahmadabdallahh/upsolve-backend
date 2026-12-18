@@ -1,5 +1,6 @@
 import { CodeforcesHttpClient } from '../../modules/codeforces/codeforces.client';
 import type { CodeforcesRequestGate } from '../../modules/codeforces/request-gate';
+import { CONTEST_LOAD_TIMEOUT_MS } from '../../modules/contests/contest.service';
 
 const noWaitGate: CodeforcesRequestGate = { wait: async () => undefined };
 
@@ -72,6 +73,58 @@ describe('CodeforcesHttpClient', () => {
       .rejects.toMatchObject({ status: 404, code: 'CODEFORCES_PROFILE_NOT_FOUND' });
   });
 
+  it('returns more than 50,000 submissions without a history limit error', async () => {
+    const total = 50_001;
+    const items = Array.from({ length: total }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const from = Number(url.searchParams.get('from'));
+        const count = Number(url.searchParams.get('count'));
+        return okEnvelope(items.slice(from - 1, from - 1 + count));
+      });
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    const result = await client.getUserStatus('tourist', new AbortController().signal);
+
+    expect(result).toHaveLength(total);
+    expect(result[total - 1]?.id).toBe(total);
+    expect(fetcher).toHaveBeenCalledTimes(11);
+  });
+
+  it('keeps 50k pagination within the contest load deadline', async () => {
+    const total = 50_001;
+    const items = Array.from({ length: total }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const from = Number(url.searchParams.get('from'));
+        const count = Number(url.searchParams.get('count'));
+        return okEnvelope(items.slice(from - 1, from - 1 + count));
+      });
+    const gate = { wait: jest.fn(async () => undefined) };
+    const client = new CodeforcesHttpClient({ fetcher, gate });
+
+    await client.getUserStatus('tourist', new AbortController().signal);
+
+    const requests = fetcher.mock.calls.length;
+    expect(requests).toBe(11);
+    expect(gate.wait).toHaveBeenCalledTimes(requests);
+    expect((requests - 1) * 2_000).toBeLessThan(CONTEST_LOAD_TIMEOUT_MS);
+  });
+
+  it('stops paginating on a short page', async () => {
+    const items = Array.from({ length: 3 }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValue(okEnvelope(items));
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    const result = await client.getUserStatus('tourist', new AbortController().signal);
+
+    expect(result).toHaveLength(3);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('fetches and normalizes contest metadata', async () => {
     const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
       .mockResolvedValue(okEnvelope([{
@@ -91,3 +144,12 @@ describe('CodeforcesHttpClient', () => {
     expect(String(fetcher.mock.calls[0]?.[0])).toContain('/contest.list');
   });
 });
+
+function submission(id: number) {
+  return {
+    id,
+    creationTimeSeconds: 1_700_000_000,
+    problem: { contestId: 1, index: 'A', tags: [] },
+    verdict: 'OK',
+  };
+}

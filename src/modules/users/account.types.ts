@@ -10,7 +10,22 @@ export interface AccountCredentials {
   id: string;
   email: string;
   isVerified: boolean;
+  twoFactorEnabled?: boolean;
+  deactivatedAt?: string | null;
   passwordHash: string | null;
+}
+
+export interface IssueTwoFactorSetupInput {
+  userId: string;
+  email: string;
+  codeHash: string;
+  expiresAt: Date;
+}
+
+export interface ConfirmTwoFactorSetupInput {
+  userId: string;
+  email: string;
+  codeHash: string;
 }
 
 export interface IssueEmailChangeInput {
@@ -50,6 +65,9 @@ export interface AccountRepository {
   deleteAccount(userId: string): Promise<AccountMutationOutcome>;
   listGoogleAccounts(userId: string): Promise<LinkedOAuthAccount[]>;
   unlinkGoogleAccount(userId: string): Promise<UnlinkGoogleResult>;
+  issueTwoFactorSetup(input: IssueTwoFactorSetupInput): Promise<boolean>;
+  confirmTwoFactorSetup(input: ConfirmTwoFactorSetupInput): Promise<boolean>;
+  setTwoFactorEnabled(userId: string, enabled: boolean): Promise<UserAccount | null>;
 }
 
 export interface AvatarCleanup {

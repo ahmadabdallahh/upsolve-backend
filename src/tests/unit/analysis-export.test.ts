@@ -1,4 +1,6 @@
 import { formatReportCsv, formatReportMarkdown } from '../../modules/analysis/analysis-export';
+import { formatReportPdf } from '../../modules/analysis/analysis-pdf';
+import { buildAnalysisExport } from '../../modules/analysis/analysis-report-access';
 import type { AnalysisReportV1 } from '../../modules/analysis/engine/schemas/analysis-report.schema';
 
 const report = {
@@ -95,5 +97,91 @@ describe('analysis exports', () => {
     const csv = formatReportCsv(injected);
     expect(csv).toContain("profile,'-tourist,rating,1500");
     expect(csv).toContain("topic,'=1+1,attemptedProblems,2");
+  });
+
+  it('builds a pdf export result with application/pdf content type', () => {
+    const result = buildAnalysisExport('a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c', 'pdf', report);
+    expect(result).toMatchObject({
+      contentType: 'application/pdf',
+      filename: 'analysis-a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c.pdf',
+    });
+    expect(Buffer.isBuffer(result.body)).toBe(true);
+    expect((result.body as Buffer).subarray(0, 5).toString('latin1')).toBe('%PDF-');
+  });
+
+  it('renders a valid pdf with markdown content and escaped characters', () => {
+    const pdf = formatReportPdf(report).toString('latin1');
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdf).toContain('tourist');
+    expect(pdf).toContain('Performance summary.');
+    expect(pdf).toContain('xref');
+    expect(pdf).toContain('trailer');
+    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
+
+    const special = {
+      ...report,
+      profile: { ...report.profile, handle: 'tourist' },
+      interpretations: {
+        ...report.interpretations,
+        performance: { summary: 'Balance (x) and C:\\dir', observations: [] },
+      },
+    } as unknown as AnalysisReportV1;
+    const specialPdf = formatReportPdf(special).toString('latin1');
+    expect(specialPdf).toContain('(Balance \\(x\\) and C:\\\\dir) Tj T*');
+  });
+
+  it('maps common unicode punctuation to ascii before escaping', () => {
+    const unicode = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: {
+          summary: '\u2018Smart quotes\u2019 \u2014 dash \u2013 range \u2026',
+          observations: [],
+        },
+      },
+    } as unknown as AnalysisReportV1;
+    const pdf = formatReportPdf(unicode).toString('latin1');
+    expect(pdf).toContain("('Smart quotes' - dash - range ...) Tj T*");
+  });
+
+  it('writes valid text operands and xref offsets', () => {
+    const pdf = formatReportPdf(report);
+    const text = pdf.toString('latin1');
+
+    const textLines = text.split('\n').filter((line) => line.includes('Tj T*'));
+    expect(textLines.length).toBeGreaterThan(0);
+    for (const line of textLines) {
+      expect(line).toMatch(/^\((?:\\.|[^\\)])*\) Tj T\*$/);
+    }
+
+    const startxref = Number(/startxref\n(\d+)\n%%EOF\n?$/.exec(text)?.[1]);
+    expect(startxref).toBeGreaterThan(0);
+    expect(text.slice(startxref)).toMatch(/^xref\n0 \d+\n/);
+    const offsets = [...text.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)]
+      .map((match) => Number(match[1]));
+    expect(offsets.length).toBeGreaterThan(0);
+    offsets.forEach((offset, index) => {
+      expect(text.slice(offset)).toMatch(new RegExp(`^${index + 1} 0 obj\\n`));
+    });
+  });
+
+  it('paginates long pdf content across multiple pages', () => {
+    const long = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: {
+          summary: Array.from({ length: 160 }, (_, i) => `Long observation line ${i}`).join('\n'),
+          observations: [],
+        },
+      },
+    } as unknown as AnalysisReportV1;
+    const pdf = formatReportPdf(long).toString('latin1');
+    const pages = pdf.match(/\/Type \/Page\b/g)?.length ?? 0;
+    const count = Number(pdf.match(/\/Count (\d+)/)?.[1]);
+    expect(pages).toBeGreaterThan(1);
+    expect(count).toBe(pages);
+    expect(pdf.trimEnd().endsWith('%%EOF')).toBe(true);
   });
 });

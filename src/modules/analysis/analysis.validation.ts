@@ -55,7 +55,7 @@ export const analysisIdParamsSchema = z.strictObject({
 });
 
 export const exportQuerySchema = z.strictObject({
-  format: z.enum(['markdown', 'csv']).default('markdown'),
+  format: z.enum(['markdown', 'csv', 'pdf']).default('markdown'),
 });
 
 export const shareTokenParamsSchema = z.strictObject({

@@ -9,6 +9,7 @@ import { endpointRateLimiters } from './middlewares/endpoint-rate-limit.middlewa
 import { createCsrfProtection, createCsrfTokenHandler } from './middlewares/csrf.middleware';
 import { notFoundMiddleware } from './middlewares/not-found.middleware';
 import { requestIdMiddleware } from './middlewares/request-id.middleware';
+import { tracingMiddleware } from './middlewares/tracing.middleware';
 import { metricsMiddleware, renderMetrics } from './modules/ops/metrics';
 import { DEFAULT_SESSION_COOKIE } from './middlewares/authenticate.middleware';
 import { createSessionTrackingMiddleware } from './middlewares/session-tracking.middleware';
@@ -39,6 +40,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.locals.sessionCookie = dependencies.sessionCookie ?? DEFAULT_SESSION_COOKIE;
   app.set('trust proxy', dependencies.trustProxyHops);
   app.disable('x-powered-by');
+  app.use(tracingMiddleware);
   app.use(requestIdMiddleware);
   app.use(metricsMiddleware);
   app.use(helmet());
@@ -47,7 +49,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Accept', 'Content-Type', 'Idempotency-Key', 'X-CSRF-Token'],
-    exposedHeaders: ['X-Request-Id', 'Retry-After', 'Content-Disposition'],
+    exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'traceparent', 'Retry-After', 'Content-Disposition'],
   }));
   app.use(globalRateLimit);
   app.get('/healthz', (_request, response) => {

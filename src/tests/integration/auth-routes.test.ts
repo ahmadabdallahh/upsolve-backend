@@ -18,18 +18,21 @@ const user: UserAccount = {
   role: 'user',
   codeforcesHandle: null,
   isVerified: true,
+  twoFactorEnabled: false,
   createdAt: '2026-01-03T10:15:00.000Z',
 };
 
 describe('authentication routes', () => {
   let app: express.Express;
+  let repository: AuthRepository;
 
   beforeAll(async () => {
-    const repository: AuthRepository = {
+    repository = {
       createLocalAccount: jest.fn().mockResolvedValue(user),
       findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
       findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
       issueVerification: jest.fn().mockResolvedValue(true),
+      verifyTwoFactor: jest.fn().mockResolvedValue(true),
       confirmEmail: jest.fn().mockResolvedValue(true),
       resetPassword: jest.fn().mockResolvedValue(true),
       reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -39,6 +42,7 @@ describe('authentication routes', () => {
       sendPasswordReset: jest.fn().mockResolvedValue(undefined),
       sendEmailChangeVerification: jest.fn().mockResolvedValue(undefined),
       sendEmailChanged: jest.fn().mockResolvedValue(undefined),
+      sendTwoFactorCode: jest.fn().mockResolvedValue(undefined),
       sendAnalysisCompleted: jest.fn().mockResolvedValue(undefined),
       sendAnalysisFailed: jest.fn().mockResolvedValue(undefined),
     };
@@ -122,6 +126,36 @@ describe('authentication routes', () => {
 
     expect((await expiredClient.get('/me')).status).toBe(401);
     expect((await expiredClient.get('/me')).status).toBe(401);
+  });
+
+  it('binds two-factor login and resend to the returned challenge token', async () => {
+    const client = request.agent(app);
+    const csrf = (await client.get('/csrf').set('Origin', FRONTEND_ORIGIN)).body.data.csrfToken as string;
+    const headers = { Origin: FRONTEND_ORIGIN, 'X-CSRF-Token': csrf };
+    const enabled = { ...user, twoFactorEnabled: true, passwordHash: 'stored-hash' };
+    (repository.findByIdentifier as jest.Mock).mockResolvedValueOnce(enabled);
+    const login = await client.post('/auth/login').set(headers)
+      .send({ identifier: 'coder_17', password: 'a secure password' });
+    expect(login.status).toBe(202);
+    expect(login.body).toMatchObject({ data: { twoFactorRequired: true, email: user.email } });
+    const challengeToken = login.body.data.challengeToken as string;
+    expect(challengeToken).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect((await client.get('/me')).status).toBe(401);
+
+    const missing = await client.post('/auth/login/two-factor/resend').set(headers)
+      .send({ email: user.email });
+    expect(missing.status).toBe(422);
+    expect(missing.body).toMatchObject({ error: { code: 'INVALID_TWO_FACTOR_CHALLENGE' } });
+
+    const resent = await client.post('/auth/login/two-factor/resend').set(headers)
+      .send({ email: user.email, challengeToken });
+    expect(resent.status).toBe(202);
+
+    (repository.findByIdentifier as jest.Mock).mockResolvedValueOnce(enabled);
+    const verified = await client.post('/auth/login/two-factor').set(headers)
+      .send({ email: user.email, code: '123456', challengeToken });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.user.id).toBe(user.id);
   });
 
   it('skips CSRF on logout for an expired authenticated session so authenticate clears it', async () => {
