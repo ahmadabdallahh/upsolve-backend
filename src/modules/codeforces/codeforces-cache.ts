@@ -1,8 +1,6 @@
-import { CodeforcesError } from '../../utils/application-error';
 import type { CodeforcesClient } from './codeforces.client';
 import { BoundedTtlCache } from './bounded-ttl-cache';
 import type {
-  NormalizedContestMetadata,
   NormalizedProfile,
   NormalizedRatingChange,
   NormalizedSubmission,
@@ -10,6 +8,7 @@ import type {
 
 export const ANALYSIS_CACHE_TTL_MS = 15 * 60_000;
 export const ANALYSIS_CACHE_MAX_ENTRIES = 100;
+// Bounds cached submission entries across all handles to keep memory finite.
 export const ANALYSIS_CACHE_MAX_SUBMISSIONS = 500_000;
 export const ANALYSIS_CACHE_MAX_PENDING_LOADS = 4;
 
@@ -18,6 +17,7 @@ export interface CodeforcesCacheOptions {
   maxEntries?: number;
   maxSubmissions?: number;
   maxPendingLoads?: number;
+  timeoutMs?: number;
   now?: () => number;
 }
 
@@ -27,16 +27,15 @@ export class CachedCodeforcesClient implements CodeforcesClient {
   private readonly statusCache: BoundedTtlCache<NormalizedSubmission[]>;
 
   constructor(
-    private readonly inner: CodeforcesClient & {
-      getContestList?: (signal: AbortSignal) => Promise<NormalizedContestMetadata[]>;
-    },
+    private readonly inner: CodeforcesClient,
     options: CodeforcesCacheOptions = {},
   ) {
     const ttlMs = options.ttlMs ?? ANALYSIS_CACHE_TTL_MS;
     const maxEntries = options.maxEntries ?? ANALYSIS_CACHE_MAX_ENTRIES;
     const maxPendingLoads = options.maxPendingLoads ?? ANALYSIS_CACHE_MAX_PENDING_LOADS;
+    const timeoutMs = options.timeoutMs;
     const now = options.now ?? Date.now;
-    const common = { ttlMs, maxEntries, maxPendingLoads, now };
+    const common = { ttlMs, maxEntries, maxPendingLoads, timeoutMs, now };
     this.profileCache = new BoundedTtlCache<NormalizedProfile>(common);
     this.ratingCache = new BoundedTtlCache<NormalizedRatingChange[]>(common);
     this.statusCache = new BoundedTtlCache<NormalizedSubmission[]>({
@@ -71,13 +70,6 @@ export class CachedCodeforcesClient implements CodeforcesClient {
       (loadSignal) => this.inner.getUserStatus(handle.trim(), loadSignal),
       signal,
     ).then((submissions) => [...submissions]);
-  }
-
-  getContestList(signal: AbortSignal): Promise<NormalizedContestMetadata[]> {
-    if (!this.inner.getContestList) {
-      return Promise.reject(new CodeforcesError('CODEFORCES_UNAVAILABLE'));
-    }
-    return this.inner.getContestList(signal);
   }
 
   private run<T>(

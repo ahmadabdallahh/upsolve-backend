@@ -127,7 +127,43 @@ describe('analysis exports', () => {
       },
     } as unknown as AnalysisReportV1;
     const specialPdf = formatReportPdf(special).toString('latin1');
-    expect(specialPdf).toContain('Balance \\(x\\) and C:\\\\dir');
+    expect(specialPdf).toContain('(Balance \\(x\\) and C:\\\\dir) Tj T*');
+  });
+
+  it('maps common unicode punctuation to ascii before escaping', () => {
+    const unicode = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: {
+          summary: '\u2018Smart quotes\u2019 \u2014 dash \u2013 range \u2026',
+          observations: [],
+        },
+      },
+    } as unknown as AnalysisReportV1;
+    const pdf = formatReportPdf(unicode).toString('latin1');
+    expect(pdf).toContain("('Smart quotes' - dash - range ...) Tj T*");
+  });
+
+  it('writes valid text operands and xref offsets', () => {
+    const pdf = formatReportPdf(report);
+    const text = pdf.toString('latin1');
+
+    const textLines = text.split('\n').filter((line) => line.includes('Tj T*'));
+    expect(textLines.length).toBeGreaterThan(0);
+    for (const line of textLines) {
+      expect(line).toMatch(/^\((?:\\.|[^\\)])*\) Tj T\*$/);
+    }
+
+    const startxref = Number(/startxref\n(\d+)\n%%EOF\n?$/.exec(text)?.[1]);
+    expect(startxref).toBeGreaterThan(0);
+    expect(text.slice(startxref)).toMatch(/^xref\n0 \d+\n/);
+    const offsets = [...text.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)]
+      .map((match) => Number(match[1]));
+    expect(offsets.length).toBeGreaterThan(0);
+    offsets.forEach((offset, index) => {
+      expect(text.slice(offset)).toMatch(new RegExp(`^${index + 1} 0 obj\\n`));
+    });
   });
 
   it('paginates long pdf content across multiple pages', () => {

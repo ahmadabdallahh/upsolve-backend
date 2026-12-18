@@ -1,6 +1,6 @@
 import { HttpError } from '../../utils/application-error';
 
-const SHARED_LOAD_TIMEOUT_MS = 75_000;
+export const SHARED_LOAD_TIMEOUT_MS = 180_000;
 
 interface CacheEntry<T> {
   value: T;
@@ -14,6 +14,7 @@ export interface BoundedCacheOptions<T> {
   now: () => number;
   maxTotalWeight?: number;
   weight?: (value: T) => number;
+  timeoutMs?: number;
 }
 
 export class BoundedTtlCache<T> {
@@ -21,11 +22,13 @@ export class BoundedTtlCache<T> {
   private readonly pending = new Map<string, Promise<T>>();
   private readonly maxTotalWeight: number;
   private readonly weight: (value: T) => number;
+  private readonly timeoutMs: number;
   private totalWeight = 0;
 
   constructor(private readonly options: BoundedCacheOptions<T>) {
     this.maxTotalWeight = options.maxTotalWeight ?? Number.POSITIVE_INFINITY;
     this.weight = options.weight ?? (() => 1);
+    this.timeoutMs = options.timeoutMs ?? SHARED_LOAD_TIMEOUT_MS;
   }
 
   getOrLoad(key: string, loader: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -44,13 +47,24 @@ export class BoundedTtlCache<T> {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new Error('Codeforces shared load timed out.')),
-      SHARED_LOAD_TIMEOUT_MS,
-    );
-    timer.unref?.();
+    let timer: NodeJS.Timeout | undefined;
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort(new Error('Codeforces shared load timed out.'));
+        reject(new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces history load timed out.'));
+      }, this.timeoutMs);
+      timer.unref?.();
+    });
 
-    const promise = loader(controller.signal)
+    let loaded: Promise<T>;
+    try {
+      loaded = Promise.resolve(loader(controller.signal));
+    } catch (error) {
+      loaded = Promise.reject(error);
+    }
+
+    let promise: Promise<T>;
+    promise = Promise.race([loaded, timeoutPromise])
       .catch((error: unknown) => {
         if (controller.signal.aborted) {
           throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces history load timed out.');
@@ -62,7 +76,7 @@ export class BoundedTtlCache<T> {
         return value;
       })
       .finally(() => {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         if (this.pending.get(key) === promise) this.pending.delete(key);
       });
     this.pending.set(key, promise);
@@ -72,7 +86,10 @@ export class BoundedTtlCache<T> {
   private getFresh(key: string): T | undefined {
     const entry = this.entries.get(key);
     if (!entry) return undefined;
-    if (entry.expiresAt <= this.options.now()) return undefined;
+    if (entry.expiresAt <= this.options.now()) {
+      this.deleteEntry(key);
+      return undefined;
+    }
     return entry.value;
   }
 

@@ -1,5 +1,6 @@
 import type { Server } from 'node:http';
 import { pool } from './config/database';
+import { shutdownSharedRedis } from './config/redis';
 import { logger } from './utils/logger';
 
 export function registerServerLifecycle(server: Server): void {
@@ -19,15 +20,16 @@ export function registerServerLifecycle(server: Server): void {
         logger.error('server.http_shutdown_failed', { errorName: error.name });
         process.exitCode = 1;
       }
-      void pool.end().then(() => {
+      void Promise.allSettled([pool.end(), shutdownSharedRedis()]).then(([poolResult]) => {
         clearTimeout(forceExit);
+        if (poolResult.status === 'rejected') {
+          const poolError = poolResult.reason;
+          logger.error('server.database_shutdown_failed', {
+            errorName: poolError instanceof Error ? poolError.name : 'UnknownError',
+          });
+          process.exitCode = 1;
+        }
         logger.info('server.shutdown_completed');
-      }).catch((poolError: unknown) => {
-        clearTimeout(forceExit);
-        logger.error('server.database_shutdown_failed', {
-          errorName: poolError instanceof Error ? poolError.name : 'UnknownError',
-        });
-        process.exitCode = 1;
       });
     });
 

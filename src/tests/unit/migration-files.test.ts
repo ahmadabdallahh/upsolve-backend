@@ -1,0 +1,42 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readMigrationsForRuntime } from '../../database/migration-files';
+
+describe('migration file discovery', () => {
+  let root: string;
+  const originalCwd = process.cwd();
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'upsolve-migrations-'));
+  });
+
+  afterEach(async () => {
+    process.chdir(originalCwd);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('skips empty and missing directories until it finds sql files', async () => {
+    const empty = join(root, 'empty');
+    const valid = join(root, 'valid');
+    await mkdir(empty);
+    await mkdir(valid);
+    await writeFile(join(valid, '001_test.sql'), 'SELECT 1;', 'utf8');
+
+    await expect(readMigrationsForRuntime([
+      join(root, 'missing'),
+      empty,
+      valid,
+    ])).resolves.toEqual([{ name: '001_test.sql', sql: 'SELECT 1;' }]);
+  });
+
+  it('finds module-relative migrations from another working directory', async () => {
+    process.chdir(root);
+
+    const migrations = await readMigrationsForRuntime();
+
+    expect(migrations.length).toBeGreaterThan(0);
+    expect(migrations.some(({ name }) => name === '001_initial_schema.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '013_rbac_demo_accounts.sql')).toBe(true);
+  });
+});

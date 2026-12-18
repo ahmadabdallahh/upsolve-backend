@@ -15,16 +15,17 @@ export interface ParsedTraceparent {
   traceFlags: string;
 }
 
-const TRACEPARENT_PATTERN = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const TRACEPARENT_PATTERN = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:-(.+))?$/;
 const storage = new AsyncLocalStorage<TraceContext>();
 
 export function parseTraceparent(value: string | undefined): ParsedTraceparent | undefined {
   if (!value) return undefined;
   const match = TRACEPARENT_PATTERN.exec(value.trim());
   if (!match) return undefined;
-  const [, version, traceId, parentSpanId, traceFlags] = match;
-  if (version !== TRACEPARENT_VERSION) return undefined;
-  if (!traceId || !parentSpanId || !traceFlags) return undefined;
+  const [, version, traceId, parentSpanId, traceFlags, trailing] = match;
+  if (!version || !traceId || !parentSpanId || !traceFlags) return undefined;
+  if (version === 'ff') return undefined;
+  if (version === TRACEPARENT_VERSION && trailing !== undefined) return undefined;
   if (/^0+$/.test(traceId) || /^0+$/.test(parentSpanId)) return undefined;
   return { traceId, parentSpanId, traceFlags };
 }

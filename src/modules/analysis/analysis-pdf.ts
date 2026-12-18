@@ -10,8 +10,20 @@ const LINE_HEIGHT = 14;
 const MAX_COLS = 90;
 const LINES_PER_PAGE = Math.floor((TOP - BOTTOM) / LINE_HEIGHT);
 
+const UNICODE_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/[\u2018\u2019\u201A\u201B\u2032]/g, "'"],
+  [/[\u201C\u201D\u201E\u201F\u2033]/g, '"'],
+  [/[\u2013\u2014\u2212]/g, '-'],
+  [/\u2026/g, '...'],
+  [/\u00A0/g, ' '],
+];
+
 function sanitize(text: string): string {
-  return text.replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7E]/g, '?');
+  let result = text.replace(/[\r\n\t]+/g, ' ');
+  for (const [pattern, replacement] of UNICODE_REPLACEMENTS) {
+    result = result.replace(pattern, replacement);
+  }
+  return result.replace(/[^\x20-\x7E]/g, '?');
 }
 
 function escapePdf(text: string): string {
@@ -36,7 +48,7 @@ function pageStream(lines: string[], pageNumber: number, pageCount: number): str
   const ops = ['BT', `${LINE_HEIGHT} TL`, `1 0 0 1 ${MARGIN} ${TOP - 10} Tm`];
   for (const line of lines) {
     const isTable = line.startsWith('|');
-    ops.push(`${isTable ? '/F2 8' : '/F1 10'} Tf`, `${escapePdf(line)} Tj T*`);
+    ops.push(`${isTable ? '/F2 8' : '/F1 10'} Tf`, `(${escapePdf(line)}) Tj T*`);
   }
   ops.push('ET');
   ops.push(`BT /F1 8 Tf ${MARGIN} 30 Td (Page ${pageNumber} of ${pageCount}) Tj ET`);

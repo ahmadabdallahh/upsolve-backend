@@ -22,7 +22,7 @@ import type {
 } from './normalizer';
 
 const HANDLE_PATTERN = /^[A-Za-z0-9_-]{3,24}$/;
-const SUBMISSION_PAGE_SIZE = 2_000;
+const SUBMISSION_PAGE_SIZE = 5_000;
 const MAX_SUBMISSIONS = 500_000;
 
 export interface CodeforcesClient {

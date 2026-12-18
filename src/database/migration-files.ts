@@ -5,7 +5,17 @@ import type { SqlMigration } from './migration-runner';
 export const MIGRATIONS_DIRECTORY = 'src/database/migrations';
 export const BUILT_MIGRATIONS_DIRECTORY = 'dist/database/migrations';
 
-export async function readMigrations(directory = resolve(process.cwd(), MIGRATIONS_DIRECTORY)): Promise<SqlMigration[]> {
+function runtimeMigrationDirectories(): string[] {
+  return [...new Set([
+    resolve(__dirname, 'migrations'),
+    resolve(process.cwd(), MIGRATIONS_DIRECTORY),
+    resolve(process.cwd(), BUILT_MIGRATIONS_DIRECTORY),
+  ])];
+}
+
+export async function readMigrations(
+  directory = resolve(__dirname, 'migrations'),
+): Promise<SqlMigration[]> {
   const files = (await readdir(directory, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
     .map((entry) => entry.name)
@@ -16,12 +26,16 @@ export async function readMigrations(directory = resolve(process.cwd(), MIGRATIO
   })));
 }
 
-export async function readMigrationsForRuntime(): Promise<SqlMigration[]> {
-  for (const directory of [MIGRATIONS_DIRECTORY, BUILT_MIGRATIONS_DIRECTORY]) {
+export async function readMigrationsForRuntime(
+  directories = runtimeMigrationDirectories(),
+): Promise<SqlMigration[]> {
+  for (const directory of directories) {
     try {
-      return await readMigrations(resolve(process.cwd(), directory));
+      const migrations = await readMigrations(directory);
+      if (migrations.length > 0) return migrations;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     }
   }
   throw new Error('No migration directory found.');

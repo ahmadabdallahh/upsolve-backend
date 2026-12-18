@@ -24,7 +24,7 @@ class FakeRedis {
     const key = options.keys[0] ?? '';
     const now = Date.now();
     const entry = this.data.get(key);
-    if (entry && entry.expiresAt <= now) this.data.delete(key);
+    if (entry && entry.expiresAt !== 0 && entry.expiresAt <= now) this.data.delete(key);
     const current = this.data.get(key);
 
     if (script === INCREMENT_SCRIPT) {
@@ -34,6 +34,10 @@ class FakeRedis {
         return [1, windowMs];
       }
       current.hits += 1;
+      if (current.expiresAt === 0 || current.expiresAt <= now) {
+        current.expiresAt = now + windowMs;
+        return [current.hits, windowMs];
+      }
       return [current.hits, current.expiresAt - now];
     }
     if (script === GET_SCRIPT) {
@@ -146,6 +150,36 @@ describe('SharedRateLimitStore', () => {
     const redis = new FakeRedis();
     redis.fail = true;
     const { store, logWarning } = createStore(redis);
+
+    expect((await store.increment('client-a')).totalHits).toBe(1);
+    expect((await store.increment('client-a')).totalHits).toBe(2);
+    expect(logWarning).toHaveBeenCalledTimes(1);
+    expect(logWarning).toHaveBeenCalledWith('rate_limit.redis_unavailable');
+  });
+
+  it('repairs a missing ttl atomically', async () => {
+    const redis = new FakeRedis();
+    redis.data.set('test:ip:client-a', { hits: 4, expiresAt: 0 });
+    const { store } = createStore(redis);
+
+    const result = await store.increment('client-a');
+
+    expect(result.totalHits).toBe(5);
+    expect(result.resetTime).toBeInstanceOf(Date);
+    const entry = redis.data.get('test:ip:client-a');
+    expect(entry?.expiresAt).toBeGreaterThan(Date.now());
+    expect(INCREMENT_SCRIPT).toContain('if hits == 1 or ttl < 0 then');
+  });
+
+  it('falls back to memory store when Redis lookup hangs', async () => {
+    const logWarning = jest.fn();
+    const store = new SharedRateLimitStore('test:ip', {
+      windowMs: 1_000,
+      getRedis: () => new Promise(() => undefined),
+      logWarning,
+      resolveTimeoutMs: 10,
+    });
+    store.init?.({ windowMs: 1_000 } as Options);
 
     expect((await store.increment('client-a')).totalHits).toBe(1);
     expect((await store.increment('client-a')).totalHits).toBe(2);

@@ -117,7 +117,8 @@ const analysisRepository = new PostgresAnalysisRepository(pool);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
 const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
-const codeforcesClient = new CachedCodeforcesClient(new CodeforcesHttpClient());
+const codeforcesHttpClient = new CodeforcesHttpClient();
+const codeforcesClient = new CachedCodeforcesClient(codeforcesHttpClient);
 const analysisPipeline = new AnalysisPipeline(
   codeforcesClient,
   new DeterministicAnalysisEngine(),
@@ -131,7 +132,7 @@ const analysisShareService = new AnalysisShareService(
   analysisRepository,
   new PostgresAnalysisShareRepository(pool),
 );
-const contestService = new ContestService(codeforcesClient, userRepository);
+const contestService = new ContestService(codeforcesHttpClient, userRepository);
 const rbacRepository = new PostgresRbacRepository(pool);
 const requireRole = createRequireRole(rbacRepository);
 const roleBootstrapService = new RoleBootstrapService(rbacRepository, env.INITIAL_ADMIN_EMAIL);

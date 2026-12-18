@@ -6,8 +6,11 @@ import { logger } from '../utils/logger';
 
 export const INCREMENT_SCRIPT = `
 local hits = redis.call('INCR', KEYS[1])
-if hits == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 local ttl = redis.call('PTTL', KEYS[1])
+if hits == 1 or ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
 return {hits, ttl}
 `;
 
@@ -44,6 +47,22 @@ interface StoreOptions {
   windowMs?: number;
   getRedis?: () => Promise<RateLimitRedis | undefined>;
   logWarning?: (event: string) => void;
+  resolveTimeoutMs?: number;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('Redis lookup timed out.'));
+      }, timeoutMs);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 function parsePair(value: unknown): [number, number] | undefined {
@@ -155,8 +174,10 @@ export class SharedRateLimitStore implements Store {
 
   private async resolveRedis(): Promise<RateLimitRedis | undefined> {
     try {
-      if (this.options.getRedis) return await this.options.getRedis();
-      return await getSharedRedis();
+      const pending = this.options.getRedis
+        ? this.options.getRedis()
+        : getSharedRedis();
+      return await withTimeout(pending, this.options.resolveTimeoutMs ?? 2_000);
     } catch {
       this.warnOnce();
       return undefined;

@@ -1,5 +1,6 @@
 import { CodeforcesHttpClient } from '../../modules/codeforces/codeforces.client';
 import type { CodeforcesRequestGate } from '../../modules/codeforces/request-gate';
+import { CONTEST_LOAD_TIMEOUT_MS } from '../../modules/contests/contest.service';
 
 const noWaitGate: CodeforcesRequestGate = { wait: async () => undefined };
 
@@ -88,7 +89,28 @@ describe('CodeforcesHttpClient', () => {
 
     expect(result).toHaveLength(total);
     expect(result[total - 1]?.id).toBe(total);
-    expect(fetcher).toHaveBeenCalledTimes(26);
+    expect(fetcher).toHaveBeenCalledTimes(11);
+  });
+
+  it('keeps 50k pagination within the contest load deadline', async () => {
+    const total = 50_001;
+    const items = Array.from({ length: total }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const from = Number(url.searchParams.get('from'));
+        const count = Number(url.searchParams.get('count'));
+        return okEnvelope(items.slice(from - 1, from - 1 + count));
+      });
+    const gate = { wait: jest.fn(async () => undefined) };
+    const client = new CodeforcesHttpClient({ fetcher, gate });
+
+    await client.getUserStatus('tourist', new AbortController().signal);
+
+    const requests = fetcher.mock.calls.length;
+    expect(requests).toBe(11);
+    expect(gate.wait).toHaveBeenCalledTimes(requests);
+    expect((requests - 1) * 2_000).toBeLessThan(CONTEST_LOAD_TIMEOUT_MS);
   });
 
   it('stops paginating on a short page', async () => {

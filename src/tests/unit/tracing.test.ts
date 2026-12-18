@@ -24,7 +24,18 @@ describe('W3C tracing', () => {
       parentSpanId: VALID_SPAN_ID,
       traceFlags: '01',
     });
-    expect(parseTraceparent(`01-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01`)).toBeUndefined();
+    expect(parseTraceparent(`01-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01`)).toEqual({
+      traceId: VALID_TRACE_ID,
+      parentSpanId: VALID_SPAN_ID,
+      traceFlags: '01',
+    });
+    expect(parseTraceparent(`01-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01-extra`)).toEqual({
+      traceId: VALID_TRACE_ID,
+      parentSpanId: VALID_SPAN_ID,
+      traceFlags: '01',
+    });
+    expect(parseTraceparent(`00-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01-extra`)).toBeUndefined();
+    expect(parseTraceparent(`ff-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01`)).toBeUndefined();
     expect(parseTraceparent(`00-${'0'.repeat(32)}-${VALID_SPAN_ID}-01`)).toBeUndefined();
     expect(parseTraceparent(`00-${VALID_TRACE_ID}-${'0'.repeat(16)}-01`)).toBeUndefined();
     expect(parseTraceparent(`00-${VALID_TRACE_ID.toUpperCase()}-${VALID_SPAN_ID}-01`)).toBeUndefined();
