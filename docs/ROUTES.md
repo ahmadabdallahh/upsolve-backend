@@ -254,7 +254,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Auth/CSRF/rate: public; no CSRF; rate category `oauth`. Handler: `GoogleOAuthController.callback`, preceded by `validateQuery(googleCallbackQuerySchema, {status: 400, code: 'BAD_REQUEST'})`.
 - Query: `state` (required string 1–128), exactly one of `code` (string 1–4096) or `error` (string 1–128); other provider query fields are ignored. Malformed query returns `400 BAD_REQUEST` with validation details.
 - Success: `302 Found` to fixed frontend path `<FRONTEND_URL>/auth/callback`; login `?status=success` (session cookie set/regenerated), link `?status=linked`, provider/identity denial `?status=error&code=OAUTH_FAILED`, unlinked existing local account `?status=error&code=ACCOUNT_LINK_REQUIRED`. No OAuth tokens are returned.
-- Errors: `400 BAD_REQUEST` (missing/malformed/expired/mismatched state or missing code), `401 AUTH_REQUIRED` (link callback with missing current user), `403 EMAIL_VERIFICATION_REQUIRED` or `403 OAUTH_EMAIL_MISMATCH` (link callback), `403 ACCOUNT_DEACTIVATED` (deactivated account with local password; Google-only deactivated accounts reactivate automatically), `429 RATE_LIMITED`, `500 OAUTH_ACCOUNT_CREATE_FAILED` / `INTERNAL_ERROR` / `OAUTH_CONFIGURATION_ERROR`.
+- Errors: `400 BAD_REQUEST` (missing/malformed/expired/mismatched state or missing code), `401 AUTH_REQUIRED` (link callback with missing current user), `403 EMAIL_VERIFICATION_REQUIRED` or `403 OAUTH_EMAIL_MISMATCH` (link callback), `403 ACCOUNT_DEACTIVATED` (deactivated account with local password; self-deactivated Google-only accounts reactivate automatically, but admin-deactivated Google-only accounts return `403 ACCOUNT_DEACTIVATED` until an admin reactivates them), `429 RATE_LIMITED`, `500 OAUTH_ACCOUNT_CREATE_FAILED` / `INTERNAL_ERROR` / `OAUTH_CONFIGURATION_ERROR`.
 - Notes: clears and saves `oauthState` before processing, so callbacks are one-time. Validates state, PKCE/token, issuer, verified email, subject, and nonce; Google identity links only when the verified email equals the logged-in account email. Login regenerates session/preserves CSRF, touches tracker, records audit `login` and, when reactivated, `account_reactivated`; link records `google_linked`. On an expired-session link failure the controller destroys the session and clears the cookie. Provider error text/tokens are never forwarded.
 
 #### POST /api/v1/auth/google/link
@@ -334,7 +334,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body (strict): optional `currentPassword` (1–72 UTF-8 bytes), `newPassword` (12–72 UTF-8 bytes). Local accounts require matching `currentPassword`; Google-only accounts require recent Google login (within 15 minutes) and may omit `currentPassword` to set a first password.
 - Success: `204 No Content`; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: updates password hash and records audit `password_changed`; existing sessions are not revoked by this route.
+- Notes: updates password hash, revokes all other serialized sessions for the user in the same transaction (current session is kept), and records audit `password_changed`.
 
 #### GET /api/v1/users/me/oauth-accounts
 
@@ -390,7 +390,7 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Body: optional strict object `{password?: string (1–72 UTF-8 bytes)}`; local accounts require correct password; Google-only accounts require recent Google login within 15 minutes and may omit password.
 - Success: `204 No Content`; destroys current session and clears `cfai.sid` cookie; no JSON body.
 - Errors: `401 AUTH_REQUIRED`, `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`, `404 NOT_FOUND`, `409 LAST_ADMIN_REQUIRED` (caller is the only active admin), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
-- Notes: soft-deactivates (`deactivated_at`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; self deactivate takes transaction advisory lock `pg_advisory_xact_lock(740001)` and rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
+- Notes: soft-deactivates (`deactivated_at`, clearing `deactivated_by_admin`), deletes all session rows for the user in a transaction, records audit `account_deactivated`; self deactivate takes transaction advisory lock `pg_advisory_xact_lock(740001)` and rejects deactivating the last active admin with `409 LAST_ADMIN_REQUIRED` before updating or revoking sessions. Deactivated accounts are blocked from local login (`403 ACCOUNT_DEACTIVATED`); analysis emails pause while deactivated and notification preference is off.
 
 #### GET /api/v1/users/me/sessions
 
