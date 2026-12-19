@@ -1,0 +1,28 @@
+import type { RequestHandler } from 'express';
+import { getUserId } from '../../utils/request-user';
+import type { TrainingService } from './training.service';
+import { trainingItemParamsSchema, updateTrainingItemSchema } from './training.validation';
+
+export class TrainingController {
+  constructor(private readonly service: TrainingService) {}
+
+  readonly getPlan: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const result = await this.service.getPlan(userId);
+    response.status(200).json({ data: result });
+  };
+
+  readonly regenerate: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const result = await this.service.regenerate(userId);
+    response.status(200).json({ data: result });
+  };
+
+  readonly updateItem: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const { itemId } = trainingItemParamsSchema.parse(response.locals.validatedParams);
+    const { status } = updateTrainingItemSchema.parse(request.body);
+    const result = await this.service.updateItem(userId, itemId, status);
+    response.status(200).json({ data: result });
+  };
+}

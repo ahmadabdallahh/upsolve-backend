@@ -1,0 +1,196 @@
+import { HttpError, NotFoundError } from '../../utils/application-error';
+import type { AnalysisReportV1 } from '../analysis/engine/schemas/analysis-report.schema';
+import { parseStoredReport } from '../analysis/analysis-report-access';
+import type { CodeforcesClient } from '../codeforces/codeforces.client';
+import type { NormalizedProblem } from '../codeforces/normalizer';
+import type { ProblemsetCache } from '../recommendations/problemset-cache';
+import { selectWeakTags } from '../recommendations/recommendation.reason';
+import { selectTrainingProblems } from './training.selector';
+import type {
+  TrainingPlan,
+  TrainingPlanGenerator,
+  TrainingPlanResult,
+  TrainingRepository,
+  TrainingSourceAnalysis,
+  TrainingStats,
+} from './training.types';
+
+const GENERATION_TIMEOUT_MS = 120_000;
+const SUMMARY_MAX_LENGTH = 1000;
+const HISTORY_LIMIT = 12;
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+
+const PRIORITY_RANK: Record<'low' | 'medium' | 'high', number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+export class TrainingService implements TrainingPlanGenerator {
+  constructor(
+    private readonly repository: TrainingRepository,
+    private readonly codeforces: Pick<CodeforcesClient, 'getUserStatus'>,
+    private readonly problemset: ProblemsetCache,
+    private readonly loadProblemset: (signal: AbortSignal) => Promise<NormalizedProblem[]>,
+    private readonly now: () => Date = () => new Date(),
+    private readonly refreshCodeforces?: Pick<CodeforcesClient, 'getUserStatus'>,
+  ) {}
+
+  async getPlan(userId: string): Promise<TrainingPlanResult> {
+    const [plan, completedWeeks, history] = await Promise.all([
+      this.repository.findActivePlan(userId),
+      this.repository.listCompletedWeeks(userId),
+      this.repository.listHistory(userId, HISTORY_LIMIT),
+    ]);
+    return {
+      plan,
+      stats: computeTrainingStats(plan, completedWeeks, this.now()),
+      history,
+    };
+  }
+
+  async regenerate(userId: string): Promise<TrainingPlanResult> {
+    const analysis = await this.repository.findCompletedAnalysis(userId);
+    if (!analysis) {
+      throw new HttpError(
+        422,
+        'TRAINING_ANALYSIS_REQUIRED',
+        'Complete an analysis before generating a training plan.',
+      );
+    }
+    await this.generateAndStore(userId, analysis, true);
+    return this.getPlan(userId);
+  }
+
+  async updateItem(
+    userId: string,
+    itemId: string,
+    status: 'done' | 'skipped',
+  ): Promise<TrainingPlanResult> {
+    const plan = await this.repository.updateItemStatus(userId, itemId, status);
+    if (!plan) throw new NotFoundError();
+    return this.getPlan(userId);
+  }
+
+  async generateForAnalysis(userId: string, analysisId: string): Promise<void> {
+    const analysis = await this.repository.findCompletedAnalysis(userId, analysisId);
+    if (!analysis) throw new NotFoundError();
+    await this.generateAndStore(userId, analysis);
+  }
+
+  private async generateAndStore(
+    userId: string,
+    analysis: TrainingSourceAnalysis,
+    forceRefresh = false,
+  ): Promise<void> {
+    const report = parseStoredReport(analysis.fullContent);
+    const fetchHandle = report.profile.handle || analysis.codeforcesUsername;
+    const signal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
+    const statusClient = forceRefresh && this.refreshCodeforces
+      ? this.refreshCodeforces
+      : this.codeforces;
+    let submissions;
+    let catalog;
+    try {
+      [submissions, catalog] = await Promise.all([
+        statusClient.getUserStatus(fetchHandle, signal),
+        this.problemset.load(this.loadProblemset, signal),
+      ]);
+    } catch (error) {
+      const timedOut = signal.aborted
+        || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'));
+      if (timedOut && !(error instanceof HttpError)) {
+        throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.');
+      }
+      throw error;
+    }
+    const selected = selectTrainingProblems({ report, submissions, catalog });
+    await this.repository.createActivePlan({
+      userId,
+      analysisId: analysis.id,
+      handle: analysis.codeforcesUsername,
+      weekStart: weekStartUtc(this.now()),
+      summary: buildTrainingSummary(report),
+      items: selected.map((item) => ({
+        problemIdentity: item.problemIdentity,
+        contestId: item.contestId,
+        problemIndex: item.problemIndex,
+        title: item.title,
+        rating: item.rating,
+        tags: item.tags,
+        reason: item.reason,
+      })),
+    });
+  }
+}
+
+export function buildTrainingSummary(report: AnalysisReportV1): string {
+  const items = report.interpretations.recommendations.items;
+  if (items.length > 0) {
+    const top = items
+      .map((item, index) => ({ item, index }))
+      .sort((left, right) =>
+        PRIORITY_RANK[left.item.priority] - PRIORITY_RANK[right.item.priority]
+        || left.index - right.index)
+      .slice(0, 2)
+      .map(({ item }) => `${item.title}: ${item.rationale || item.action}`);
+    return top.join(' ').trim().slice(0, SUMMARY_MAX_LENGTH);
+  }
+  const weakTags = selectWeakTags(report);
+  if (weakTags.length > 0) {
+    return `Weekly focus: ${weakTags.join(', ')}.`.slice(0, SUMMARY_MAX_LENGTH);
+  }
+  return 'Weekly training plan.';
+}
+
+export function weekStartUtc(date: Date): string {
+  const day = date.getUTCDay();
+  const offset = (day + 6) % 7;
+  const monday = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate() - offset,
+  );
+  return new Date(monday).toISOString().slice(0, 10);
+}
+
+export function computeTrainingStats(
+  plan: TrainingPlan | null,
+  completedWeeks: string[],
+  now: Date,
+): TrainingStats {
+  const items = plan?.items ?? [];
+  const doneItems = items.filter((item) => item.status === 'done').length;
+  const skippedItems = items.filter((item) => item.status === 'skipped').length;
+  const pendingItems = items.filter((item) => item.status === 'pending').length;
+  const totalItems = items.length;
+  return {
+    totalItems,
+    doneItems,
+    skippedItems,
+    pendingItems,
+    completionRatio: totalItems > 0 ? doneItems / totalItems : 0,
+    weeklyStreak: computeWeeklyStreak(completedWeeks, now),
+  };
+}
+
+function computeWeeklyStreak(completedWeeks: string[], now: Date): number {
+  const doneWeeks = new Set(completedWeeks);
+  let cursor = weekStartMs(weekStartUtc(now));
+  if (!doneWeeks.has(formatUtcDate(cursor))) cursor -= WEEK_MS;
+  let streak = 0;
+  while (doneWeeks.has(formatUtcDate(cursor))) {
+    streak += 1;
+    cursor -= WEEK_MS;
+  }
+  return streak;
+}
+
+function weekStartMs(weekStart: string): number {
+  const [year, month, day] = weekStart.split('-').map(Number);
+  return Date.UTC(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+}
+
+function formatUtcDate(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}

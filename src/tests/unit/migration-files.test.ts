@@ -39,5 +39,6 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '001_initial_schema.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '013_rbac_demo_accounts.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '015_audit_fixes.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '016_training_plans.sql')).toBe(true);
   });
 });

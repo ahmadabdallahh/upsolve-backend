@@ -48,6 +48,11 @@ import { createAnalysisRouter, createSharedAnalysisRouter } from './modules/anal
 import { ContestService } from './modules/contests/contest.service';
 import { ProblemsetCache } from './modules/recommendations/problemset-cache';
 import { CodeforcesProblemRecommender } from './modules/recommendations/problem-recommender';
+import { PostgresTrainingRepository } from './modules/training/training.repository';
+import { TrainingService } from './modules/training/training.service';
+import type { TrainingPlanGenerator } from './modules/training/training.types';
+import { createTrainingRouter } from './modules/training/training.routes';
+import { waitUntil } from '@vercel/functions';
 import { createContestsRouter } from './modules/contests/contests.routes';
 import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
 import { RoleBootstrapService } from './modules/rbac/role-bootstrap.service';
@@ -127,10 +132,32 @@ const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
 const codeforcesHttpClient = new CodeforcesHttpClient();
 const codeforcesClient = new CachedCodeforcesClient(codeforcesHttpClient);
+const problemsetCache = new ProblemsetCache();
+const loadProblemset = (signal: AbortSignal) => codeforcesHttpClient.getProblemset(signal);
 const problemRecommender = new CodeforcesProblemRecommender(
-  new ProblemsetCache(),
-  (signal) => codeforcesHttpClient.getProblemset(signal),
+  problemsetCache,
+  loadProblemset,
 );
+const trainingRepository = new PostgresTrainingRepository(pool);
+const trainingService = new TrainingService(
+  trainingRepository,
+  codeforcesClient,
+  problemsetCache,
+  loadProblemset,
+  () => new Date(),
+  codeforcesHttpClient,
+);
+const trainingGenerator: TrainingPlanGenerator = {
+  generateForAnalysis(userId, analysisId) {
+    const task = trainingService.generateForAnalysis(userId, analysisId);
+    try {
+      waitUntil(task.catch(() => undefined));
+    } catch {
+      // waitUntil is unavailable when invoked outside the Vercel runtime.
+    }
+    return task;
+  },
+};
 const analysisPipeline = new AnalysisPipeline(
   codeforcesClient,
   new DeterministicAnalysisEngine(),
@@ -140,7 +167,13 @@ const analysisPipeline = new AnalysisPipeline(
   undefined,
   problemRecommender,
 );
-const analysisService = new AnalysisService(analysisRepository, analysisPipeline, outboxMailer, aiRuntimeResolver);
+const analysisService = new AnalysisService(
+  analysisRepository,
+  analysisPipeline,
+  outboxMailer,
+  aiRuntimeResolver,
+  trainingGenerator,
+);
 const analysisHistoryService = new AnalysisHistoryService(analysisRepository);
 const analysisShareService = new AnalysisShareService(
   analysisRepository,
@@ -201,6 +234,7 @@ export function createRuntimeApp() {
     contestsRouter: createContestsRouter(contestService),
     adminRouter: createAdminRouter(adminService, requireRole('admin')),
     coachRouter: createCoachRouter(coachService, requireRole('coach')),
+    trainingRouter: createTrainingRouter(trainingService),
     initialAdminMiddleware,
   });
 }

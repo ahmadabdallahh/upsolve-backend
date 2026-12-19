@@ -34,6 +34,9 @@
         },
         {
             "name": "ai"
+        },
+        {
+            "name": "training"
         }
     ],
     "components": {
@@ -1428,6 +1431,283 @@
                             "$ref": "#/components/schemas/CustomAiModel"
                         },
                         "description": "Custom provider models, deduped by trimmed id (last wins)."
+                    }
+                }
+            },
+            "TrainingPlanStatus": {
+                "type": "string",
+                "enum": [
+                    "active",
+                    "archived"
+                ]
+            },
+            "TrainingPlanItemStatus": {
+                "type": "string",
+                "enum": [
+                    "pending",
+                    "done",
+                    "skipped"
+                ]
+            },
+            "TrainingPlanItem": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "planId",
+                    "problemIdentity",
+                    "contestId",
+                    "problemIndex",
+                    "title",
+                    "rating",
+                    "tags",
+                    "reason",
+                    "status",
+                    "completedAt",
+                    "skippedAt",
+                    "createdAt"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "planId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "problemIdentity": {
+                        "type": "string"
+                    },
+                    "contestId": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "problemIndex": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "rating": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "reason": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/TrainingPlanItemStatus"
+                    },
+                    "completedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "skippedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "TrainingPlan": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "userId",
+                    "analysisId",
+                    "handle",
+                    "status",
+                    "weekStart",
+                    "summary",
+                    "createdAt",
+                    "archivedAt",
+                    "items"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "userId": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "analysisId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "nullable": true
+                    },
+                    "handle": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/TrainingPlanStatus"
+                    },
+                    "weekStart": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "Monday of the plan week in UTC (YYYY-MM-DD)."
+                    },
+                    "summary": {
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "archivedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/TrainingPlanItem"
+                        }
+                    }
+                }
+            },
+            "TrainingHistoryEntry": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "weekStart",
+                    "createdAt",
+                    "archivedAt",
+                    "totalItems",
+                    "doneItems"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "weekStart": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "archivedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "totalItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "doneItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                }
+            },
+            "TrainingPlanStats": {
+                "type": "object",
+                "required": [
+                    "totalItems",
+                    "doneItems",
+                    "skippedItems",
+                    "pendingItems",
+                    "completionRatio",
+                    "weeklyStreak"
+                ],
+                "properties": {
+                    "totalItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "doneItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "skippedItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "pendingItems": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "completionRatio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                        "description": "doneItems / totalItems, or 0 when the plan has no items."
+                    },
+                    "weeklyStreak": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Consecutive UTC Monday-week buckets derived from training_plan_items.completed_at (date_trunc('week', completed_at AT TIME ZONE 'UTC')) with at least one done item, ending current week if it has a done item otherwise prior week."
+                    }
+                }
+            },
+            "TrainingPlanResult": {
+                "type": "object",
+                "required": [
+                    "plan",
+                    "stats",
+                    "history"
+                ],
+                "properties": {
+                    "plan": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/TrainingPlan"
+                            }
+                        ]
+                    },
+                    "stats": {
+                        "$ref": "#/components/schemas/TrainingPlanStats"
+                    },
+                    "history": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/TrainingHistoryEntry"
+                        }
+                    }
+                }
+            },
+            "TrainingPlanResultResponse": {
+                "type": "object",
+                "required": [
+                    "data"
+                ],
+                "properties": {
+                    "data": {
+                        "$ref": "#/components/schemas/TrainingPlanResult"
+                    }
+                }
+            },
+            "UpdateTrainingItemRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "status"
+                ],
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "done",
+                            "skipped"
+                        ]
                     }
                 }
             }
@@ -5552,6 +5832,167 @@
                     },
                     "422": {
                         "description": "VALIDATION_ERROR, AI_PROVIDER_NOT_CONFIGURED (no saved credential for provider), or AI_MODEL_INVALID (model not allowed for provider/custom models)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/training/plan": {
+            "get": {
+                "tags": [
+                    "training"
+                ],
+                "summary": "Get the user's active training plan, stats, and history",
+                "description": "Authenticated read. Rate category analysis-read. Returns the active plan (or null), computed stats including completionRatio (doneItems/totalItems, 0 if empty) and weeklyStreak (consecutive UTC Monday-week buckets derived from training_plan_items.completed_at with at least one done item, ending current week if it has a done item else prior week), and archived plan history. Problems link to Codeforces via contestId/index (https://codeforces.com/contest/{contestId}/problem/{index}). Generation/read use cached submissions.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Training plan result {data:{plan,stats,history}}",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TrainingPlanResultResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/training/plan/regenerate": {
+            "post": {
+                "tags": [
+                    "training"
+                ],
+                "summary": "Archive the active training plan and generate a new one",
+                "description": "Requires auth and CSRF; rate category analysis-write. Archives the current active plan (history retained) and regenerates deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and a single fresh refetch of Codeforces submissions via raw CodeforcesHttpClient (bypasses the 15-minute cache). Generation has a 120-second outer timeout; timeout/abort maps to 504 CODEFORCES_TIMEOUT. Summary reuses existing report AI recommendation interpretations with deterministic fallback; no new AI call. Returns 422 TRAINING_ANALYSIS_REQUIRED when the user has no completed analysis. No cron or background worker. Auto hook after analysis is fire-and-forget (Vercel uses waitUntil) and uses cached submissions.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "New training plan result {data:{plan,stats,history}}",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TrainingPlanResultResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "CODEFORCES_PROFILE_NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, TRAINING_ANALYSIS_REQUIRED (no completed analysis), CODEFORCES_INVALID_HANDLE, or CODEFORCES_HISTORY_LIMIT_EXCEEDED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "STORED_REPORT_INVALID, DATABASE_ERROR, or INTERNAL_ERROR"
+                    },
+                    "502": {
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE, CODEFORCES_RESPONSE_TOO_LARGE, or CONFLICTING_SUBMISSION_ID"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY (pending load cap)"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT (120-second generation timeout or abort)"
+                    }
+                }
+            }
+        },
+        "/api/v1/training/items/{itemId}": {
+            "patch": {
+                "tags": [
+                    "training"
+                ],
+                "summary": "Mark a training plan item done or skipped",
+                "description": "Requires auth and CSRF; rate category analysis-write. Strict body {status: done|skipped}. Item must belong to the user's active plan; otherwise 404 NOT_FOUND. Returns the updated TrainingPlanResult.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    },
+                    {
+                        "name": "itemId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateTrainingItemRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Updated training plan result {data:{plan,stats,history}}",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TrainingPlanResultResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (item not in user's active plan)"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
                     },
                     "429": {
                         "description": "RATE_LIMITED"
