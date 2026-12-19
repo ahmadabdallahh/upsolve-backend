@@ -37,6 +37,7 @@ function planRow(overrides: Record<string, unknown> = {}): Record<string, unknow
     summary: 'Focus on DP',
     created_at: '2026-12-14T08:00:00.000Z',
     archived_at: null,
+    last_synced_at: null,
     ...overrides,
   };
 }
@@ -101,6 +102,7 @@ describe('PostgresTrainingRepository.findActivePlan', () => {
       summary: 'Focus on DP',
       createdAt: '2026-12-14T08:00:00.000Z',
       archivedAt: null,
+      lastSyncedAt: null,
       items: [
         {
           id: itemId,
@@ -276,6 +278,82 @@ describe('PostgresTrainingRepository.updateItemStatus', () => {
       skippedAt: '2026-12-16T10:00:00.000Z',
       completedAt: null,
     });
+  });
+});
+
+describe('PostgresTrainingRepository.markSynced', () => {
+  it('returns null when the plan is not the user\'s active plan', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM training_plans')) return { rowCount: 0, rows: [] };
+      return { rowCount: 0, rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.markSynced(userId, planId, [
+      { problemIdentity: '10-A', completedAtSeconds: 1_000 },
+    ])).resolves.toBeNull();
+
+    const lock = calls.find(({ sql }) => sql.startsWith('SELECT id FROM training_plans'));
+    expect(lock?.sql).toContain('user_id = $2');
+    expect(lock?.sql).toContain("status = 'active'");
+    expect(lock?.sql).toContain('FOR UPDATE');
+    expect(lock?.values).toEqual([planId, userId]);
+    expect(calls.some(({ sql }) => sql.startsWith('UPDATE training_plan_items'))).toBe(false);
+    expect(calls.some(({ sql }) => sql.startsWith('UPDATE training_plans'))).toBe(false);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('marks only matched pending items done, sets last_synced_at, returns updated plan', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM training_plans')) return { rowCount: 1, rows: [{ id: planId }] };
+      if (sql.startsWith('UPDATE training_plan_items')) return { rowCount: 1, rows: [] };
+      if (sql.startsWith('UPDATE training_plans')) return { rowCount: 1, rows: [] };
+      if (sql.startsWith('SELECT id, user_id')) {
+        return { rows: [planRow({ last_synced_at: '2026-12-16T00:00:00.000Z' })] };
+      }
+      if (sql.startsWith('SELECT id, plan_id')) {
+        return {
+          rows: [itemRow({
+            status: 'done',
+            completed_at: '2026-12-15T10:00:00.000Z',
+          })],
+        };
+      }
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    const plan = await repo.markSynced(userId, planId, [
+      { problemIdentity: '10-A', completedAtSeconds: 1_000 },
+    ]);
+
+    const updateItems = calls.find(({ sql }) => sql.startsWith('UPDATE training_plan_items'));
+    expect(updateItems?.sql).toContain("t.status = 'pending'");
+    expect(updateItems?.sql).toContain('to_timestamp(c.completed_at_seconds)');
+    expect(updateItems?.sql).toContain('skipped_at = NULL');
+    expect(updateItems?.values).toEqual([planId, ['10-A'], [1_000]]);
+    const updatePlan = calls.find(({ sql }) => sql.startsWith('UPDATE training_plans'));
+    expect(updatePlan?.sql).toContain('last_synced_at = NOW()');
+    expect(updatePlan?.values).toEqual([planId, userId]);
+    expect(plan?.lastSyncedAt).toBe('2026-12-16T00:00:00.000Z');
+    expect(plan?.items[0]).toMatchObject({ status: 'done', completedAt: '2026-12-15T10:00:00.000Z' });
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('still updates last_synced_at when there are no completed matches', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM training_plans')) return { rowCount: 1, rows: [{ id: planId }] };
+      if (sql.startsWith('UPDATE training_plans')) return { rowCount: 1, rows: [] };
+      if (sql.startsWith('SELECT id, user_id')) return { rows: [planRow()] };
+      if (sql.startsWith('SELECT id, plan_id')) return { rows: [itemRow()] };
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    await repo.markSynced(userId, planId, []);
+
+    expect(calls.some(({ sql }) => sql.startsWith('UPDATE training_plan_items'))).toBe(false);
+    expect(calls.some(({ sql }) => sql.includes('last_synced_at = NOW()'))).toBe(true);
   });
 });
 

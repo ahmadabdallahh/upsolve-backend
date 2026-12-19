@@ -19,13 +19,19 @@ export function createTrainingRouter(service: TrainingService): Router {
   router.post(
     '/plan/regenerate',
     authenticate,
-    ...endpointRateLimiters['analysis-write'],
+    ...endpointRateLimiters['training-plan-write'],
     controller.regenerate,
+  );
+  router.post(
+    '/plan/sync',
+    authenticate,
+    ...endpointRateLimiters['training-item-write'],
+    controller.syncPlan,
   );
   router.patch(
     '/items/:itemId',
     authenticate,
-    ...endpointRateLimiters['analysis-write'],
+    ...endpointRateLimiters['training-item-write'],
     validateParams(trainingItemParamsSchema),
     validateBody(updateTrainingItemSchema),
     controller.updateItem,

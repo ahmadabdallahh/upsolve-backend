@@ -72,6 +72,48 @@ export class TrainingService implements TrainingPlanGenerator {
     return this.getPlan(userId);
   }
 
+  async syncPlan(userId: string): Promise<TrainingPlanResult> {
+    const plan = await this.repository.findActivePlan(userId);
+    if (!plan) return this.getPlan(userId);
+    const signal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
+    let submissions;
+    try {
+      submissions = await this.codeforces.getUserStatus(plan.handle, signal);
+    } catch (error) {
+      const timedOut = signal.aborted
+        || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'));
+      if (timedOut && !(error instanceof HttpError)) {
+        throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.');
+      }
+      throw error;
+    }
+    const planCreatedSeconds = Math.floor(Date.parse(plan.createdAt) / 1000);
+    const pendingIdentities = new Set(
+      plan.items
+        .filter((item) => item.status === 'pending')
+        .map((item) => item.problemIdentity),
+    );
+    const earliest = new Map<string, number>();
+    for (const submission of submissions) {
+      if (submission.verdict !== 'accepted' || !submission.problemIdentity) continue;
+      if (submission.creationTimeSeconds < planCreatedSeconds) continue;
+      if (!pendingIdentities.has(submission.problemIdentity)) continue;
+      const current = earliest.get(submission.problemIdentity);
+      if (current === undefined || submission.creationTimeSeconds < current) {
+        earliest.set(submission.problemIdentity, submission.creationTimeSeconds);
+      }
+    }
+    await this.repository.markSynced(
+      userId,
+      plan.id,
+      [...earliest.entries()].map(([problemIdentity, completedAtSeconds]) => ({
+        problemIdentity,
+        completedAtSeconds,
+      })),
+    );
+    return this.getPlan(userId);
+  }
+
   async generateForAnalysis(userId: string, analysisId: string): Promise<void> {
     const analysis = await this.repository.findCompletedAnalysis(userId, analysisId);
     if (!analysis) throw new NotFoundError();

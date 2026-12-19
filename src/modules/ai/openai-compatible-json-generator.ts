@@ -2,6 +2,7 @@ import type { Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
 import { readBoundedText } from '../../utils/read-bounded-text';
 import { getTraceHeaders } from '../../utils/tracing';
+import { safeFetch, SafeFetchValidationError } from '../../utils/safe-fetch';
 import type { GeminiJsonGenerator } from './ai.types';
 import { normalizeBaseUrl } from './ai-settings.service';
 import type { AiReportProvider } from './model-catalog';
@@ -40,7 +41,7 @@ export class OpenAiCompatibleJsonGenerator implements GeminiJsonGenerator {
 
     let response: Response;
     try {
-      response = await fetch(`${baseUrl}/chat/completions`, {
+      response = await safeFetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -66,6 +67,9 @@ export class OpenAiCompatibleJsonGenerator implements GeminiJsonGenerator {
       });
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
+      if (error instanceof SafeFetchValidationError) {
+        throw new AIProviderError('AI_CONFIGURATION_ERROR', 502, false);
+      }
       throw new AIProviderError('AI_PROVIDER_UNAVAILABLE', 502, true);
     }
 

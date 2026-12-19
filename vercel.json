@@ -13,5 +13,11 @@
       "source": "/(.*)",
       "destination": "/api/index.ts"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/recover",
+      "schedule": "0 3 * * *"
+    }
   ]
 }

@@ -103,6 +103,24 @@ export class PostgresAnalysisJobRepository {
     });
   }
 
+  renewLease(
+    analysisId: string,
+    userId: string,
+    owner: string = this.owner,
+    leaseMs: number = this.leaseMs,
+  ): Promise<boolean> {
+    return withDatabaseError('analysis_lease_renew', async () => {
+      const result = await this.pool.query(
+        `UPDATE analyses
+         SET lease_expires_at = NOW() + ($4::bigint * INTERVAL '1 millisecond')
+         WHERE id = $1 AND user_id = $2
+           AND status = 'processing' AND lease_owner = $3::uuid`,
+        [analysisId, userId, owner, leaseMs],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
   recoverStale(
     owner: string = this.owner,
     leaseMs: number = this.leaseMs,

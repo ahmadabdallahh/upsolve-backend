@@ -76,6 +76,26 @@ function processStaleAnalyses(): void {
   scheduleBackground(task);
 }
 
+function isRecoveryCron(request: IncomingMessage): boolean {
+  if (request.method !== 'GET') return false;
+  const path = (request.url ?? '').split('?')[0];
+  return path === '/api/cron/recover';
+}
+
+function handleRecoveryCron(response: ServerResponse): void {
+  processOutbox();
+  processCleanup();
+  scheduleBackground(recoverStaleAnalyses().then(
+    () => undefined,
+    (error: unknown) => {
+      logger.error('analysis.stale_recovery_failed', { errorName: errorName(error) });
+    },
+  ));
+  response.statusCode = 200;
+  response.setHeader('Content-Type', 'application/json; charset=utf-8');
+  response.end(JSON.stringify({ data: { status: 'ok' } }));
+}
+
 function setMigrationFailureHeaders(response: ServerResponse): void {
   response.setHeader('Content-Type', 'application/json; charset=utf-8');
   const origin = process.env.FRONTEND_URL?.trim();
@@ -110,6 +130,10 @@ export default async function handler(request: IncomingMessage, response: Server
     } else {
       response.end();
     }
+    return;
+  }
+  if (isRecoveryCron(request)) {
+    handleRecoveryCron(response);
     return;
   }
   processOutbox();

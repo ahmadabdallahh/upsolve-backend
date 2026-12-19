@@ -1,4 +1,5 @@
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
+import { logger } from '../../utils/logger';
 import { getUserId } from '../../utils/request-user';
 import type { ExportService } from './export.service';
 import { exportQuerySchema } from './users.validation';
@@ -17,9 +18,48 @@ export class ExportController {
       response.status(200).send(result.data);
       return;
     }
-    const result = await this.service.json(userId);
-    response.setHeader('Content-Type', 'application/json; charset=utf-8');
-    response.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-    response.status(200).send(JSON.stringify(result.data));
+    const filename = this.service.jsonFilename();
+    let headersStarted = false;
+    const startHeaders = () => {
+      if (headersStarted) return;
+      headersStarted = true;
+      response.setHeader('Content-Type', 'application/json; charset=utf-8');
+      response.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      response.status(200);
+    };
+    try {
+      await this.service.streamJson(userId, async (chunk) => {
+        if (response.destroyed || response.writableEnded) return;
+        startHeaders();
+        await writeChunk(response, chunk);
+      });
+      if (!headersStarted && !response.destroyed && !response.writableEnded) startHeaders();
+      if (!response.writableEnded && !response.destroyed) response.end();
+    } catch (error) {
+      if (!headersStarted) throw error;
+      logger.error('user_export_stream_failed', {
+        userId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      if (!response.destroyed) response.destroy(error instanceof Error ? error : undefined);
+    }
   };
+}
+
+function writeChunk(response: Response, chunk: string): Promise<void> {
+  if (response.destroyed) return Promise.resolve();
+  if (response.write(chunk)) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      response.off('drain', onDrain);
+      response.off('error', onError);
+      response.off('close', onClose);
+    };
+    const onDrain = () => { cleanup(); resolve(); };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    const onClose = () => { cleanup(); resolve(); };
+    response.once('drain', onDrain);
+    response.once('error', onError);
+    response.once('close', onClose);
+  });
 }

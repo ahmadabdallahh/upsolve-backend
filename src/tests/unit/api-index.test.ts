@@ -18,6 +18,8 @@ jest.mock('../../../src/modules/ops/cleanup', () => ({
 }));
 jest.mock('@vercel/functions', () => ({ waitUntil: jest.fn() }));
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { waitUntil } from '@vercel/functions';
 import { runPendingMigrations } from '../../../src/database/auto-migrate';
 import { cleanupIfDue } from '../../../src/modules/ops/cleanup';
@@ -92,5 +94,31 @@ describe('api/index Vercel handler', () => {
     expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
     expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
     expect(waitUntilMock).toHaveBeenCalled();
+  });
+
+  it('handles the recovery cron route with a lightweight 200 JSON response', async () => {
+    runPendingMigrationsMock.mockResolvedValueOnce([]);
+    const response = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+
+    await handler({ method: 'GET', url: '/api/cron/recover' }, response);
+
+    expect(response.statusCode).toBe(200);
+    expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'application/json; charset=utf-8');
+    expect(JSON.parse(response.end.mock.calls[0]?.[0] as string)).toEqual({ data: { status: 'ok' } });
+    expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+    expect(waitUntilMock).toHaveBeenCalled();
+  });
+
+  it('configures a daily Vercel cron for the recovery endpoint', () => {
+    const vercel = JSON.parse(readFileSync(join(__dirname, '../../../vercel.json'), 'utf8')) as {
+      crons?: Array<{ path: string; schedule: string }>;
+    };
+    expect(vercel.crons).toEqual([{ path: '/api/cron/recover', schedule: '0 3 * * *' }]);
   });
 });

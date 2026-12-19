@@ -35,6 +35,7 @@
         "nodemailer": "^10.6.4",
         "pg": "^8.16.0",
         "redis": "^6.4.0",
+        "undici": "^7.30.5",
         "zod": "^4.0.0"
     },
     "devDependencies": {

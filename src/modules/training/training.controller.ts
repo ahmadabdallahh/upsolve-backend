@@ -25,4 +25,10 @@ export class TrainingController {
     const result = await this.service.updateItem(userId, itemId, status);
     response.status(200).json({ data: result });
   };
+
+  readonly syncPlan: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const result = await this.service.syncPlan(userId);
+    response.status(200).json({ data: result });
+  };
 }

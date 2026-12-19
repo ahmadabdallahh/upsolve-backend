@@ -4,6 +4,7 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { toIsoString } from '../analysis/analysis.mapper';
 import type {
   CreateTrainingPlanInput,
+  SyncedTrainingItem,
   TrainingHistoryEntry,
   TrainingPlan,
   TrainingPlanItem,
@@ -22,6 +23,7 @@ interface PlanRow {
   summary: string;
   created_at: Date | string;
   archived_at: Date | string | null;
+  last_synced_at: Date | string | null;
 }
 
 interface ItemRow {
@@ -43,7 +45,7 @@ interface ItemRow {
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
 const PLAN_COLUMNS = `id, user_id, analysis_id, handle, status, week_start::text AS week_start,
-  summary, created_at, archived_at`;
+  summary, created_at, archived_at, last_synced_at`;
 const ITEM_COLUMNS = `id, plan_id, problem_identity, contest_id, problem_index, title, rating,
   tags, reason, status, completed_at, skipped_at, created_at`;
 
@@ -76,6 +78,7 @@ function toPlan(row: PlanRow, items: TrainingPlanItem[]): TrainingPlan {
     summary: row.summary,
     createdAt: toIsoString(row.created_at),
     archivedAt: toIsoString(row.archived_at),
+    lastSyncedAt: toIsoString(row.last_synced_at),
     items,
   };
 }
@@ -187,6 +190,49 @@ export class PostgresTrainingRepository implements TrainingRepository {
           [itemId, userId, status],
         );
         if (updated.rowCount === 0) return null;
+        return selectActivePlan(client, userId);
+      },
+    ));
+  }
+
+  markSynced(
+    userId: string,
+    planId: string,
+    completed: SyncedTrainingItem[],
+  ): Promise<TrainingPlan | null> {
+    return withDatabaseError('training_plan_sync', () => inTransaction(
+      this.pool,
+      async (client) => {
+        const activePlan = await client.query(
+          `SELECT id FROM training_plans
+           WHERE id = $1 AND user_id = $2 AND status = 'active'
+           FOR UPDATE`,
+          [planId, userId],
+        );
+        if (activePlan.rowCount === 0) return null;
+        if (completed.length > 0) {
+          await client.query(
+            `UPDATE training_plan_items AS t
+             SET status = 'done',
+               completed_at = to_timestamp(c.completed_at_seconds),
+               skipped_at = NULL
+             FROM unnest($2::text[], $3::double precision[]) AS c(problem_identity, completed_at_seconds)
+             WHERE t.plan_id = $1
+               AND t.status = 'pending'
+               AND t.problem_identity = c.problem_identity`,
+            [
+              planId,
+              completed.map((item) => item.problemIdentity),
+              completed.map((item) => item.completedAtSeconds),
+            ],
+          );
+        }
+        await client.query(
+          `UPDATE training_plans
+           SET last_synced_at = NOW()
+           WHERE id = $1 AND user_id = $2 AND status = 'active'`,
+          [planId, userId],
+        );
         return selectActivePlan(client, userId);
       },
     ));

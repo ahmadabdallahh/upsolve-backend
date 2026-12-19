@@ -1532,6 +1532,7 @@
                     "summary",
                     "createdAt",
                     "archivedAt",
+                    "lastSyncedAt",
                     "items"
                 ],
                 "properties": {
@@ -1570,6 +1571,12 @@
                         "type": "string",
                         "format": "date-time",
                         "nullable": true
+                    },
+                    "lastSyncedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "Timestamp of the last auto-detect sync (last_synced_at), or null if never synced."
                     },
                     "items": {
                         "type": "array",
@@ -5883,7 +5890,7 @@
                     "training"
                 ],
                 "summary": "Archive the active training plan and generate a new one",
-                "description": "Requires auth and CSRF; rate category analysis-write. Archives the current active plan (history retained) and regenerates deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and a single fresh refetch of Codeforces submissions via raw CodeforcesHttpClient (bypasses the 15-minute cache). Generation has a 120-second outer timeout; timeout/abort maps to 504 CODEFORCES_TIMEOUT. Summary reuses existing report AI recommendation interpretations with deterministic fallback; no new AI call. Returns 422 TRAINING_ANALYSIS_REQUIRED when the user has no completed analysis. No cron or background worker. Auto hook after analysis is fire-and-forget (Vercel uses waitUntil) and uses cached submissions.",
+                "description": "Requires auth and CSRF; rate category training-plan-write (20/hour/user, 40/hour/IP). Archives the current active plan (history retained) and regenerates deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and a single fresh refetch of Codeforces submissions via raw CodeforcesHttpClient (bypasses the 15-minute cache). Generation has a 120-second outer timeout; timeout/abort maps to 504 CODEFORCES_TIMEOUT. Summary reuses existing report AI recommendation interpretations with deterministic fallback; no new AI call. Returns 422 TRAINING_ANALYSIS_REQUIRED when the user has no completed analysis. No cron or background worker. Auto hook after analysis is fire-and-forget (Vercel uses waitUntil) and uses cached submissions.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -5935,13 +5942,71 @@
                 }
             }
         },
+        "/api/v1/training/plan/sync": {
+            "post": {
+                "tags": [
+                    "training"
+                ],
+                "summary": "Auto-detect solved training plan items from Codeforces submissions",
+                "description": "Requires auth and CSRF; rate category training-item-write (60/hour/user, 120/hour/IP). No-op 200 returning current plan/stats/history when the user has no active plan. Otherwise fetches the current plan handle submissions through the cached Codeforces client (15-minute cache) with a 120-second outer timeout (timeout/abort maps to 504 CODEFORCES_TIMEOUT). Only accepted submissions with creationTimeSeconds >= floor(plan.createdAt/1000) matching pending plan items are applied; each matched pending item becomes done with completed_at set to the earliest accepted submission time after plan creation and skipped_at cleared. Already done/skipped items are unchanged (skipped stays skipped). Always updates training_plans.last_synced_at and returns the refreshed TrainingPlanResult (idempotent matches; lastSyncedAt refreshes). No cron/background worker.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Refreshed training plan result {data:{plan,stats,history}}",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TrainingPlanResultResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "CODEFORCES_PROFILE_NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, CODEFORCES_INVALID_HANDLE, or CODEFORCES_HISTORY_LIMIT_EXCEEDED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "DATABASE_ERROR or INTERNAL_ERROR"
+                    },
+                    "502": {
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE, CODEFORCES_RESPONSE_TOO_LARGE, or CONFLICTING_SUBMISSION_ID"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY (pending load cap)"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT (120-second sync timeout or abort)"
+                    }
+                }
+            }
+        },
         "/api/v1/training/items/{itemId}": {
             "patch": {
                 "tags": [
                     "training"
                 ],
                 "summary": "Mark a training plan item done or skipped",
-                "description": "Requires auth and CSRF; rate category analysis-write. Strict body {status: done|skipped}. Item must belong to the user's active plan; otherwise 404 NOT_FOUND. Returns the updated TrainingPlanResult.",
+                "description": "Requires auth and CSRF; rate category training-item-write (60/hour/user, 120/hour/IP). Strict body {status: done|skipped}. Item must belong to the user's active plan; otherwise 404 NOT_FOUND. Returns the updated TrainingPlanResult.",
                 "security": [
                     {
                         "sessionCookie": []

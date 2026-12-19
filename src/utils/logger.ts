@@ -5,6 +5,8 @@ type LogLevel = 'info' | 'warn' | 'error';
 interface LogFields {
   requestId?: string;
   analysisId?: string;
+  userId?: string;
+  attempt?: number;
   errorName?: string;
   errorCode?: string;
   signal?: string;

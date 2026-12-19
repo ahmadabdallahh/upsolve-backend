@@ -142,15 +142,16 @@ Both endpoints accept optional `handle` (public Codeforces data; any authenticat
 
 ## Training — `/api/v1/training`
 
-All training routes require `A`; non-GET routes require CSRF. Rate categories: `analysis-read` for GET, `analysis-write` for writes. Responses use `{data: TrainingPlanResult}`. No new rate category; no cron/background worker.
+All training routes require `A`; non-GET routes require CSRF. Rate categories: `analysis-read` for `GET /training/plan`; `training-item-write` (60/hour/user, 120/hour/IP) for item PATCH and `POST /training/plan/sync`; `training-plan-write` (20/hour/user, 40/hour/IP) for regenerate. Responses use `{data: TrainingPlanResult}`. No cron/background worker.
 
 | Method | Path | Auth | CSRF | Rate category | Handler |
 |--------|------|------|------|---------------|---------|
 | GET | `/training/plan` | A | – | `analysis-read` | `TrainingController.getPlan` |
-| POST | `/training/plan/regenerate` | A | yes | `analysis-write` | `TrainingController.regenerate` |
-| PATCH | `/training/items/:itemId` | A | yes | `analysis-write` | `TrainingController.updateItem` |
+| POST | `/training/plan/regenerate` | A | yes | `training-plan-write` | `TrainingController.regenerate` |
+| POST | `/training/plan/sync` | A | yes | `training-item-write` | `TrainingController.syncPlan` |
+| PATCH | `/training/items/:itemId` | A | yes | `training-item-write` | `TrainingController.updateItem` |
 
-`:itemId` is a UUID. `PATCH` accepts strict `{status: "done"|"skipped"}`, takes a per-user row lock (consistent with regenerate), and returns `404 NOT_FOUND` when the item is not in the user's active plan. `POST /training/plan/regenerate` returns `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis exists and refetches submissions once via raw `CodeforcesHttpClient` (bypassing the 15-minute cache) while problemset uses the shared 24h bounded cache; generation has a 120-second outer timeout (`504 CODEFORCES_TIMEOUT`). `GET /training/plan` and the auto hook use cached submissions. Auto generation after analysis completion is fire-and-forget (does not hold the SSE stream open after `complete`; Vercel uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected). Archived plans retained as history. Weekly streak buckets derive from `training_plan_items.completed_at` UTC Mondays, not `plan.week_start`. Codeforces problem link: `https://codeforces.com/contest/{contestId}/problem/{index}`. Milestone 3 (not implemented yet) will add auto-detect sync.
+`:itemId` is a UUID. `PATCH` accepts strict `{status: "done"|"skipped"}`, takes a per-user row lock (consistent with regenerate), and returns `404 NOT_FOUND` when the item is not in the user's active plan. `POST /training/plan/regenerate` returns `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis exists and refetches submissions once via raw `CodeforcesHttpClient` (bypassing the 15-minute cache) while problemset uses the shared 24h bounded cache; generation has a 120-second outer timeout (`504 CODEFORCES_TIMEOUT`). `GET /training/plan` and the auto hook use cached submissions. Auto generation after analysis completion is fire-and-forget (does not hold the SSE stream open after `complete`; Vercel uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected). Archived plans retained as history. Weekly streak buckets derive from `training_plan_items.completed_at` UTC Mondays, not `plan.week_start`. Codeforces problem link: `https://codeforces.com/contest/{contestId}/problem/{index}`. `POST /training/plan/sync` auto-detects accepted submissions after plan creation via cached Codeforces submissions (120s timeout -> `504 CODEFORCES_TIMEOUT`), marks only matching `pending` items `done` at earliest accepted time (skipped/done unchanged), always updates `training_plans.last_synced_at`, and is a 200 no-op when no active plan exists (idempotent matches; `lastSyncedAt` refreshes).
 
 ## Middleware order (src/app.ts)
 

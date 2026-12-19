@@ -7,12 +7,16 @@ import type { UserPreferences } from './preferences.types';
 import type { UserExportRepository } from './export.repository';
 import type { UserRepository } from './users.types';
 
+export const EXPORT_PAGE_SIZE = 100;
+
 export interface UserExportData {
   exportedAt: string;
   profile: UserAccount;
   preferences: UserPreferences;
   analyses: AnalysisRecord[];
 }
+
+export type ExportChunkWriter = (chunk: string) => Promise<void> | void;
 
 export class ExportService {
   private readonly now: () => Date;
@@ -26,9 +30,46 @@ export class ExportService {
     this.now = now;
   }
 
+  jsonFilename(): string {
+    return `upsolve-export-${dateStamp(this.now())}.json`;
+  }
+
   async json(userId: string): Promise<{ data: UserExportData; filename: string }> {
     const data = await this.build(userId);
-    return { data, filename: `upsolve-export-${dateStamp(this.now())}.json` };
+    return { data, filename: this.jsonFilename() };
+  }
+
+  async streamJson(userId: string, write: ExportChunkWriter): Promise<void> {
+    const profile = await this.users.findById(userId);
+    if (!profile) throw new NotFoundError();
+    const preferences = await this.preferences.get(userId);
+    const exportedAt = this.now().toISOString();
+    const fetchPage = this.analyses.listAnalysesPage
+      ? (cursor?: { createdAt: string; id: string }) =>
+        this.analyses.listAnalysesPage!(userId, EXPORT_PAGE_SIZE, cursor)
+      : undefined;
+    // Fetch the first page before writing headers so initial DB failures can still return a clean error status.
+    let page = fetchPage ? await fetchPage(undefined) : await this.analyses.listAnalyses(userId);
+
+    await write(
+      `{"exportedAt":${JSON.stringify(exportedAt)},`
+      + `"profile":${JSON.stringify(profile)},`
+      + `"preferences":${JSON.stringify(preferences)},`
+      + '"analyses":[',
+    );
+
+    let first = true;
+    for (;;) {
+      for (const analysis of page) {
+        await write(`${first ? '' : ','}${JSON.stringify(analysis)}`);
+        first = false;
+      }
+      if (!fetchPage || page.length < EXPORT_PAGE_SIZE) break;
+      const last = page[page.length - 1]!;
+      page = await fetchPage({ createdAt: last.createdAt, id: last.id });
+      if (page.length === 0) break;
+    }
+    await write(']}');
   }
 
   async csv(userId: string): Promise<{ data: string; filename: string }> {

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,5 +41,13 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '013_rbac_demo_accounts.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '015_audit_fixes.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '016_training_plans.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '017_training_sync.sql')).toBe(true);
+  });
+
+  it('migration 013 creates only the demo_accounts table without plaintext seed rows', async () => {
+    const sql = await readFile(join(__dirname, '../../database/migrations/013_rbac_demo_accounts.sql'), 'utf8');
+    expect(sql).toContain('CREATE TABLE demo_accounts');
+    expect(sql).not.toMatch(/\bINSERT\b/i);
+    expect(sql).not.toContain('DemoPass123!');
   });
 });

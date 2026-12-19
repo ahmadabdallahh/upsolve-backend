@@ -171,6 +171,10 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     return this.jobs.findSavedHandle(userId);
   }
 
+  renewLease(analysisId: string, userId: string): Promise<boolean> {
+    return this.jobs.renewLease(analysisId, userId);
+  }
+
   recoverStale(owner: string = this.runtimeId, leaseMs: number = this.leaseMs): Promise<AnalysisRecord[]> {
     return this.jobs.recoverStale(owner, leaseMs);
   }
