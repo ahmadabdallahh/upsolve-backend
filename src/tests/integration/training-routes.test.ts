@@ -27,6 +27,7 @@ const planResult: TrainingPlanResult = {
 interface FakeTrainingService {
   getPlan: jest.Mock;
   regenerate: jest.Mock;
+  syncPlan: jest.Mock;
   updateItem: jest.Mock;
   generateForAnalysis: jest.Mock;
 }
@@ -35,6 +36,7 @@ function createTrainingApp(): { app: ReturnType<typeof createApp>; service: Fake
   const service: FakeTrainingService = {
     getPlan: jest.fn(),
     regenerate: jest.fn(),
+    syncPlan: jest.fn(),
     updateItem: jest.fn(),
     generateForAnalysis: jest.fn(),
   };
@@ -121,6 +123,46 @@ describe('training routes', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ data: planResult });
     expect(service.regenerate).toHaveBeenCalledWith(userId);
+  });
+
+  it('protects sync with auth and CSRF, maps timeout, and calls the service', async () => {
+    const anonymous = request.agent(app);
+    const anonymousCsrf = await anonymous
+      .get('/api/v1/auth/csrf')
+      .set('Origin', FRONTEND_ORIGIN);
+    expect(anonymousCsrf.status).toBe(200);
+    const unauthenticated = await anonymous
+      .post('/api/v1/training/plan/sync')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', anonymousCsrf.body.data.csrfToken as string);
+    expect(unauthenticated.status).toBe(401);
+    expect(unauthenticated.body).toMatchObject({ error: { code: 'AUTH_REQUIRED' } });
+
+    const { client, csrfToken } = await authedClient(app);
+    const missingCsrf = await client
+      .post('/api/v1/training/plan/sync')
+      .set('Origin', FRONTEND_ORIGIN);
+    expect(missingCsrf.status).toBe(403);
+    expect(missingCsrf.body).toMatchObject({ error: { code: 'CSRF_INVALID' } });
+
+    service.syncPlan.mockResolvedValueOnce(planResult);
+    const response = await client
+      .post('/api/v1/training/plan/sync')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: planResult });
+    expect(service.syncPlan).toHaveBeenCalledWith(userId);
+
+    service.syncPlan.mockRejectedValueOnce(
+      new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.'),
+    );
+    const timeout = await client
+      .post('/api/v1/training/plan/sync')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken);
+    expect(timeout.status).toBe(504);
+    expect(timeout.body).toMatchObject({ error: { code: 'CODEFORCES_TIMEOUT' } });
   });
 
   it('validates item ids, maps not found, and passes done status through', async () => {

@@ -21,6 +21,10 @@ import { toAnalysisFailure } from './analysis.failure';
 import { AnalysisNotifier } from './analysis.notifications';
 import { FailurePersistenceError } from './streaming/analysis-failure';
 
+export const LEASE_HEARTBEAT_INTERVAL_MS = 60_000;
+export const CODEFORCES_BUSY_MAX_ATTEMPTS = 3;
+export const CODEFORCES_BUSY_BASE_DELAY_MS = 500;
+
 export class AnalysisService {
   private readonly controllers = new Map<string, AbortController>();
   private readonly notifier: AnalysisNotifier;
@@ -111,6 +115,7 @@ export class AnalysisService {
     selection?: AiRunSelection,
   ): Promise<void> {
     let activeSection: AnalysisSectionName | undefined;
+    let stopHeartbeat: (() => void) | undefined;
     try {
       if (signal.aborted) throw signal.reason;
       const latest = await this.repository.findOwned(record.id, userId);
@@ -119,17 +124,67 @@ export class AnalysisService {
         return;
       }
       if (signal.aborted) throw signal.reason;
+      stopHeartbeat = this.startLeaseHeartbeat(record, userId);
       const interpreters = this.aiResolver
         ? await this.aiResolver.resolve(userId, selection)
         : undefined;
-      const report = await this.pipeline.run(record, signal, events, (section) => {
-        activeSection = section;
-      }, interpreters);
+      let report: AnalysisReportV1 | undefined;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          report = await this.pipeline.run(record, signal, events, (section) => {
+            activeSection = section;
+          }, interpreters);
+          break;
+        } catch (error) {
+          if (
+            !isCodeforcesBusy(error)
+            || attempt >= CODEFORCES_BUSY_MAX_ATTEMPTS
+            || signal.aborted
+          ) {
+            throw error;
+          }
+          logger.warn('analysis.codeforces_busy_retry', {
+            analysisId: record.id,
+            requestId,
+            attempt,
+          });
+          activeSection = undefined;
+          await abortableDelay(CODEFORCES_BUSY_BASE_DELAY_MS * 2 ** (attempt - 1), signal);
+        }
+      }
       if (signal.aborted) throw signal.reason;
       await this.persistCompletion(record, userId, signal, events, report);
     } catch (error) {
       await this.handleFailure(record, userId, signal, events, requestId, error, activeSection);
+    } finally {
+      stopHeartbeat?.();
     }
+  }
+
+  private startLeaseHeartbeat(record: AnalysisRecord, userId: string): () => void {
+    const renewLease = this.repository.renewLease;
+    if (!renewLease) return () => undefined;
+    let inFlight = false;
+    const timer = setInterval(() => {
+      if (inFlight) return;
+      inFlight = true;
+      void Promise.resolve()
+        .then(() => renewLease.call(this.repository, record.id, userId))
+        .then((renewed) => {
+          if (!renewed) logger.warn('analysis.lease_renewal_lost', { analysisId: record.id });
+        })
+        .catch((error: unknown) => {
+          logger.warn('analysis.lease_renewal_failed', {
+            analysisId: record.id,
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+          });
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    }, LEASE_HEARTBEAT_INTERVAL_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
   }
 
   private unwrapOutcome(outcome: CreateAnalysisOutcome | null): CreateAnalysisResult {
@@ -241,5 +296,28 @@ function logTrainingFailure(analysisId: string, error: unknown): void {
   logger.warn('analysis.training_plan_failed', {
     analysisId,
     errorName: error instanceof Error ? error.name : 'UnknownError',
+  });
+}
+
+
+function isCodeforcesBusy(error: unknown): boolean {
+  return error instanceof HttpError && error.code === 'CODEFORCES_BUSY';
+}
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(signal.reason);
+    };
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
   });
 }

@@ -27,6 +27,7 @@ export interface TrainingPlan {
   summary: string;
   createdAt: string;
   archivedAt: string | null;
+  lastSyncedAt: string | null;
   items: TrainingPlanItem[];
 }
 
@@ -79,10 +80,20 @@ export interface TrainingSourceAnalysis {
   fullContent: unknown;
 }
 
+export interface SyncedTrainingItem {
+  problemIdentity: string;
+  completedAtSeconds: number;
+}
+
 export interface TrainingRepository {
   findActivePlan(userId: string): Promise<TrainingPlan | null>;
   createActivePlan(input: CreateTrainingPlanInput): Promise<TrainingPlan>;
   updateItemStatus(userId: string, itemId: string, status: 'done' | 'skipped'): Promise<TrainingPlan | null>;
+  markSynced(
+    userId: string,
+    planId: string,
+    completed: SyncedTrainingItem[],
+  ): Promise<TrainingPlan | null>;
   listHistory(userId: string, limit: number): Promise<TrainingHistoryEntry[]>;
   listCompletedWeeks(userId: string): Promise<string[]>;
   findCompletedAnalysis(userId: string, analysisId?: string): Promise<TrainingSourceAnalysis | null>;

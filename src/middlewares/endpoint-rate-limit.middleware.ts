@@ -14,7 +14,9 @@ type RateLimitCategory =
   | 'profile-write'
   | 'analysis-create'
   | 'analysis-read'
-  | 'analysis-write';
+  | 'analysis-write'
+  | 'training-item-write'
+  | 'training-plan-write';
 
 interface RateLimitPolicy {
   windowMs: number;
@@ -62,6 +64,8 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
   'analysis-create': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 3, identityKey: userKey },
   'analysis-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'analysis-write': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 10, identityKey: userKey },
+  'training-item-write': { windowMs: 60 * 60_000, ipLimit: 120, identityLimit: 60, identityKey: userKey },
+  'training-plan-write': { windowMs: 60 * 60_000, ipLimit: 40, identityLimit: 20, identityKey: userKey },
 };
 
 export function createEndpointRateLimiters(
@@ -80,6 +84,8 @@ export function createEndpointRateLimiters(
     'analysis-create': createCategoryLimiters('analysis-create', overrides),
     'analysis-read': createCategoryLimiters('analysis-read', overrides),
     'analysis-write': createCategoryLimiters('analysis-write', overrides),
+    'training-item-write': createCategoryLimiters('training-item-write', overrides),
+    'training-plan-write': createCategoryLimiters('training-plan-write', overrides),
   };
 }
 

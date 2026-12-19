@@ -148,6 +148,46 @@ describe('endpoint rate limits', () => {
       .send({ email: 'coder@example.com' })).status).toBe(200);
   });
 
+  it('defines dedicated training write quotas for item writes and plan writes', async () => {
+    const app = express();
+    app.use((request, _response, next) => {
+      request.auth = { userId: 'user-training' };
+      next();
+    });
+    const limiters = createEndpointRateLimiters();
+    app.patch('/item', ...limiters['training-item-write'], (_req, res) => res.status(200).end());
+    app.post('/plan', ...limiters['training-plan-write'], (_req, res) => res.status(200).end());
+
+    const item = await request(app).patch('/item');
+    expect(item.status).toBe(200);
+    expect(item.headers['ratelimit-policy']).toContain('120-in-1hr');
+    expect(item.headers['ratelimit-policy']).toContain('60-in-1hr');
+
+    const plan = await request(app).post('/plan');
+    expect(plan.status).toBe(200);
+    expect(plan.headers['ratelimit-policy']).toContain('40-in-1hr');
+    expect(plan.headers['ratelimit-policy']).toContain('20-in-1hr');
+  });
+
+  it('limits training plan writes per user at the default identity quota', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use((request, _response, next) => {
+      request.auth = { userId: 'user-plan' };
+      next();
+    });
+    const limiters = createEndpointRateLimiters();
+    app.post('/plan', ...limiters['training-plan-write'], (_req, res) => res.status(200).end());
+
+    for (let index = 0; index < 20; index += 1) {
+      expect((await request(app).post('/plan').set('X-Forwarded-For', `198.51.100.${index}`)).status)
+        .toBe(200);
+    }
+    const limited = await request(app).post('/plan').set('X-Forwarded-For', '198.51.100.200');
+    expect(limited.status).toBe(429);
+    expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+  });
+
   it('applies user-specific analysis quotas across separate IP addresses', async () => {
     const app = express();
     app.set('trust proxy', 1);

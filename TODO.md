@@ -60,10 +60,11 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 - [x] Milestone 1: deterministic weekly training plan selector (unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items; shared bounded problemset cache + 15-minute cached submissions; manual regenerate refetches submissions once via raw client; 120s timeout → `504 CODEFORCES_TIMEOUT`)
 - [x] Migration `016_training_plans.sql`: `training_plans` (`summary text NOT NULL`, one active plan per user partial unique index) and `training_plan_items` (unique plan + problem identity)
-- [x] Authenticated API: `GET /training/plan`, `POST /training/plan/regenerate`, `PATCH /training/items/:itemId` (CSRF on writes, `analysis-read`/`analysis-write` limits, per-user row lock on regenerate/item PATCH); `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis
+- [x] Authenticated API: `GET /training/plan`, `POST /training/plan/regenerate`, `POST /training/plan/sync`, `PATCH /training/items/:itemId` (CSRF on writes, `analysis-read` for GET, `training-plan-write` 20/h user + 40/h IP for regenerate, `training-item-write` 60/h user + 120/h IP for item PATCH/sync, per-user row lock on regenerate/item PATCH); `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis
+- [x] Migration `017_training_sync.sql`: idempotent `training_plans.last_synced_at timestamptz`
 - [x] Auto-create/replace active plan fire-and-forget after analysis completion (does not hold SSE open after `complete`; Vercel uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected); previous active plan archived, history retained
 - [x] Plan summary reuses report AI recommendation interpretations with deterministic fallback (no new AI call); `completionRatio` and weekly streak stats (UTC Monday buckets from `training_plan_items.completed_at`, not `plan.week_start`)
-- [ ] Milestone 3 (not implemented yet): auto-detect sync endpoint for plan item completion
+- [x] Milestone 3: `POST /training/plan/sync` auto-detect sync from cached Codeforces submissions (120s timeout -> `504 CODEFORCES_TIMEOUT`; accepted after plan creation only; pending matched items done at earliest accepted time, skipped stays skipped, done stays; updates `last_synced_at`; idempotent; no-op 200 without active plan) + dedicated training rate categories
 
 ## Sharing and output
 

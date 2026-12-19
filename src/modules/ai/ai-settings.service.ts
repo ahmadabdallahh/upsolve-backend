@@ -1,8 +1,13 @@
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import { env } from '../../config/env';
 import { HttpError } from '../../utils/application-error';
 import { getTraceHeaders } from '../../utils/tracing';
+import {
+  isPrivateIp,
+  isProduction,
+  resolveHostAddresses,
+  safeFetch,
+  SafeFetchValidationError,
+} from '../../utils/safe-fetch';
 import { maskKeyLast4, encryptApiKey, decryptApiKey } from './byok-crypto';
 import type { SaveAiKeyInput } from './ai-settings.validation';
 import type { AiPreference, MaskedAiCredential, PostgresAiSettingsRepository, UpsertAiCredentialInput } from './ai-settings.repository';
@@ -15,6 +20,8 @@ import {
   type AiReportProvider,
   type CustomAiModel,
 } from './model-catalog';
+
+export { isPrivateIp };
 
 export interface AiRunSelection {
   provider: AiProviderId;
@@ -40,101 +47,6 @@ function invalidBaseUrl(message = 'The custom base URL must be an http(s) URL wi
   return new HttpError(422, 'AI_BASE_URL_INVALID', message);
 }
 
-export function isPrivateIp(address: string): boolean {
-  const ip = address.trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0]!;
-  const family = isIP(ip);
-  if (family === 4) return isPrivateIpv4(ip);
-  if (family === 6) {
-    const hextets = parseIpv6(ip);
-    return hextets === null ? true : isPrivateIpv6(hextets);
-  }
-  return true;
-}
-
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
-    return true;
-  }
-  const [a, b, c] = parts as [number, number, number, number];
-  return a === 0 || a === 10 || a === 127
-    || (a === 100 && b >= 64 && b <= 127)
-    || (a === 169 && b === 254)
-    || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 0 && (c === 0 || c === 2))
-    || (a === 192 && b === 88 && c === 99)
-    || (a === 192 && b === 168)
-    || (a === 198 && (b === 18 || b === 19))
-    || (a === 198 && b === 51 && c === 100)
-    || (a === 203 && b === 0 && c === 113)
-    || a >= 224;
-}
-
-function parseIpv6(input: string): number[] | null {
-  let ip = input;
-  const lastColon = ip.lastIndexOf(':');
-  const tail = ip.slice(lastColon + 1);
-  if (tail.includes('.')) {
-    if (isIP(tail) !== 4) return null;
-    const octets = tail.split('.').map(Number);
-    const high = ((octets[0]! << 8) | octets[1]!).toString(16);
-    const low = ((octets[2]! << 8) | octets[3]!).toString(16);
-    ip = `${ip.slice(0, lastColon + 1)}${high}:${low}`;
-  }
-  const doubleColon = ip.indexOf('::');
-  if (doubleColon !== ip.lastIndexOf('::')) return null;
-  let groups: string[];
-  if (doubleColon >= 0) {
-    const left = ip.slice(0, doubleColon);
-    const right = ip.slice(doubleColon + 2);
-    const leftParts = left ? left.split(':') : [];
-    const rightParts = right ? right.split(':') : [];
-    const missing = 8 - leftParts.length - rightParts.length;
-    if (missing < 1) return null;
-    groups = [...leftParts, ...Array<string>(missing).fill('0'), ...rightParts];
-  } else {
-    groups = ip.split(':');
-  }
-  if (groups.length !== 8) return null;
-  const hextets = groups.map((group) => (
-    /^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : Number.NaN
-  ));
-  return hextets.some(Number.isNaN) ? null : hextets;
-}
-
-function isPrivateIpv6(hextets: number[]): boolean {
-  const [a, b, c, d, e, f, g, h] = hextets as [number, number, number, number, number, number, number, number];
-  if (hextets.every((part) => part === 0)) return true;
-  if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0 && g === 0 && h === 1) return true;
-  // IPv4-mapped ::ffff:0:0/96
-  if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0xffff) {
-    return isPrivateIpv4(`${g >> 8}.${g & 0xff}.${h >> 8}.${h & 0xff}`);
-  }
-  // IPv4-compatible ::/96 (excluding :: and ::1 above)
-  if (a === 0 && b === 0 && c === 0 && d === 0 && e === 0 && f === 0) return true;
-  // NAT64 64:ff9b::/96 and local-use 64:ff9b:1::/48
-  if (a === 0x0064 && b === 0xff9b) {
-    if (c === 0 && d === 0 && e === 0 && f === 0) {
-      return isPrivateIpv4(`${g >> 8}.${g & 0xff}.${h >> 8}.${h & 0xff}`);
-    }
-    return true;
-  }
-  // 6to4 2002::/16 embeds an IPv4 address in hextets 1-2.
-  if (a === 0x2002) {
-    return isPrivateIpv4(`${b >> 8}.${b & 0xff}.${c >> 8}.${c & 0xff}`);
-  }
-  if ((a & 0xffc0) === 0xfec0) return true; // site-local fec0::/10
-  if ((a & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
-  if ((a & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
-  if ((a & 0xff00) === 0xff00) return true; // multicast
-  if (a === 0x2001 && b === 0x0db8) return true; // documentation
-  return false;
-}
-
-function isProduction(): boolean {
-  return process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
-}
-
 export async function normalizeBaseUrl(input: string): Promise<string> {
   let url: URL;
   try {
@@ -147,9 +59,7 @@ export async function normalizeBaseUrl(input: string): Promise<string> {
   }
   if (isProduction()) {
     if (url.protocol !== 'https:') throw invalidBaseUrl('Production custom base URL must use HTTPS.');
-    // Called immediately before fetch, but DNS is re-resolved by fetch itself:
-    // a pinned dispatcher would be needed to fully close the rebinding window.
-    const addresses = await lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true }).catch(() => {
+    const addresses = await resolveHostAddresses(url.hostname).catch(() => {
       throw invalidBaseUrl('The custom base URL host could not be resolved.');
     });
     if (addresses.length === 0 || addresses.some((entry) => isPrivateIp(entry.address))) {
@@ -171,13 +81,16 @@ async function validateProviderKey(provider: AiProviderId, apiKey: string, baseU
 
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await safeFetch(endpoint, {
       method: 'GET',
       headers,
       redirect: 'manual',
       signal: AbortSignal.timeout(10_000),
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof SafeFetchValidationError) {
+      throw invalidBaseUrl('The custom base URL must resolve to a public address.');
+    }
     throw new HttpError(502, 'AI_PROVIDER_UNAVAILABLE', 'Could not reach the AI provider to validate the key.');
   }
   await cancelResponseBody(response);

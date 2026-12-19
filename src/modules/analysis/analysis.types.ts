@@ -62,6 +62,7 @@ export interface AnalysisRepository {
   ): Promise<CreateAnalysisOutcome>;
   markCancelled(analysisId: string, userId: string): Promise<void>;
   markFailed(analysisId: string, userId: string, errorCode: string): Promise<boolean>;
+  renewLease?(analysisId: string, userId: string): Promise<boolean>;
   complete(analysisId: string, userId: string, report: AnalysisReportV1, signal?: AbortSignal): Promise<string | null>;
   listOwned(
     userId: string,

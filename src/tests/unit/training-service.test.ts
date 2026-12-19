@@ -19,6 +19,7 @@ import type {
   TrainingSourceAnalysis,
 } from '../../modules/training/training.types';
 import { logger } from '../../utils/logger';
+import { HttpError } from '../../utils/application-error';
 import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
@@ -217,6 +218,7 @@ function makePlan(items: TrainingPlanItem[] = []): TrainingPlan {
     summary: 'Weekly training plan.',
     createdAt: '2026-01-05T00:00:00.000Z',
     archivedAt: null,
+    lastSyncedAt: null,
     items,
   };
 }
@@ -232,6 +234,7 @@ function makeRepository(
     findActivePlan: jest.fn().mockResolvedValue(null),
     createActivePlan: jest.fn().mockResolvedValue(makePlan()),
     updateItemStatus: jest.fn().mockResolvedValue(null),
+    markSynced: jest.fn().mockResolvedValue(null),
     listHistory: jest.fn().mockResolvedValue([]),
     listCompletedWeeks: jest.fn().mockResolvedValue([]),
     findCompletedAnalysis: jest.fn().mockResolvedValue(null),
@@ -415,6 +418,185 @@ describe('TrainingService', () => {
       pendingItems: 1,
       completionRatio: 0.5,
     });
+  });
+
+  it('returns the plan unchanged when sync has no active plan', async () => {
+    const repository = makeRepository();
+    const { service, getUserStatus } = makeService(repository);
+
+    const result = await service.syncPlan(userId);
+
+    expect(result.plan).toBeNull();
+    expect(getUserStatus).not.toHaveBeenCalled();
+    expect(repository.markSynced).not.toHaveBeenCalled();
+  });
+
+  it('sync marks only pending problems accepted after plan creation at earliest time', async () => {
+    const createdAt = '2026-01-05T00:00:00.000Z';
+    const planAtSeconds = Math.floor(Date.parse(createdAt) / 1000);
+    const plan = makePlan([
+      makeItem({ problemIdentity: '2000:A', status: 'pending' }),
+      makeItem({ id: '2', problemIdentity: '2000:B', status: 'skipped' }),
+      makeItem({ id: '3', problemIdentity: '2000:C', status: 'done', completedAt: '2026-01-05T01:00:00.000Z' }),
+      makeItem({ id: '4', problemIdentity: '2000:D', status: 'pending' }),
+    ]);
+    const syncedPlan = {
+      ...plan,
+      lastSyncedAt: '2026-01-07T12:00:00.000Z',
+      items: [
+        makeItem({
+          problemIdentity: '2000:A',
+          status: 'done',
+          completedAt: new Date((planAtSeconds + 300) * 1000).toISOString(),
+        }),
+        plan.items[1]!,
+        plan.items[2]!,
+        plan.items[3]!,
+      ],
+    };
+    const repository = makeRepository({
+      findActivePlan: jest.fn()
+        .mockResolvedValueOnce(plan)
+        .mockResolvedValueOnce(syncedPlan),
+      markSynced: jest.fn().mockResolvedValue(syncedPlan),
+    });
+    const submissions: NormalizedSubmission[] = [
+      {
+        ...solvedSubmission,
+        id: 10,
+        creationTimeSeconds: planAtSeconds - 1,
+        problemIdentity: '2000:A',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 11,
+        creationTimeSeconds: planAtSeconds + 300,
+        problemIdentity: '2000:A',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 12,
+        creationTimeSeconds: planAtSeconds + 100,
+        problemIdentity: '2000:A',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 13,
+        creationTimeSeconds: planAtSeconds + 50,
+        problemIdentity: '2000:A',
+        verdict: 'failed',
+      },
+      {
+        ...solvedSubmission,
+        id: 14,
+        creationTimeSeconds: planAtSeconds + 60,
+        problemIdentity: '9999:A',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 15,
+        creationTimeSeconds: planAtSeconds + 70,
+        problemIdentity: '2000:B',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 16,
+        creationTimeSeconds: planAtSeconds + 80,
+        problemIdentity: '2000:C',
+        verdict: 'accepted',
+      },
+      {
+        ...solvedSubmission,
+        id: 17,
+        creationTimeSeconds: planAtSeconds + 90,
+        problemIdentity: null,
+        verdict: 'accepted',
+      },
+    ];
+    const { service, getUserStatus } = makeService(repository, { submissions });
+
+    const result = await service.syncPlan(userId);
+
+    expect(getUserStatus).toHaveBeenCalledWith('tourist', expect.any(AbortSignal));
+    expect(repository.markSynced).toHaveBeenCalledWith(userId, plan.id, [
+      { problemIdentity: '2000:A', completedAtSeconds: planAtSeconds + 100 },
+    ]);
+    expect(result.plan).toEqual(syncedPlan);
+    expect(result.plan?.lastSyncedAt).toBe('2026-01-07T12:00:00.000Z');
+  });
+
+  it('sync is idempotent across repeated calls and refreshes plan state', async () => {
+    const plan = makePlan([makeItem({ problemIdentity: '2000:A', status: 'pending' })]);
+    const synced = makePlan([makeItem({
+      problemIdentity: '2000:A',
+      status: 'done',
+      completedAt: '2026-01-06T00:00:00.000Z',
+    })]);
+    const repository = makeRepository({
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+      markSynced: jest.fn().mockResolvedValue(synced),
+    });
+    repository.findActivePlan
+      .mockResolvedValueOnce(plan)
+      .mockResolvedValueOnce(synced)
+      .mockResolvedValueOnce(synced)
+      .mockResolvedValueOnce(synced);
+    const submissions: NormalizedSubmission[] = [{
+      ...solvedSubmission,
+      creationTimeSeconds: Math.floor(Date.parse(plan.createdAt) / 1000) + 10,
+      problemIdentity: '2000:A',
+      verdict: 'accepted',
+    }];
+    const { service } = makeService(repository, { submissions });
+
+    const first = await service.syncPlan(userId);
+    const second = await service.syncPlan(userId);
+
+    expect(first).toEqual(second);
+    expect(repository.markSynced).toHaveBeenCalledTimes(2);
+    expect(repository.markSynced).toHaveBeenNthCalledWith(1, userId, plan.id, [
+      {
+        problemIdentity: '2000:A',
+        completedAtSeconds: Math.floor(Date.parse(plan.createdAt) / 1000) + 10,
+      },
+    ]);
+    expect(repository.markSynced).toHaveBeenNthCalledWith(2, userId, plan.id, []);
+  });
+
+  it('sync maps timeout to 504 and propagates Codeforces errors', async () => {
+    const plan = makePlan();
+    const repository = makeRepository({
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+    });
+    const timeoutError = new Error('timeout');
+    timeoutError.name = 'TimeoutError';
+    const timeoutService = new TrainingService(
+      repository,
+      { getUserStatus: jest.fn().mockRejectedValue(timeoutError) },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+    );
+
+    await expect(timeoutService.syncPlan(userId)).rejects.toMatchObject({
+      status: 504,
+      code: 'CODEFORCES_TIMEOUT',
+    });
+
+    const cfError = new HttpError(502, 'CODEFORCES_UNAVAILABLE', 'down');
+    const errorService = new TrainingService(
+      repository,
+      { getUserStatus: jest.fn().mockRejectedValue(cfError) },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+    );
+    await expect(errorService.syncPlan(userId)).rejects.toBe(cfError);
   });
 
   it('computes weekly start, counts, ratio and weekly streak across gaps', () => {

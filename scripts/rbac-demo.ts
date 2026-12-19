@@ -15,6 +15,27 @@ interface DemoAccount {
   password: string;
 }
 
+// Demo rows are seeded explicitly by this script, not by migration 013.
+const DEMO_ACCOUNTS: DemoAccount[] = [
+  { role: 'admin', username: 'rbac_demo_admin', email: 'rbac_demo_admin@example.com', password: 'DemoPass123!' },
+  { role: 'coach', username: 'rbac_demo_coach', email: 'rbac_demo_coach@example.com', password: 'DemoPass123!' },
+  { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com', password: 'DemoPass123!' },
+];
+
+async function seedDemoAccounts(): Promise<void> {
+  for (const account of DEMO_ACCOUNTS) {
+    await pool.query(
+      `INSERT INTO demo_accounts (role, username, email, password)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (role) DO UPDATE SET
+         username = EXCLUDED.username,
+         email = EXCLUDED.email,
+         password = EXCLUDED.password`,
+      [account.role, account.username, account.email, account.password],
+    );
+  }
+}
+
 async function loadDemoAccounts(): Promise<DemoAccount[]> {
   const result = await pool.query<DemoAccount>(
     `SELECT role, username, email, password
@@ -60,6 +81,7 @@ async function login(agent: ReturnType<typeof request.agent>, email: string, pas
 
 async function main() {
   assert.notEqual(env.NODE_ENV, 'production', 'Run demo accounts only outside production.');
+  await seedDemoAccounts();
   const seededAccounts = await loadDemoAccounts();
   const accounts = await Promise.all(
     seededAccounts.map(async (account) => ensureDemoUser(account, await bcrypt.hash(account.password, 10))),
