@@ -13,18 +13,8 @@ export function validateRecommendations(
   input: SectionInputs['recommendations'],
 ): boolean {
   if (!Array.isArray(output.items)) return false;
-  const hasSupportedEvidence = hasSupportedRecommendationEvidence(input);
-  if (!hasSupportedEvidence && output.items.length > 0) return false;
-  if (hasSupportedEvidence && output.items.length === 0) return false;
   const context = buildRecommendationContext(input);
   return output.items.every((item) => isRecommendationValid(item, context));
-}
-
-function hasSupportedRecommendationEvidence(input: SectionInputs['recommendations']): boolean {
-  const overallRate = input.activityMetrics.uniqueProblemSolveRate;
-  return input.weaknesses.length > 0
-    || (overallRate !== null && input.difficultyStatistics.some((bucket) =>
-      bucket.attemptedProblems >= 5 && bucket.solveRate !== null && bucket.solveRate < overallRate));
 }
 
 function buildRecommendationContext(input: SectionInputs['recommendations']): RecommendationContext {

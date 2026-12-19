@@ -66,6 +66,7 @@ describe('section prompt reference rules', () => {
     expect(prompt).toContain('difficultyStatistics[800-1199].solveRate');
     expect(prompt).toContain('activityMetrics.uniqueProblemSolveRate');
     expect(prompt).toContain('differenceFromOverall <= -0.25');
+    expect(prompt).toContain('When deterministic weaknesses are supplied, return at least one item');
   });
 
   it('lists exact metric paths and supplied tags for other sections', () => {
