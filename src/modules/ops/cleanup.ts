@@ -8,6 +8,7 @@ export interface CleanupCounts {
   geminiUsage: number;
   mailOutbox: number;
   authEvents: number;
+  twoFactorChallenges: number;
 }
 
 const CLEANUP_BATCH_SIZE = 1_000;
@@ -83,6 +84,19 @@ export async function runCleanup(
        )`,
       [authEventsCutoff, CLEANUP_BATCH_SIZE],
     );
+    const twoFactorChallenges = await deleteInBatches(
+      client,
+      `DELETE FROM two_factor_challenges
+       WHERE jti IN (
+         SELECT jti
+         FROM two_factor_challenges
+         WHERE expires_at < $1
+           OR (consumed_at IS NOT NULL AND consumed_at < $2)
+         ORDER BY expires_at
+         LIMIT $3
+       )`,
+      [current, analysisCutoff, CLEANUP_BATCH_SIZE],
+    );
     return {
       verifications: verifications.rowCount ?? 0,
       sessions: sessions.rowCount ?? 0,
@@ -90,6 +104,7 @@ export async function runCleanup(
       geminiUsage: geminiUsage.rowCount ?? 0,
       mailOutbox,
       authEvents,
+      twoFactorChallenges,
     };
   });
 }

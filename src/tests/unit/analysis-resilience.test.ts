@@ -85,7 +85,7 @@ describe('analysis lease heartbeat and busy retries', () => {
     await task;
     await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS * 3);
     await flushMicrotasks();
-    expect(repo.renewLease).toHaveBeenCalledTimes(1);
+    expect(repo.renewLease).toHaveBeenCalledTimes(2);
     expect(repo.complete).toHaveBeenCalledTimes(1);
     expect(ev.complete).toHaveBeenCalledTimes(1);
   });
@@ -113,6 +113,7 @@ describe('analysis lease heartbeat and busy retries', () => {
 
     resolveRun({});
     await task;
+    expect(repo.renewLease).toHaveBeenCalledTimes(3);
     expect(repo.complete).toHaveBeenCalledTimes(1);
     expect(ev.error).not.toHaveBeenCalled();
   });
@@ -192,6 +193,97 @@ describe('analysis lease heartbeat and busy retries', () => {
     expect(repo.markCancelled).toHaveBeenCalledWith(record.id, userId);
     expect(repo.markFailed).not.toHaveBeenCalled();
     expect(ev.error).toHaveBeenCalledWith(expect.objectContaining({ code: 'ANALYSIS_CANCELLED' }));
+  });
+
+  it('aborts work and cancels without marking failed when lease renewal is lost', async () => {
+    jest.useFakeTimers();
+    const repo = repository({ renewLease: jest.fn().mockResolvedValueOnce(false) });
+    const pipeline = {
+      run: jest.fn((_record: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      })),
+    };
+    const service = new AnalysisService(repo, pipeline as never, mailDeliveryStub());
+    const ev = events();
+
+    const task = service.process(record, userId, new AbortController().signal, ev, 'request-id');
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_INTERVAL_MS);
+    await task;
+
+    expect(repo.markFailed).not.toHaveBeenCalled();
+    expect(repo.markCancelled).toHaveBeenCalledWith(record.id, userId);
+    expect(ev.error).toHaveBeenCalledWith(expect.objectContaining({ code: 'ANALYSIS_CANCELLED' }));
+  });
+
+  it('fails with retryable ANALYSIS_TIMEOUT when the overall deadline expires', async () => {
+    jest.useFakeTimers();
+    const repo = repository();
+    const pipeline = {
+      run: jest.fn((_record: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      })),
+    };
+    const service = new AnalysisService(repo, pipeline as never, mailDeliveryStub());
+    const ev = events();
+
+    const task = service.process(record, userId, new AbortController().signal, ev, 'request-id');
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(160_000);
+    await task;
+
+    expect(repo.markFailed).toHaveBeenCalledWith(record.id, userId, 'ANALYSIS_TIMEOUT');
+    expect(ev.error).toHaveBeenCalledWith(expect.objectContaining({
+      code: 'ANALYSIS_TIMEOUT',
+      retryable: true,
+    }));
+    expect(repo.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it('saves section checkpoints and resumes from a stored checkpoint', async () => {
+    const saveCheckpoint = jest.fn().mockResolvedValue(true);
+    const repo = repository({ saveCheckpoint });
+    const run = jest.fn(async (
+      _record: unknown,
+      _signal: AbortSignal,
+      _events: unknown,
+      onSection: (section: 'performance' | 'topics' | undefined) => Promise<void>,
+      _interpreters: unknown,
+      options: { checkpoint?: unknown; onCheckpoint?: (checkpoint: unknown) => Promise<void> },
+    ) => {
+      await onSection('performance');
+      await options.onCheckpoint?.({ outputs: { performance: { summary: 'x', observations: [] } } });
+      return {};
+    });
+    const service = new AnalysisService(repo, { run } as never, mailDeliveryStub());
+    const checkpointed = {
+      ...record,
+      sectionCheckpoint: {
+        outputs: { performance: { summary: 'x', observations: [] } },
+        model: 'm',
+        provider: 'google-genai' as const,
+      },
+    };
+
+    await service.process(checkpointed, userId, new AbortController().signal, events(), 'request-id');
+
+    expect(run).toHaveBeenCalledWith(
+      checkpointed,
+      expect.any(AbortSignal),
+      expect.anything(),
+      expect.any(Function),
+      undefined,
+      expect.objectContaining({
+        checkpoint: checkpointed.sectionCheckpoint,
+        onCheckpoint: expect.any(Function),
+      }),
+    );
+    expect(saveCheckpoint).toHaveBeenCalledWith(
+      record.id,
+      userId,
+      { outputs: { performance: { summary: 'x', observations: [] } } },
+    );
+    expect(repo.complete).toHaveBeenCalledTimes(1);
   });
 
   it('renews only rows still processing and owned by this runtime', async () => {

@@ -213,9 +213,11 @@ describe('PostgresTrainingRepository.createActivePlan', () => {
     expect(itemInsertCalls).toHaveLength(2);
     expect(itemInsertCalls[0]?.values).toEqual([
       planId, 0, '10-A', 10, 'A', 'First Problem', 1200, ['dp', 'math'], 'Weak topic',
+      'pending', null, null,
     ]);
     expect(itemInsertCalls[1]?.values).toEqual([
       planId, 1, '20-B', 20, 'B', 'Second Problem', null, [], 'Contest practice',
+      'pending', null, null,
     ]);
     expect(calls.at(-1)?.sql).toBe('COMMIT');
     expect(result.items.map((item) => item.problemIdentity)).toEqual(['10-A', '20-B']);
@@ -441,10 +443,10 @@ describe('PostgresTrainingRepository.findCompletedAnalysis', () => {
     });
     expect(queries[0]?.sql).toContain("status = 'completed'");
     expect(queries[0]?.sql).toContain('($2::uuid IS NULL OR id = $2::uuid)');
-    expect(queries[0]?.values).toEqual([userId, null]);
+    expect(queries[0]?.values).toEqual([userId, null, null]);
   });
 
-  it('passes analysisId filter and returns null when missing', async () => {
+  it('passes analysisId and handle filters and returns null when missing', async () => {
     const queries: Array<{ sql: string; values?: unknown[] }> = [];
     const pool = {
       query: jest.fn(async (sql: string, values?: unknown[]) => {
@@ -455,7 +457,122 @@ describe('PostgresTrainingRepository.findCompletedAnalysis', () => {
     const repo = new PostgresTrainingRepository(pool);
 
     await expect(repo.findCompletedAnalysis(userId, analysisId)).resolves.toBeNull();
-    expect(queries[0]?.values).toEqual([userId, analysisId]);
+    expect(queries[0]?.values).toEqual([userId, analysisId, null]);
+    expect(queries[0]?.sql).toContain('lower(codeforces_username) = lower($3::text)');
+
+    await repo.findCompletedAnalysis(userId, undefined, 'Tourist');
+    expect(queries[1]?.values).toEqual([userId, null, 'Tourist']);
+  });
+});
+
+describe('PostgresTrainingRepository.findSavedHandle and guarded create', () => {
+  it('returns the saved codeforces handle or null', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({ rows: [{ codeforces_handle: 'tourist' }] }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+    await expect(repo.findSavedHandle(userId)).resolves.toBe('tourist');
+    expect((pool.query as jest.Mock).mock.calls[0]?.[0]).toContain('SELECT codeforces_handle FROM users');
+  });
+
+  it('carries done and skipped item state for matching problem identities across regenerate', async () => {
+    const inserted: Array<{ values?: unknown[] }> = [];
+    const { pool } = makeTransactionPool((sql, values) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+      if (sql.startsWith('SELECT tpi.problem_identity')) {
+        return {
+          rows: [{
+            problem_identity: '10-A',
+            status: 'done',
+            completed_at: '2026-12-15T10:00:00.000Z',
+            skipped_at: null,
+          }],
+        };
+      }
+      if (sql.startsWith('UPDATE training_plans')) return { rowCount: 1, rows: [] };
+      if (sql.startsWith('INSERT INTO training_plans')) return { rows: [planRow()] };
+      if (sql.startsWith('INSERT INTO training_plan_items')) {
+        inserted.push({ values });
+        return {
+          rows: [itemRow({
+            id: values?.[1] === 0 ? itemId : itemId2,
+            problem_identity: values?.[2],
+            status: values?.[9],
+            completed_at: values?.[10],
+            skipped_at: values?.[11],
+          })],
+        };
+      }
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    const result = await repo.createActivePlan({
+      userId,
+      analysisId,
+      handle: 'tourist',
+      weekStart: '2026-12-14',
+      summary: 'Focus',
+      items: [
+        {
+          problemIdentity: '10-A',
+          contestId: 10,
+          problemIndex: 'A',
+          title: 'First',
+          rating: 1200,
+          tags: [],
+          reason: 'Reason',
+        },
+        {
+          problemIdentity: '20-B',
+          contestId: 20,
+          problemIndex: 'B',
+          title: 'Second',
+          rating: 1300,
+          tags: [],
+          reason: 'Reason',
+        },
+      ],
+    });
+
+    expect(inserted[0]?.values?.slice(9)).toEqual([
+      'done',
+      '2026-12-15T10:00:00.000Z',
+      null,
+    ]);
+    expect(inserted[1]?.values?.slice(9)).toEqual(['pending', null, null]);
+    expect(result.items[0]).toMatchObject({
+      problemIdentity: '10-A',
+      status: 'done',
+      completedAt: '2026-12-15T10:00:00.000Z',
+    });
+  });
+
+  it('skips replacing an active plan when auto generation is stale or for the same analysis', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+      if (sql.includes('AS skip')) {
+        return { rows: [{ id: planId, analysis_id: analysisId, skip: true }] };
+      }
+      if (sql.startsWith('SELECT id, user_id')) return { rows: [planRow()] };
+      if (sql.startsWith('SELECT id, plan_id')) return { rows: [itemRow()] };
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    const plan = await repo.createActivePlan({
+      userId,
+      analysisId,
+      handle: 'tourist',
+      weekStart: '2026-12-14',
+      summary: 'Focus',
+      items: [],
+    }, { onlyIfNewer: true });
+
+    expect(plan.id).toBe(planId);
+    expect(calls.some(({ sql }) => sql.includes('AS skip'))).toBe(true);
+    expect(calls.some(({ sql }) => sql.startsWith('INSERT INTO training_plans'))).toBe(false);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
   });
 });
 

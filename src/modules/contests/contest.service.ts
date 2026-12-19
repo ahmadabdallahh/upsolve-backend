@@ -19,6 +19,7 @@ import { decodeCursor, encodeCursor } from './contests.validation';
 import type { ContestCursor } from './contests.validation';
 
 export const CONTEST_LOAD_TIMEOUT_MS = 180_000;
+export const CONTEST_MAX_SUBMISSION_PAGES = 10;
 
 export type ContestCodeforcesClient = Pick<
   CodeforcesClient,
@@ -128,7 +129,9 @@ export class ContestService {
         const [profile, ratingChanges, rawSubmissions] = await Promise.all([
           this.codeforces.getUserInfo(handle, fetchSignal),
           this.codeforces.getUserRating(handle, fetchSignal),
-          this.codeforces.getUserStatus(handle, fetchSignal),
+          this.codeforces.getUserStatus(handle, fetchSignal, {
+            maxPages: CONTEST_MAX_SUBMISSION_PAGES,
+          }),
         ]);
         const submissions = uniqueSubmissions(rawSubmissions);
         return { handle: profile.handle, ratingChanges, submissions };

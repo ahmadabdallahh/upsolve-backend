@@ -27,6 +27,7 @@ describe('ops modules', () => {
       geminiUsage: 1,
       mailOutbox: 1,
       authEvents: 1,
+      twoFactorChallenges: 1,
     });
     expect(queries.find((query) => query.text.includes('FROM email_verifications'))?.values?.[0])
       .toEqual(new Date('2026-02-01T00:00:00.000Z'));
@@ -39,6 +40,14 @@ describe('ops modules', () => {
       .toEqual([new Date('2026-01-02T00:00:00.000Z'), 1_000]);
     expect(queries.find((query) => query.text.includes('FROM auth_events'))?.values)
       .toEqual([new Date('2025-11-03T00:00:00.000Z'), 1_000]);
+    const challengesQuery = queries.find((query) => query.text.includes('FROM two_factor_challenges'));
+    expect(challengesQuery?.text).toContain('expires_at < $1');
+    expect(challengesQuery?.text).toContain('consumed_at IS NOT NULL AND consumed_at < $2');
+    expect(challengesQuery?.values).toEqual([
+      new Date('2026-02-01T00:00:00.000Z'),
+      new Date('2026-01-02T00:00:00.000Z'),
+      1_000,
+    ]);
   });
 
   it('runs scheduled cleanup at most once per interval and retries after a day', async () => {
@@ -84,10 +93,14 @@ describe('ops modules', () => {
     expect(claim).toContain('FOR UPDATE SKIP LOCKED');
     expect(claim).toContain("interval '10 minutes'");
     expect(claim).toContain('ORDER BY next_attempt_at, created_at');
+    expect(claim).toContain('claim_token = $3::uuid');
     expect((pool.query as jest.Mock).mock.calls[0]?.[1]).toEqual([
       expect.any(Date),
       20,
+      expect.any(String),
     ]);
+    expect(updates[0]?.text).toContain('claim_token = $6::uuid');
+    expect(updates[0]?.values?.[5]).toEqual(expect.any(String));
   });
 
   it('redacts the body after successful delivery and on terminal failure', async () => {
@@ -106,6 +119,7 @@ describe('ops modules', () => {
       .resolves.toBe(1);
     expect(updates[0]?.text).toContain("body = ''");
     expect(updates[0]?.text).toContain('claimed_at = NULL');
+    expect(updates[0]?.text).toContain('claim_token = $3::uuid');
     expect(updates[0]?.values?.[0]).toBe('m3');
 
     updates.length = 0;

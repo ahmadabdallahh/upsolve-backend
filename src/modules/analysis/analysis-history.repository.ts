@@ -53,7 +53,7 @@ export class PostgresAnalysisHistoryRepository {
     return withDatabaseError('analysis_lookup', async () => {
       const result = await this.pool.query<AnalysisRecordRow>(
         `SELECT id, user_id, codeforces_username, selection, status, full_content, error_code,
-          started_at, completed_at, created_at
+          started_at, completed_at, created_at, section_checkpoint
          FROM analyses WHERE id = $1 AND user_id = $2`,
         [analysisId, userId],
       );
@@ -101,6 +101,6 @@ export class PostgresAnalysisHistoryRepository {
 }
 
 function toHistoryEntry(row: AnalysisRecordRow): AnalysisHistoryEntry {
-  const { fullContent: _content, ...entry } = toAnalysisRecord(row);
+  const { fullContent: _content, sectionCheckpoint: _checkpoint, ...entry } = toAnalysisRecord(row);
   return entry;
 }

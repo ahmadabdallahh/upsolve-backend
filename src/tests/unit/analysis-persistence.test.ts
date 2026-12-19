@@ -107,6 +107,7 @@ describe('analysis selection persistence', () => {
       null,
       analysisId,
       JSON.stringify({ contestIds: [10, 20] }),
+      null,
     ]);
     expect(result).toMatchObject({ outcome: 'created', created: true });
     expect(result.outcome === 'created' ? result.record.selection : null).toEqual({ contestIds: [10, 20] });
@@ -224,12 +225,31 @@ describe('analysis lease recovery and conditional transitions', () => {
     const completeUpdate = calls.find(({ sql }) => sql.includes("status = 'completed'"));
     expect(completeUpdate?.sql).toContain('lease_owner = NULL');
     expect(completeUpdate?.sql).toContain('lease_expires_at = NULL');
+    expect(completeUpdate?.sql).toContain('lease_owner = $4::uuid');
+    expect(completeUpdate?.sql).toContain('section_checkpoint = NULL');
 
     const failingPool = {
       query: jest.fn(async () => ({ rowCount: 1 })),
     } as unknown as Pool;
     await expect(new PostgresAnalysisRepository(failingPool).markFailed(analysisId, userId, 'X'))
       .resolves.toBe(true);
+    const owner = '33333333-3333-4333-8333-333333333333';
+    const fencedPool = {
+      query: jest.fn(async () => ({ rowCount: 1 })),
+    } as unknown as Pool;
+    const fencedRepo = new PostgresAnalysisRepository(fencedPool, owner);
+    await fencedRepo.markFailed(analysisId, userId, 'X');
+    await fencedRepo.markCancelled(analysisId, userId);
+    await expect(fencedRepo.saveCheckpoint(analysisId, userId, {
+      outputs: { performance: { summary: 'ready', observations: [] } },
+    })).resolves.toBe(true);
+    const fencedCalls = (fencedPool.query as jest.Mock).mock.calls as Array<[string, unknown[]]>;
+    expect(fencedCalls[0]?.[0]).toContain('AND lease_owner = $4::uuid');
+    expect(fencedCalls[0]?.[1]?.at(-1)).toBe(owner);
+    expect(fencedCalls[1]?.[0]).toContain('AND lease_owner = $3::uuid');
+    expect(fencedCalls[2]?.[0]).toContain('section_checkpoint = $3::jsonb');
+    expect(fencedCalls[2]?.[0]).toContain('lease_owner = $4::uuid');
+    expect(fencedCalls[2]?.[1]?.at(-1)).toBe(owner);
   });
 });
 

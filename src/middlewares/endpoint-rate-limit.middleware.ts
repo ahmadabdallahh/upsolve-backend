@@ -65,7 +65,7 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
   'analysis-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'analysis-write': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 10, identityKey: userKey },
   'training-item-write': { windowMs: 60 * 60_000, ipLimit: 120, identityLimit: 60, identityKey: userKey },
-  'training-plan-write': { windowMs: 60 * 60_000, ipLimit: 40, identityLimit: 20, identityKey: userKey },
+  'training-plan-write': { windowMs: 60 * 60_000, ipLimit: 6, identityLimit: 3, identityKey: userKey },
 };
 
 export function createEndpointRateLimiters(

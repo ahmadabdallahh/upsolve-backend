@@ -1,11 +1,12 @@
 import { HttpError, NotFoundError } from '../../utils/application-error';
+import { logger } from '../../utils/logger';
 import type { AnalysisReportV1 } from '../analysis/engine/schemas/analysis-report.schema';
 import { parseStoredReport } from '../analysis/analysis-report-access';
 import type { CodeforcesClient } from '../codeforces/codeforces.client';
 import type { NormalizedProblem } from '../codeforces/normalizer';
 import type { ProblemsetCache } from '../recommendations/problemset-cache';
 import { selectWeakTags } from '../recommendations/recommendation.reason';
-import { selectTrainingProblems } from './training.selector';
+import { TRAINING_PLAN_TARGET_ITEMS, selectTrainingProblems } from './training.selector';
 import type {
   TrainingPlan,
   TrainingPlanGenerator,
@@ -26,7 +27,16 @@ const PRIORITY_RANK: Record<'low' | 'medium' | 'high', number> = {
   low: 2,
 };
 
+interface GenerateOptions {
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+  onlyIfNewer?: boolean;
+  mode?: 'manual' | 'auto';
+}
+
 export class TrainingService implements TrainingPlanGenerator {
+  private readonly generationInFlight = new Set<string>();
+
   constructor(
     private readonly repository: TrainingRepository,
     private readonly codeforces: Pick<CodeforcesClient, 'getUserStatus'>,
@@ -49,17 +59,39 @@ export class TrainingService implements TrainingPlanGenerator {
     };
   }
 
-  async regenerate(userId: string): Promise<TrainingPlanResult> {
-    const analysis = await this.repository.findCompletedAnalysis(userId);
-    if (!analysis) {
+  async regenerate(userId: string, signal?: AbortSignal): Promise<TrainingPlanResult> {
+    if (this.generationInFlight.has(userId)) {
       throw new HttpError(
-        422,
-        'TRAINING_ANALYSIS_REQUIRED',
-        'Complete an analysis before generating a training plan.',
+        409,
+        'TRAINING_GENERATION_IN_PROGRESS',
+        'A training plan is already being generated.',
       );
     }
-    await this.generateAndStore(userId, analysis, true);
-    return this.getPlan(userId);
+    this.generationInFlight.add(userId);
+    try {
+      const savedHandle = await this.repository.findSavedHandle(userId);
+      const analysis = await this.repository.findCompletedAnalysis(
+        userId,
+        undefined,
+        savedHandle ?? undefined,
+      );
+      if (!analysis) {
+        throw new HttpError(
+          422,
+          'TRAINING_ANALYSIS_REQUIRED',
+          'Complete an analysis before generating a training plan.',
+        );
+      }
+      await this.generateAndStore(userId, analysis, {
+        forceRefresh: true,
+        signal,
+        onlyIfNewer: false,
+        mode: 'manual',
+      });
+      return await this.getPlan(userId);
+    } finally {
+      this.generationInFlight.delete(userId);
+    }
   }
 
   async updateItem(
@@ -115,31 +147,60 @@ export class TrainingService implements TrainingPlanGenerator {
   }
 
   async generateForAnalysis(userId: string, analysisId: string): Promise<void> {
-    const analysis = await this.repository.findCompletedAnalysis(userId, analysisId);
-    if (!analysis) throw new NotFoundError();
-    await this.generateAndStore(userId, analysis);
+    if (this.generationInFlight.has(userId)) {
+      logger.warn('training.generation_in_progress', { analysisId });
+      return;
+    }
+    this.generationInFlight.add(userId);
+    try {
+      const analysis = await this.repository.findCompletedAnalysis(userId, analysisId);
+      if (!analysis) throw new NotFoundError();
+      const savedHandle = await this.repository.findSavedHandle(userId);
+      if (
+        !savedHandle
+        || analysis.codeforcesUsername.toLowerCase() !== savedHandle.toLowerCase()
+      ) {
+        logger.warn('training.plan_skipped_handle_mismatch', { analysisId });
+        return;
+      }
+      await this.generateAndStore(userId, analysis, {
+        onlyIfNewer: true,
+        mode: 'auto',
+      });
+    } finally {
+      this.generationInFlight.delete(userId);
+    }
   }
 
   private async generateAndStore(
     userId: string,
     analysis: TrainingSourceAnalysis,
-    forceRefresh = false,
+    options: GenerateOptions = {},
   ): Promise<void> {
     const report = parseStoredReport(analysis.fullContent);
     const fetchHandle = report.profile.handle || analysis.codeforcesUsername;
-    const signal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
-    const statusClient = forceRefresh && this.refreshCodeforces
+    const timeoutSignal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
+    const signal = options.signal
+      ? AbortSignal.any([timeoutSignal, options.signal])
+      : timeoutSignal;
+    const fetchController = new AbortController();
+    const fetchSignal = AbortSignal.any([signal, fetchController.signal]);
+    const statusClient = options.forceRefresh && this.refreshCodeforces
       ? this.refreshCodeforces
       : this.codeforces;
     let submissions;
     let catalog;
     try {
       [submissions, catalog] = await Promise.all([
-        statusClient.getUserStatus(fetchHandle, signal),
-        this.problemset.load(this.loadProblemset, signal),
-      ]);
+        statusClient.getUserStatus(fetchHandle, fetchSignal),
+        this.problemset.load(this.loadProblemset, fetchSignal),
+      ]).catch((error: unknown) => {
+        fetchController.abort(error);
+        throw error;
+      });
     } catch (error) {
-      const timedOut = signal.aborted
+      const timedOut = timeoutSignal.aborted
+        || signal.aborted
         || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'));
       if (timedOut && !(error instanceof HttpError)) {
         throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.');
@@ -147,7 +208,21 @@ export class TrainingService implements TrainingPlanGenerator {
       throw error;
     }
     const selected = selectTrainingProblems({ report, submissions, catalog });
-    await this.repository.createActivePlan({
+    if (selected.length < TRAINING_PLAN_TARGET_ITEMS) {
+      if (options.mode === 'manual') {
+        throw new HttpError(
+          422,
+          'TRAINING_INSUFFICIENT_PROBLEMS',
+          'Not enough unsolved problems are available to build a training plan.',
+        );
+      }
+      logger.warn('training.plan_skipped_insufficient_problems', {
+        analysisId: analysis.id,
+        selectedCount: selected.length,
+      });
+      return;
+    }
+    const input = {
       userId,
       analysisId: analysis.id,
       handle: analysis.codeforcesUsername,
@@ -162,7 +237,9 @@ export class TrainingService implements TrainingPlanGenerator {
         tags: item.tags,
         reason: item.reason,
       })),
-    });
+    };
+    if (options.onlyIfNewer) await this.repository.createActivePlan(input, { onlyIfNewer: true });
+    else await this.repository.createActivePlan(input);
   }
 }
 

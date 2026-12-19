@@ -5,7 +5,7 @@ import type {
   NormalizedSubmission,
 } from '../../modules/codeforces/normalizer';
 import { ContestCache } from '../../modules/contests/contest-cache';
-import { ContestService } from '../../modules/contests/contest.service';
+import { CONTEST_MAX_SUBMISSION_PAGES, ContestService } from '../../modules/contests/contest.service';
 import type { ContestCodeforcesClient } from '../../modules/contests/contest.service';
 import type { UserRepository } from '../../modules/users/users.types';
 
@@ -77,6 +77,14 @@ describe('ContestService', () => {
     expect(result.handle).toBe('Other');
     expect(users.findById).not.toHaveBeenCalled();
     expect(codeforces.getUserInfo).toHaveBeenCalledWith('other', expect.anything());
+  });
+
+  it('caps submission pagination when loading a handle for contests', async () => {
+    const { service, codeforces } = setup();
+    await service.list(userId, { handle: 'other', limit: 20 });
+    expect(codeforces.getUserStatus).toHaveBeenCalledWith('other', expect.anything(), {
+      maxPages: CONTEST_MAX_SUBMISSION_PAGES,
+    });
   });
 
   it('falls back to the saved profile handle and rejects when none exists', async () => {

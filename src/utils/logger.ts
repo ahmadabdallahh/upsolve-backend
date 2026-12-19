@@ -17,6 +17,9 @@ interface LogFields {
   authEvent?: string;
   traceId?: string;
   spanId?: string;
+  configuredFromDomain?: string;
+  smtpUserDomain?: string;
+  selectedCount?: number;
 }
 
 function write(level: LogLevel, event: string, fields: LogFields = {}): void {

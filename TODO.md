@@ -112,6 +112,14 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] Remove hardcoded API key from tracked code (`test.py` no longer present)
 - [x] Rotate exposed external keys (runbook: `docs/SECRET_ROTATION.md`; operator must execute provider rotation)
 
+## Production audit hardening (#30–#52)
+
+- [x] Training: reject/skip below-target selections (keeps existing plan), saved-handle scoping, single-flight `409`, request-disconnect/sibling abort, recency/analysis-id guarded auto inserts, done/skipped state carryover, 3/hour regenerate quota
+- [x] Analysis: cross-instance cancel via DB lease/status checks, owner-fenced completion/failure/cancel/checkpoint writes, heartbeat lost-lease abort, 160-second overall deadline mapped to retryable `ANALYSIS_TIMEOUT`, persisted `section_checkpoint` resume on recovery/retry
+- [x] Contests: dedicated Codeforces gate separate from analysis/training, queue depth 16 / wait 30s caps, 10-page (50k) submission cap for handle loads
+- [x] Mail/ops: SMTP connect/greeting/socket timeouts, outbox `claim_token` fencing, 2FA challenge expiry/consumed cleanup + index, Gmail From resolution/logging, forgot-password decoy mail timing, protected `/metrics` (`METRICS_TOKEN`, hidden in production when unset)
+- [x] Config/validation: production-mode detection on Vercel, production `REDIS_URL` requirement (`ALLOW_IN_MEMORY_RATE_LIMIT` override), explicit `ALLOW_LOCALHOST_ORIGINS`, test-mode `SameSite=None`, Express 5 bodyless request parsing, invalid social link `422`, password-reset subject typo fix, migration `018_ops_progress_fencing.sql`
+
 ## Bring-your-own AI providers
 
 - [x] Encrypted per-user provider keys (Gemini presets, OpenAI-compatible presets, custom endpoint)

@@ -74,6 +74,10 @@ export interface CreateTrainingPlanInput {
   items: CreateTrainingPlanItemInput[];
 }
 
+export interface CreateTrainingPlanOptions {
+  onlyIfNewer?: boolean;
+}
+
 export interface TrainingSourceAnalysis {
   id: string;
   codeforcesUsername: string;
@@ -87,7 +91,7 @@ export interface SyncedTrainingItem {
 
 export interface TrainingRepository {
   findActivePlan(userId: string): Promise<TrainingPlan | null>;
-  createActivePlan(input: CreateTrainingPlanInput): Promise<TrainingPlan>;
+  createActivePlan(input: CreateTrainingPlanInput, options?: CreateTrainingPlanOptions): Promise<TrainingPlan>;
   updateItemStatus(userId: string, itemId: string, status: 'done' | 'skipped'): Promise<TrainingPlan | null>;
   markSynced(
     userId: string,
@@ -96,7 +100,12 @@ export interface TrainingRepository {
   ): Promise<TrainingPlan | null>;
   listHistory(userId: string, limit: number): Promise<TrainingHistoryEntry[]>;
   listCompletedWeeks(userId: string): Promise<string[]>;
-  findCompletedAnalysis(userId: string, analysisId?: string): Promise<TrainingSourceAnalysis | null>;
+  findCompletedAnalysis(
+    userId: string,
+    analysisId?: string,
+    handle?: string,
+  ): Promise<TrainingSourceAnalysis | null>;
+  findSavedHandle(userId: string): Promise<string | null>;
 }
 
 export interface TrainingPlanGenerator {

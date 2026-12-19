@@ -6,6 +6,7 @@ import type { AnalysisSectionName } from '../ai/section-schemas';
 import { outputSchemas } from '../ai/section-schemas';
 import type { DeterministicAnalysis } from './engine/analysis.types';
 import type { AnalysisEvents } from './analysis.events';
+import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 
 const SECTION_ORDER = [
   { section: 'performance', started: 30, completed: 35 },
@@ -27,6 +28,11 @@ export interface SectionRunResult {
   promptVersion: '1.1.0';
 }
 
+export interface SectionRunnerCheckpointOptions {
+  initial?: AnalysisSectionCheckpoint;
+  onCheckpoint?: (checkpoint: AnalysisSectionCheckpoint) => Promise<void> | void;
+}
+
 interface SectionRunState {
   outputs: Partial<Record<AnalysisSectionName, unknown>>;
   completed: Set<AnalysisSectionName>;
@@ -43,24 +49,32 @@ export class AnalysisSectionRunner {
     deterministic: DeterministicAnalysis,
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
-    onSection: (section: AnalysisSectionName | undefined) => void,
+    onSection: (section: AnalysisSectionName | undefined) => void | Promise<void>,
     interpreters?: AiInterpreterRun,
+    checkpoint?: SectionRunnerCheckpointOptions,
   ): Promise<SectionRunResult> {
     const primary = interpreters?.primary ?? this.interpreter;
+    const initialOutputs = checkpoint?.initial?.outputs ?? {};
     const state: SectionRunState = {
-      outputs: {},
-      completed: new Set(),
+      outputs: { ...initialOutputs },
+      completed: new Set(
+        SECTION_ORDER
+          .map(({ section }) => section)
+          .filter((section) => initialOutputs[section] !== undefined),
+      ),
       started: new Set(),
       maxProgress: 0,
+      ...(checkpoint?.initial?.model ? { model: checkpoint.initial.model } : {}),
+      ...(checkpoint?.initial?.provider ? { provider: checkpoint.initial.provider } : {}),
     };
     const progressEvents = clampProgress(events, state);
     try {
-      return await this.runWith(primary, deterministic, signal, progressEvents, onSection, state);
+      return await this.runWith(primary, deterministic, signal, progressEvents, onSection, state, checkpoint);
     } catch (error) {
       const fallback = interpreters?.fallback;
       if (!fallback || signal.aborted || !(error instanceof AIProviderError)) throw error;
-      onSection(undefined);
-      return this.runWith(fallback, deterministic, signal, progressEvents, onSection, state);
+      await onSection(undefined);
+      return this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
     }
   }
 
@@ -69,8 +83,9 @@ export class AnalysisSectionRunner {
     deterministic: DeterministicAnalysis,
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
-    onSection: (section: AnalysisSectionName | undefined) => void,
+    onSection: (section: AnalysisSectionName | undefined) => void | Promise<void>,
     state: SectionRunState,
+    checkpoint?: SectionRunnerCheckpointOptions,
   ): Promise<SectionRunResult> {
     const inputs = createSectionInputs(deterministic);
     let attemptModel: string | undefined;
@@ -78,7 +93,8 @@ export class AnalysisSectionRunner {
 
     for (const { section, started, completed } of SECTION_ORDER) {
       if (state.completed.has(section)) continue;
-      onSection(section);
+      await onSection(section);
+      signal.throwIfAborted();
       if (!state.started.has(section)) {
         state.started.add(section);
         events.progress({
@@ -105,7 +121,12 @@ export class AnalysisSectionRunner {
         section,
       });
       events.section(section, generated.content);
-      onSection(undefined);
+      await checkpoint?.onCheckpoint?.({
+        outputs: { ...state.outputs },
+        ...(state.model ? { model: state.model } : {}),
+        ...(state.provider ? { provider: state.provider } : {}),
+      });
+      await onSection(undefined);
     }
 
     if (!state.model || !state.provider) throw new AnalysisError('AI_OUTPUT_MISSING');

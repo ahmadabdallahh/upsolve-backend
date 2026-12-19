@@ -111,7 +111,7 @@ describe('AuthService', () => {
   it('performs a configurable timing delay for unknown accounts on recovery and resend', async () => {
     jest.useFakeTimers();
     try {
-      const { service } = createService(
+      const { service, mailer } = createService(
         { findByEmail: jest.fn().mockResolvedValue(null) },
         {},
         { unknownAccountDelayMs: 5 },
@@ -125,6 +125,7 @@ describe('AuthService', () => {
       await jest.advanceTimersByTimeAsync(5);
       await expect(forgot).resolves.toBeUndefined();
       await expect(resend).resolves.toBeUndefined();
+      expect(mailer.sendPasswordReset).toHaveBeenCalledWith('missing@example.com', expect.any(String));
     } finally {
       jest.useRealTimers();
     }

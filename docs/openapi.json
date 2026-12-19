@@ -1755,7 +1755,7 @@
                 "tags": [
                     "ops"
                 ],
-                "summary": "Prometheus text metrics",
+                "summary": "Prometheus text metrics (dev/test public; production requires bearer METRICS_TOKEN or hides when unset)",
                 "responses": {
                     "200": {
                         "description": "metrics",
@@ -5890,7 +5890,7 @@
                     "training"
                 ],
                 "summary": "Archive the active training plan and generate a new one",
-                "description": "Requires auth and CSRF; rate category training-plan-write (20/hour/user, 40/hour/IP). Archives the current active plan (history retained) and regenerates deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and a single fresh refetch of Codeforces submissions via raw CodeforcesHttpClient (bypasses the 15-minute cache). Generation has a 120-second outer timeout; timeout/abort maps to 504 CODEFORCES_TIMEOUT. Summary reuses existing report AI recommendation interpretations with deterministic fallback; no new AI call. Returns 422 TRAINING_ANALYSIS_REQUIRED when the user has no completed analysis. No cron or background worker. Auto hook after analysis is fire-and-forget (Vercel uses waitUntil) and uses cached submissions.",
+                "description": "Requires auth and CSRF; rate category training-plan-write (3/hour/user, 6/hour/IP). Scoped to the saved handle (case-insensitive); returns 409 TRAINING_GENERATION_IN_PROGRESS for concurrent generation and 422 TRAINING_INSUFFICIENT_PROBLEMS when fewer than 5 candidates are available (existing plan kept). Archives the current active plan (history retained, done/skipped state carried over for matching problems) and regenerates deterministically from the latest matching completed analysis, shared 24h bounded Codeforces problemset cache, and a single fresh refetch of Codeforces submissions via raw CodeforcesHttpClient (bypasses the 15-minute cache, aborts on disconnect/sibling failure). Generation has a 120-second outer timeout; timeout/abort maps to 504 CODEFORCES_TIMEOUT. Summary reuses existing report AI recommendation interpretations with deterministic fallback; no new AI call. Returns 422 TRAINING_ANALYSIS_REQUIRED when the user has no matching completed analysis. No cron or background worker. Auto hook after analysis is fire-and-forget (Vercel uses waitUntil), uses cached submissions, matches the saved handle, and is recency-guarded.",
                 "security": [
                     {
                         "sessionCookie": []

@@ -25,7 +25,7 @@ Codeforces rating history shows rating changes per contest, and the existing ful
 
 - Every response satisfies deterministic invariants: `attemptedProblems = solvedProblems + missedOpportunityCount`, `missedOpportunityCount = upsolvedProblems + stillUnsolvedProblems`, `missedOpportunityCount = highPriorityMissedCount + mediumPriorityMissedCount`, and `solvedProblems`/`upsolvedProblems`/`stillUnsolvedProblems` sum to `attemptedProblems`.
 - Exact metadata windows use `windowSource: "contest_metadata"`; fallback windows use `windowSource: "rating_update_cutoff"` and are documented as approximate.
-- Cold handle loads are capped at 4 concurrent pending loads (`503 CODEFORCES_BUSY` beyond the cap) and a 180-second deadline (`504 CODEFORCES_TIMEOUT`).
+- Cold handle loads are capped at 4 concurrent pending loads (`503 CODEFORCES_BUSY` beyond the cap), submission pagination is capped at 10 pages (50,000 submissions), the dedicated contest request gate bounds queue depth (16) and total wait (30 seconds), and a 180-second deadline (`504 CODEFORCES_TIMEOUT`) applies.
 - The handle cache retains at most 100 handles and 200,000 cached submissions total, with 15-minute TTL.
 - Duplicate submission IDs are validated over the full handle history before contest filtering; exact duplicates dedupe and conflicts return `502 CONFLICTING_SUBMISSION_ID`.
 
@@ -57,7 +57,7 @@ Codeforces rating history shows rating changes per contest, and the existing ful
 | Analysis | Deterministic rules only; no AI provider calls |
 | Detail depth | Per-problem summary, not full submission timeline |
 | Cache TTL and bounds | 15 minutes; max 100 handles; max 200,000 cached submissions total; insertion-oldest eviction; max 4 pending handle loads; single-flight per key; caller cancellation isolated from shared loader |
-| Cold-load deadline | 180-second handle-history deadline returns `504 CODEFORCES_TIMEOUT`; metadata timeout falls back as a metadata error; pending-load cap returns `503 CODEFORCES_BUSY` |
+| Cold-load deadline | 180-second handle-history deadline returns `504 CODEFORCES_TIMEOUT`; metadata timeout falls back as a metadata error; pending-load cap returns `503 CODEFORCES_BUSY`; queue depth 16 / wait 30s bounds the dedicated contest gate; `user.status` is capped at 10 pages (50,000 submissions) |
 | Metadata failures | Malformed `CODEFORCES_INVALID_RESPONSE` fails `502`; other Codeforces metadata errors reuse last-known-good metadata, else log and fall back to empty metadata; non-Codeforces programming errors fail `500` |
 | Frontend | Deferred; a future `/contests` page can consume these endpoints |
 
@@ -333,7 +333,7 @@ Detail response fields:
 
 - **Normalized verdict mapping:** Codeforces verdict `OK` maps to `accepted`; any other recognized non-null verdict maps to `failed`; a null/absent verdict maps to `unjudged`. Unknown verdict strings fail response schema validation as `502 CODEFORCES_INVALID_RESPONSE`.
 - **Participation type:** normalized submissions preserve `author.participantType` when present. Only `CONTESTANT` is official. `PRACTICE`, `VIRTUAL`, and `OUT_OF_COMPETITION` are non-official (any present type other than `CONTESTANT` is non-official). A null/absent `participantType` is classified by timestamp as a compatibility fallback; fallback-derived results are approximate.
-- **Request gate:** the Codeforces adapter serializes upstream API calls through the shared `IntervalRequestGate` (`src/modules/codeforces/request-gate.ts`) with a minimum interval between requests and abortable waiting. The existing analysis pipeline (`src/modules/analysis/analysis.pipeline.ts`) and contest service share one `CodeforcesHttpClient` instance from `src/server.ts`, so contest reads and analyses share the same throttle. Each call keeps the existing per-request timeout, bounded transient retries, and 10 MiB response-size cap.
+- **Request gate:** the Codeforces adapter serializes upstream API calls through `IntervalRequestGate` (`src/modules/codeforces/request-gate.ts`) with a minimum interval between requests, abortable waiting, optional queue-depth and total-wait caps. `src/server.ts` gives the contest service a dedicated `CodeforcesHttpClient`/gate (2s interval, queue depth 16, 30s max wait) separate from the analysis/training client, so arbitrary contest handle overrides cannot starve analysis/training gate slots. Contest history pagination is capped at 10 pages (50,000 submissions). Each call keeps the existing per-request timeout, bounded transient retries, and 10 MiB response-size cap.
 - **Analysis pipeline:** the existing full-history analysis orchestration in `src/modules/analysis/` (not the contest analyzer). Its internal abort-controller pattern is reused for contest fetch groups so a sibling failure aborts remaining fetches.
 
 ### Source data
@@ -430,7 +430,7 @@ Additional invariants:
 - Single-flight per key: concurrent cache misses for the same key share one in-flight promise.
 - Max 100 handle entries and max 200,000 cached submissions total across handles. Insertion-oldest handle entries are evicted until both bounds hold; inserting an existing key refreshes its insertion order.
 - Max 4 pending handle loads. A distinct cold handle load that would exceed the cap fails fast with `503 CODEFORCES_BUSY`; waiters on an existing single-flight load do not start a new load.
-- Cold handle-history loads have a 180-second end-to-end deadline; exceeding it returns `504 CODEFORCES_TIMEOUT`. Metadata loads use the same 180-second timeout and treat timeout as an other metadata Codeforces error (last-known-good reuse, else log and empty fallback). Fetch groups cancel sibling requests when one sibling fails.
+- Cold handle-history loads have a 180-second end-to-end deadline; exceeding it returns `504 CODEFORCES_TIMEOUT`. Metadata loads use the same 180-second timeout and treat timeout as an other metadata Codeforces error (last-known-good reuse, else log and empty fallback). Fetch groups cancel sibling requests when one sibling fails. `user.status` pagination is capped at 10 pages (50,000 submissions) for contest loads; the dedicated contest gate caps queue depth and total wait.
 - Caller cancellation is isolated from the shared loader: caller aborts cancel only that caller's wait; the shared loader continues with an internal abort controller/deadline so other waiters are unaffected.
 - Use an injectable clock/fetcher in tests so TTL, bounds, timeout, and fallback behavior are deterministic.
 - Cache is not shared across instances and does not survive process restart; no database changes in Phase 1.

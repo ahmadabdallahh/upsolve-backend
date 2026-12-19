@@ -1,5 +1,6 @@
 import { MailService } from '../../modules/mail/mail.service';
 import type { MailTransport } from '../../modules/mail/mail.types';
+import { MAIL_TIMEOUTS, resolveMailFrom } from '../../config/mailer';
 
 describe('MailService', () => {
   it('sends verification codes in plain text without echoing them in a URL', async () => {
@@ -26,5 +27,39 @@ describe('MailService', () => {
       to: 'coder@example.com',
       text: expect.stringContaining('A'.repeat(43)),
     }));
+  });
+});
+
+describe('mail sender resolution and SMTP timeouts', () => {
+  it('uses configured sender for non-Gmail or matching Gmail accounts', () => {
+    expect(resolveMailFrom({
+      smtpHost: 'smtp.sendgrid.net',
+      smtpUser: 'apikey',
+      smtpFrom: 'UpSolve <no-reply@upsolve.xyz>',
+    })).toEqual({ from: 'UpSolve <no-reply@upsolve.xyz>', overridden: false });
+
+    expect(resolveMailFrom({
+      smtpHost: 'smtp.gmail.com',
+      smtpUser: 'platform@example.com',
+      smtpFrom: 'UpSolve <platform@example.com>',
+    })).toEqual({ from: 'UpSolve <platform@example.com>', overridden: false });
+  });
+
+  it('uses the Gmail account address when configured From differs', () => {
+    const resolved = resolveMailFrom({
+      smtpHost: 'smtp.gmail.com',
+      smtpUser: 'platform.vercode@gmail.com',
+      smtpFrom: 'UpSolve AI Analyzer <no-reply@upsolve.verification>',
+    });
+    expect(resolved.from).toBe('platform.vercode@gmail.com');
+    expect(resolved.overridden).toBe(true);
+    expect(resolved.configuredFromDomain).toBe('upsolve.verification');
+    expect(resolved.smtpUserDomain).toBe('gmail.com');
+  });
+
+  it('sets bounded SMTP connection, greeting, and socket timeouts', () => {
+    expect(MAIL_TIMEOUTS.connectionTimeout).toBeGreaterThan(0);
+    expect(MAIL_TIMEOUTS.greetingTimeout).toBeGreaterThan(0);
+    expect(MAIL_TIMEOUTS.socketTimeout).toBeGreaterThan(MAIL_TIMEOUTS.connectionTimeout);
   });
 });

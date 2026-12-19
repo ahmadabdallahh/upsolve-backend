@@ -14,8 +14,17 @@ export class TrainingController {
 
   readonly regenerate: RequestHandler = async (request, response) => {
     const userId = getUserId(request);
-    const result = await this.service.regenerate(userId);
-    response.status(200).json({ data: result });
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!response.writableEnded) controller.abort(new Error('Client disconnected.'));
+    };
+    response.once('close', onClose);
+    try {
+      const result = await this.service.regenerate(userId, controller.signal);
+      response.status(200).json({ data: result });
+    } finally {
+      response.removeListener('close', onClose);
+    }
   };
 
   readonly updateItem: RequestHandler = async (request, response) => {

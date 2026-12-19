@@ -8,6 +8,7 @@ import type { MailDelivery } from '../mail/mail.types';
 import type { AnalysisEvents } from './analysis.events';
 import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
 import type { AnalysisPipelinePort } from './analysis.pipeline';
+import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 import type {
   CreateAnalysisOutcome,
   CreateAnalysisResult,
@@ -20,10 +21,32 @@ import { replayAnalysis } from './analysis.replay';
 import { toAnalysisFailure } from './analysis.failure';
 import { AnalysisNotifier } from './analysis.notifications';
 import { FailurePersistenceError } from './streaming/analysis-failure';
+import type { AnalysisFailurePayload } from './streaming/sse.types';
 
 export const LEASE_HEARTBEAT_INTERVAL_MS = 60_000;
+export const ANALYSIS_DEADLINE_MS = 160_000;
 export const CODEFORCES_BUSY_MAX_ATTEMPTS = 3;
 export const CODEFORCES_BUSY_BASE_DELAY_MS = 500;
+
+export class AnalysisDeadlineError extends Error {
+  constructor() {
+    super('Analysis deadline exceeded.');
+    this.name = 'AnalysisDeadlineError';
+  }
+}
+
+export class AnalysisLeaseLostError extends Error {
+  constructor() {
+    super('Analysis lease was lost or cancelled.');
+    this.name = 'AnalysisLeaseLostError';
+  }
+}
+
+interface FailureContext {
+  workSignal: AbortSignal;
+  externalSignal: AbortSignal;
+  deadlineExceeded: boolean;
+}
 
 export class AnalysisService {
   private readonly controllers = new Map<string, AbortController>();
@@ -109,37 +132,84 @@ export class AnalysisService {
   async process(
     record: AnalysisRecord,
     userId: string,
-    signal: AbortSignal,
+    externalSignal: AbortSignal,
     events: AnalysisEvents,
     requestId: string,
     selection?: AiRunSelection,
   ): Promise<void> {
     let activeSection: AnalysisSectionName | undefined;
     let stopHeartbeat: (() => void) | undefined;
+    let deadlineExceeded = false;
+    const controller = new AbortController();
+    const abortFromExternal = () => controller.abort(externalSignal.reason ?? new Error('Analysis aborted.'));
+    if (externalSignal.aborted) abortFromExternal();
+    else externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+    const deadlineTimer = setTimeout(() => {
+      deadlineExceeded = true;
+      controller.abort(new AnalysisDeadlineError());
+    }, ANALYSIS_DEADLINE_MS);
+    deadlineTimer.unref?.();
+    const workSignal = controller.signal;
+    const failContext: FailureContext = { workSignal, externalSignal, deadlineExceeded };
+    const assertLease = async (): Promise<void> => {
+      const renewLease = this.repository.renewLease;
+      if (!renewLease) return;
+      if (workSignal.aborted) throw workSignal.reason;
+      const renewed = await renewLease.call(this.repository, record.id, userId);
+      if (!renewed) {
+        const error = new AnalysisLeaseLostError();
+        controller.abort(error);
+        throw error;
+      }
+    };
     try {
-      if (signal.aborted) throw signal.reason;
+      if (workSignal.aborted) throw workSignal.reason;
       const latest = await this.repository.findOwned(record.id, userId);
       if (latest?.status === 'cancelled') {
         this.emitCancelled(record, userId, events);
         return;
       }
-      if (signal.aborted) throw signal.reason;
-      stopHeartbeat = this.startLeaseHeartbeat(record, userId);
+      if (workSignal.aborted) throw workSignal.reason;
+      stopHeartbeat = this.startLeaseHeartbeat(record, userId, () => {
+        if (!controller.signal.aborted) controller.abort(new AnalysisLeaseLostError());
+      });
       const interpreters = this.aiResolver
         ? await this.aiResolver.resolve(userId, selection)
         : undefined;
+      if (workSignal.aborted) throw workSignal.reason;
+      const checkpoint = record.sectionCheckpoint ?? undefined;
+      const onCheckpoint = this.repository.saveCheckpoint
+        ? async (next: AnalysisSectionCheckpoint): Promise<void> => {
+          const saved = await this.repository.saveCheckpoint!.call(this.repository, record.id, userId, next);
+          if (!saved) {
+            const error = new AnalysisLeaseLostError();
+            controller.abort(error);
+            throw error;
+          }
+        }
+        : undefined;
+      const onSection = async (section: AnalysisSectionName | undefined): Promise<void> => {
+        if (!section) return;
+        await assertLease();
+        activeSection = section;
+      };
       let report: AnalysisReportV1 | undefined;
       for (let attempt = 1; ; attempt += 1) {
         try {
-          report = await this.pipeline.run(record, signal, events, (section) => {
-            activeSection = section;
-          }, interpreters);
+          report = await this.pipeline.run(
+            record,
+            workSignal,
+            events,
+            onSection,
+            interpreters,
+            { checkpoint, onCheckpoint },
+          );
           break;
         } catch (error) {
           if (
             !isCodeforcesBusy(error)
             || attempt >= CODEFORCES_BUSY_MAX_ATTEMPTS
-            || signal.aborted
+            || workSignal.aborted
           ) {
             throw error;
           }
@@ -149,29 +219,42 @@ export class AnalysisService {
             attempt,
           });
           activeSection = undefined;
-          await abortableDelay(CODEFORCES_BUSY_BASE_DELAY_MS * 2 ** (attempt - 1), signal);
+          await abortableDelay(CODEFORCES_BUSY_BASE_DELAY_MS * 2 ** (attempt - 1), workSignal);
         }
       }
-      if (signal.aborted) throw signal.reason;
-      await this.persistCompletion(record, userId, signal, events, report);
+      if (workSignal.aborted) throw workSignal.reason;
+      await assertLease();
+      if (workSignal.aborted) throw workSignal.reason;
+      await this.persistCompletion(record, userId, workSignal, events, report);
     } catch (error) {
-      await this.handleFailure(record, userId, signal, events, requestId, error, activeSection);
+      failContext.deadlineExceeded = deadlineExceeded;
+      await this.handleFailure(record, userId, failContext, events, requestId, error, activeSection);
     } finally {
+      clearTimeout(deadlineTimer);
+      externalSignal.removeEventListener('abort', abortFromExternal);
       stopHeartbeat?.();
     }
   }
 
-  private startLeaseHeartbeat(record: AnalysisRecord, userId: string): () => void {
+  private startLeaseHeartbeat(
+    record: AnalysisRecord,
+    userId: string,
+    onLeaseLost: () => void,
+  ): () => void {
     const renewLease = this.repository.renewLease;
     if (!renewLease) return () => undefined;
     let inFlight = false;
+    let stopped = false;
     const timer = setInterval(() => {
-      if (inFlight) return;
+      if (inFlight || stopped) return;
       inFlight = true;
       void Promise.resolve()
         .then(() => renewLease.call(this.repository, record.id, userId))
         .then((renewed) => {
-          if (!renewed) logger.warn('analysis.lease_renewal_lost', { analysisId: record.id });
+          if (!renewed) {
+            logger.warn('analysis.lease_renewal_lost', { analysisId: record.id });
+            if (!stopped) onLeaseLost();
+          }
         })
         .catch((error: unknown) => {
           logger.warn('analysis.lease_renewal_failed', {
@@ -184,7 +267,10 @@ export class AnalysisService {
         });
     }, LEASE_HEARTBEAT_INTERVAL_MS);
     timer.unref?.();
-    return () => clearInterval(timer);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   }
 
   private unwrapOutcome(outcome: CreateAnalysisOutcome | null): CreateAnalysisResult {
@@ -228,18 +314,28 @@ export class AnalysisService {
   private async handleFailure(
     record: AnalysisRecord,
     userId: string,
-    signal: AbortSignal,
+    context: FailureContext,
     events: AnalysisEvents,
     requestId: string,
     error: unknown,
     activeSection?: AnalysisSectionName,
   ): Promise<void> {
-    if (signal.aborted) {
+    const { workSignal, externalSignal, deadlineExceeded } = context;
+    const isDeadlineFailure = deadlineExceeded && !externalSignal.aborted && workSignal.aborted;
+    if (workSignal.aborted && !isDeadlineFailure) {
       await this.persistCancellation(record, userId, requestId);
       this.emitCancelled(record, userId, events);
       return;
     }
-    const failure = toAnalysisFailure(error, activeSection);
+    const failure: AnalysisFailurePayload = isDeadlineFailure
+      ? {
+        code: 'ANALYSIS_TIMEOUT',
+        message: 'Analysis could not be completed.',
+        retryable: true,
+        stage: activeSection ? 'ai_section_failed' : 'analysis_failed',
+        ...(activeSection ? { section: activeSection } : {}),
+      }
+      : toAnalysisFailure(error, activeSection);
     let persisted = true;
     try {
       const updated = await this.repository.markFailed(record.id, userId, failure.code);

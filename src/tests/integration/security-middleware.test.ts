@@ -165,8 +165,8 @@ describe('endpoint rate limits', () => {
 
     const plan = await request(app).post('/plan');
     expect(plan.status).toBe(200);
-    expect(plan.headers['ratelimit-policy']).toContain('40-in-1hr');
-    expect(plan.headers['ratelimit-policy']).toContain('20-in-1hr');
+    expect(plan.headers['ratelimit-policy']).toContain('6-in-1hr');
+    expect(plan.headers['ratelimit-policy']).toContain('3-in-1hr');
   });
 
   it('limits training plan writes per user at the default identity quota', async () => {
@@ -179,7 +179,7 @@ describe('endpoint rate limits', () => {
     const limiters = createEndpointRateLimiters();
     app.post('/plan', ...limiters['training-plan-write'], (_req, res) => res.status(200).end());
 
-    for (let index = 0; index < 20; index += 1) {
+    for (let index = 0; index < 3; index += 1) {
       expect((await request(app).post('/plan').set('X-Forwarded-For', `198.51.100.${index}`)).status)
         .toBe(200);
     }

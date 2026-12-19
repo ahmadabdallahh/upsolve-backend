@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { withDatabaseError } from '../../database/with-database-error';
 import { MessageMailDelivery } from './mail.delivery';
@@ -46,9 +47,10 @@ export async function processMailOutbox(
   if (processing) return 0;
   processing = true;
   try {
+    const claimToken = randomUUID();
     const result = await pool.query<OutboxRow>(
       `UPDATE mail_outbox
-       SET claimed_at = now()
+       SET claimed_at = now(), claim_token = $3::uuid
        WHERE id IN (
          SELECT id
          FROM mail_outbox
@@ -63,9 +65,9 @@ export async function processMailOutbox(
          FOR UPDATE SKIP LOCKED
        )
        RETURNING id, recipient, subject, body, attempts`,
-      [now(), OUTBOX_BATCH_SIZE],
+      [now(), OUTBOX_BATCH_SIZE, claimToken],
     );
-    for (const row of result.rows) await deliverRow(pool, transport, from, row, now);
+    for (const row of result.rows) await deliverRow(pool, transport, from, row, claimToken, now);
     return result.rows.length;
   } finally {
     processing = false;
@@ -77,6 +79,7 @@ async function deliverRow(
   transport: MailTransport,
   from: string,
   row: OutboxRow,
+  claimToken: string,
   now: () => Date,
 ): Promise<void> {
   try {
@@ -84,9 +87,9 @@ async function deliverRow(
     await pool.query(
       `UPDATE mail_outbox
        SET status = 'sent', sent_at = $2, attempts = attempts + 1,
-           last_error = NULL, claimed_at = NULL, body = ''
-       WHERE id = $1`,
-      [row.id, now()],
+           last_error = NULL, claimed_at = NULL, claim_token = NULL, body = ''
+       WHERE id = $1 AND claim_token = $3::uuid AND status = 'pending'`,
+      [row.id, now(), claimToken],
     );
   } catch (error) {
     const attempts = row.attempts + 1;
@@ -95,10 +98,10 @@ async function deliverRow(
     await pool.query(
       `UPDATE mail_outbox
        SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5,
-           claimed_at = NULL,
+           claimed_at = NULL, claim_token = NULL,
            body = CASE WHEN $2 = 'failed' THEN '' ELSE body END
-       WHERE id = $1`,
-      [row.id, status, attempts, nextAttempt, error instanceof Error ? error.name : 'UnknownError'],
+       WHERE id = $1 AND claim_token = $6::uuid AND status = 'pending'`,
+      [row.id, status, attempts, nextAttempt, error instanceof Error ? error.name : 'UnknownError', claimToken],
     );
   }
 }

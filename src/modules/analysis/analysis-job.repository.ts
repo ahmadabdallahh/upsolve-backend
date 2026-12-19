@@ -161,8 +161,9 @@ async function insertRetryRow(
 ): Promise<string | null> {
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO analyses
-       (user_id, codeforces_username, status, idempotency_key, retried_from_analysis_id, selection)
-     VALUES ($1, $2, 'pending', $3, $4, $5::jsonb)
+       (user_id, codeforces_username, status, idempotency_key, retried_from_analysis_id, selection,
+        section_checkpoint)
+     VALUES ($1, $2, 'pending', $3, $4, $5::jsonb, $6::jsonb)
      ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
      RETURNING id`,
     [
@@ -171,6 +172,7 @@ async function insertRetryRow(
       idempotencyKey ?? null,
       original.id,
       original.selection ? JSON.stringify(original.selection) : null,
+      original.sectionCheckpoint ? JSON.stringify(original.sectionCheckpoint) : null,
     ],
   );
   return inserted.rows[0]?.id ?? null;

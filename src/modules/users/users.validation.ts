@@ -7,8 +7,12 @@ const emptyToNull = (value: unknown) => (typeof value === 'string' && value.trim
 const optionalLinkSchema = z.preprocess(
   emptyToNull,
   z.string().trim().max(300).url().refine((value) => {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol);
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol);
+    } catch {
+      return false;
+    }
   }, 'Link must be an http(s) URL.').nullable(),
 ).optional();
 

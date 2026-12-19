@@ -4,7 +4,7 @@ import { HttpError } from '../utils/http-error';
 
 export function validateBody(schema: ZodType): RequestHandler {
   return (req, _res, next) => {
-    const result = schema.safeParse(req.body);
+    const result = schema.safeParse(req.body ?? {});
 
     if (!result.success) {
       const details = result.error.issues.map((issue) => ({

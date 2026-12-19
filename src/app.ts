@@ -11,6 +11,7 @@ import { notFoundMiddleware } from './middlewares/not-found.middleware';
 import { requestIdMiddleware } from './middlewares/request-id.middleware';
 import { tracingMiddleware } from './middlewares/tracing.middleware';
 import { metricsMiddleware, renderMetrics } from './modules/ops/metrics';
+import { safeEqual } from './utils/safe-equal';
 import { DEFAULT_SESSION_COOKIE } from './middlewares/authenticate.middleware';
 import { createSessionTrackingMiddleware } from './middlewares/session-tracking.middleware';
 import type { SessionTracker } from './modules/users/sessions.types';
@@ -35,6 +36,10 @@ interface AppDependencies {
   coachRouter?: Router;
   trainingRouter?: Router;
   initialAdminMiddleware?: RequestHandler;
+  metrics?: {
+    production: boolean;
+    token?: string;
+  };
 }
 
 export const CORS_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
@@ -83,7 +88,19 @@ export function createApp(dependencies: AppDependencies): express.Express {
       response.status(503).json({ status: 'not_ready' });
     }
   });
-  app.get('/metrics', (_request, response) => {
+  app.get('/metrics', (request, response) => {
+    const metrics = dependencies.metrics;
+    if (metrics?.production && !metrics.token) {
+      response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } });
+      return;
+    }
+    if (metrics?.token) {
+      const supplied = request.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+      if (!safeEqual(supplied, metrics.token)) {
+        response.status(401).json({ error: { code: 'AUTH_REQUIRED', message: 'Authentication is required.' } });
+        return;
+      }
+    }
     response.status(200).set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(renderMetrics());
   });
   app.use(express.json({ limit: '100kb', strict: true }));

@@ -238,9 +238,20 @@ function makeRepository(
     listHistory: jest.fn().mockResolvedValue([]),
     listCompletedWeeks: jest.fn().mockResolvedValue([]),
     findCompletedAnalysis: jest.fn().mockResolvedValue(null),
+    findSavedHandle: jest.fn().mockResolvedValue('tourist'),
     ...overrides,
   };
 }
+
+const unsolvedProblem = (contestId: number): NormalizedProblem => ({
+  contestId,
+  index: 'A',
+  identity: `${contestId}:A`,
+  title: `Unsolved Problem ${contestId}`,
+  rating: 1500,
+  tags: ['dp'],
+  solvedCount: contestId === 2000 ? 90 : 50,
+});
 
 const catalog: NormalizedProblem[] = [
   {
@@ -252,15 +263,7 @@ const catalog: NormalizedProblem[] = [
     tags: ['math'],
     solvedCount: 100,
   },
-  {
-    contestId: 2000,
-    index: 'A',
-    identity: '2000:A',
-    title: 'Unsolved Problem',
-    rating: 1500,
-    tags: ['dp'],
-    solvedCount: 90,
-  },
+  ...[2000, 2001, 2002, 2003, 2004].map(unsolvedProblem),
 ];
 
 const solvedSubmission: NormalizedSubmission = {
@@ -364,16 +367,17 @@ describe('TrainingService', () => {
       handle: 'planned_handle',
       weekStart: '2026-01-05',
       summary: 'Weekly training plan.',
-      items: [{
+      items: expect.arrayContaining([{
         problemIdentity: '2000:A',
         contestId: 2000,
         problemIndex: 'A',
-        title: 'Unsolved Problem',
+        title: 'Unsolved Problem 2000',
         rating: 1500,
         tags: ['dp'],
         reason: expect.any(String),
-      }],
+      }]),
     });
+    expect((repository.createActivePlan as jest.Mock).mock.calls[0]?.[0].items).toHaveLength(5);
     expect(result.plan).toEqual(plan);
   });
 
@@ -392,7 +396,7 @@ describe('TrainingService', () => {
       userId,
       analysisId,
       handle: 'tourist',
-    }));
+    }), { onlyIfNewer: true });
   });
 
   it('updates item status and returns refreshed plan; missing item throws 404', async () => {
@@ -597,6 +601,69 @@ describe('TrainingService', () => {
       () => now,
     );
     await expect(errorService.syncPlan(userId)).rejects.toBe(cfError);
+  });
+
+  it('rejects manual regenerate with 422 and skips auto hook when selection is too small', async () => {
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(makeBaseReport())),
+    });
+    const { service } = makeService(repository, { problems: catalog.slice(0, 2) });
+
+    await expect(service.regenerate(userId)).rejects.toMatchObject({
+      status: 422,
+      code: 'TRAINING_INSUFFICIENT_PROBLEMS',
+    });
+    expect(repository.createActivePlan).not.toHaveBeenCalled();
+
+    await expect(service.generateForAnalysis(userId, analysisId)).resolves.toBeUndefined();
+    expect(repository.createActivePlan).not.toHaveBeenCalled();
+  });
+
+  it('scopes regenerate to the saved handle and skips auto plans for other handles', async () => {
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(
+        sourceAnalysis(makeBaseReport(), 'other_handle'),
+      ),
+      findSavedHandle: jest.fn().mockResolvedValue('Tourist'),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.generateForAnalysis(userId, analysisId)).resolves.toBeUndefined();
+    expect(repository.findSavedHandle).toHaveBeenCalledWith(userId);
+    expect(repository.createActivePlan).not.toHaveBeenCalled();
+
+    await service.regenerate(userId);
+    expect(repository.findCompletedAnalysis).toHaveBeenLastCalledWith(
+      userId,
+      undefined,
+      'Tourist',
+    );
+  });
+
+  it('rejects overlapping regenerate calls with 409 while generation is in flight', async () => {
+    let resolveStatus!: (value: NormalizedSubmission[]) => void;
+    const statusPromise = new Promise<NormalizedSubmission[]>((resolve) => {
+      resolveStatus = resolve;
+    });
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(makeBaseReport())),
+    });
+    const service = new TrainingService(
+      repository,
+      { getUserStatus: jest.fn().mockReturnValue(statusPromise) },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+    );
+
+    const first = service.regenerate(userId);
+    await Promise.resolve();
+    await expect(service.regenerate(userId)).rejects.toMatchObject({
+      status: 409,
+      code: 'TRAINING_GENERATION_IN_PROGRESS',
+    });
+    resolveStatus([]);
+    await expect(first).resolves.toMatchObject({ plan: null });
   });
 
   it('computes weekly start, counts, ratio and weekly streak across gaps', () => {

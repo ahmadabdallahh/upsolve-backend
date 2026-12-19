@@ -95,6 +95,14 @@ describe('user profile routes', () => {
     expect(update.body.data.user.role).toBe('user');
     expect(update.body).not.toHaveProperty('data.coachIds');
     expect(repository.updateProfile).toHaveBeenCalledWith(user.id, { username: 'new_name' });
+
+    const invalidLink = await client
+      .patch('/users/me')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken)
+      .send({ links: { github: 'not-a-url' } });
+    expect(invalidLink.status).toBe(422);
+    expect(invalidLink.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
   });
 
   it('returns active assigned coach IDs on profile and lists active coach summaries', async () => {

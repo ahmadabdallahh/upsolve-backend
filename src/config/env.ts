@@ -1,10 +1,25 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
-const originSchema = z.string().url().refine((value) => {
-    const url = new URL(value);
-    return url.origin === value && ['http:', 'https:'].includes(url.protocol);
-}, 'Must be an HTTP(S) origin without a path');
+function safeOrigin(value: string): URL | null {
+    try {
+        const url = new URL(value);
+        return url.origin === value && ['http:', 'https:'].includes(url.protocol) ? url : null;
+    } catch {
+        return null;
+    }
+}
+
+function isLocalhostOrigin(origin: string): boolean {
+    const url = safeOrigin(origin);
+    if (!url) return false;
+    return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname);
+}
+
+const originSchema = z.string().url().refine(
+    (value) => safeOrigin(value) !== null,
+    'Must be an HTTP(S) origin without a path',
+);
 
 const originListSchema = z.preprocess((value) => {
     if (typeof value !== 'string') return value;
@@ -13,15 +28,51 @@ const originListSchema = z.preprocess((value) => {
 }, z.array(originSchema).optional());
 
 const googleRedirectSchema = z.string().url().refine((value) => {
-    const url = new URL(value);
-    return url.pathname === '/api/v1/auth/google/callback' && !url.search && !url.hash;
+    try {
+        const url = new URL(value);
+        return url.pathname === '/api/v1/auth/google/callback' && !url.search && !url.hash;
+    } catch {
+        return false;
+    }
 }, 'Must be the Google OAuth callback URL');
 
-const envSchema = z.object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+const booleanFlagSchema = z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const normalized = value.trim().toLowerCase();
+    if (normalized === '') return undefined;
+    if (['true', '1', 'yes'].includes(normalized)) return true;
+    if (['false', '0', 'no'].includes(normalized)) return false;
+    return value;
+}, z.boolean().default(false));
+
+const optionalSecretSchema = z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+);
+
+export function isProductionRuntime(input: Record<string, string | undefined> = process.env): boolean {
+    const nodeEnv = input.NODE_ENV?.trim();
+    if (nodeEnv) return nodeEnv === 'production';
+    return input.VERCEL_ENV?.trim() === 'production' || input.VERCEL?.trim() === '1';
+}
+
+function defaultNodeEnv(input: Record<string, string | undefined>): 'development' | 'test' | 'production' {
+    const nodeEnv = input.NODE_ENV?.trim();
+    if (nodeEnv === 'production' || nodeEnv === 'test' || nodeEnv === 'development') return nodeEnv;
+    return isProductionRuntime(input) ? 'production' : 'development';
+}
+
+const baseEnvSchema = z.object({
+    NODE_ENV: z.enum(['development', 'test', 'production']),
     PORT: z.coerce.number().int().min(1).max(65_535).default(8000),
     DATABASE_URL: z.string().url().refine(
-        (value) => ['postgres:', 'postgresql:'].includes(new URL(value).protocol),
+        (value) => {
+            try {
+                return ['postgres:', 'postgresql:'].includes(new URL(value).protocol);
+            } catch {
+                return false;
+            }
+        },
         'Must be a PostgreSQL connection URL',
     ),
     SESSION_SECRET: z.string().min(32),
@@ -29,6 +80,7 @@ const envSchema = z.object({
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     FRONTEND_URL: originSchema,
     CORS_ORIGINS: originListSchema,
+    ALLOW_LOCALHOST_ORIGINS: booleanFlagSchema,
     SESSION_COOKIE_SAME_SITE: z.enum(['lax', 'none']).default('lax'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     SMTP_HOST: z.string().min(1),
@@ -58,58 +110,101 @@ const envSchema = z.object({
     REDIS_URL: z.preprocess(
         (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
         z.string().url().refine(
-            (value) => ['redis:', 'rediss:'].includes(new URL(value).protocol),
+            (value) => {
+                try {
+                    return ['redis:', 'rediss:'].includes(new URL(value).protocol);
+                } catch {
+                    return false;
+                }
+            },
             'Must be a Redis connection URL',
         ).optional(),
     ),
-}).superRefine((config, context) => {
-    if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
-        context.addIssue({
-            code: 'custom',
-            path: ['TOKEN_HMAC_SECRET'],
-            message: 'Must differ from SESSION_SECRET',
-        });
-    }
-
-    if (config.SESSION_COOKIE_SAME_SITE === 'none' && config.NODE_ENV !== 'production') {
-        context.addIssue({
-            code: 'custom',
-            path: ['SESSION_COOKIE_SAME_SITE'],
-            message: 'SameSite=None requires production HTTPS',
-        });
-    }
-
-    if (config.NODE_ENV === 'production' && new URL(config.FRONTEND_URL).protocol !== 'https:') {
-        context.addIssue({
-            code: 'custom',
-            path: ['FRONTEND_URL'],
-            message: 'Production frontend origin must use HTTPS',
-        });
-    }
-
-    const insecureCorsOrigin = (config.CORS_ORIGINS ?? []).some((origin) => {
-        const url = new URL(origin);
-        const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-        return url.protocol !== 'https:' && !isLocal;
-    });
-    if (config.NODE_ENV === 'production' && insecureCorsOrigin) {
-        context.addIssue({
-            code: 'custom',
-            path: ['CORS_ORIGINS'],
-            message: 'Production CORS origins must use HTTPS (except localhost)',
-        });
-    }
-
-    if (config.NODE_ENV === 'production' && new URL(config.GOOGLE_OAUTH_REDIRECT_URL).protocol !== 'https:') {
-        context.addIssue({
-            code: 'custom',
-            path: ['GOOGLE_OAUTH_REDIRECT_URL'],
-            message: 'Production OAuth callback must use HTTPS',
-        });
-    }
+    ALLOW_IN_MEMORY_RATE_LIMIT: booleanFlagSchema,
+    METRICS_TOKEN: optionalSecretSchema,
 });
 
-const parsed = envSchema.safeParse(process.env);
+function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
+    return baseEnvSchema.extend({
+        NODE_ENV: z.preprocess(
+            (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+            z.enum(['development', 'test', 'production']).default(nodeEnv),
+        ),
+    }).superRefine((config, context) => {
+        if (config.SESSION_SECRET === config.TOKEN_HMAC_SECRET) {
+            context.addIssue({
+                code: 'custom',
+                path: ['TOKEN_HMAC_SECRET'],
+                message: 'Must differ from SESSION_SECRET',
+            });
+        }
+
+        // Test runs load production-style .env values while Jest sets NODE_ENV=test.
+        if (config.SESSION_COOKIE_SAME_SITE === 'none' && config.NODE_ENV === 'development') {
+            context.addIssue({
+                code: 'custom',
+                path: ['SESSION_COOKIE_SAME_SITE'],
+                message: 'SameSite=None requires production HTTPS',
+            });
+        }
+
+        if (config.NODE_ENV !== 'production') return;
+
+        if (!config.REDIS_URL && !config.ALLOW_IN_MEMORY_RATE_LIMIT) {
+            context.addIssue({
+                code: 'custom',
+                path: ['REDIS_URL'],
+                message: 'Required in production for shared rate limiting (or set ALLOW_IN_MEMORY_RATE_LIMIT=true)',
+            });
+        }
+
+        const frontendUrl = safeOrigin(config.FRONTEND_URL);
+        const localhostAllowed = config.ALLOW_LOCALHOST_ORIGINS;
+        const frontendIsAllowedLocal = localhostAllowed && isLocalhostOrigin(config.FRONTEND_URL);
+        if (frontendUrl?.protocol !== 'https:' && !frontendIsAllowedLocal) {
+            context.addIssue({
+                code: 'custom',
+                path: ['FRONTEND_URL'],
+                message: 'Production frontend origin must use HTTPS',
+            });
+        } else if (!localhostAllowed && isLocalhostOrigin(config.FRONTEND_URL)) {
+            context.addIssue({
+                code: 'custom',
+                path: ['FRONTEND_URL'],
+                message: 'Production frontend origin cannot be localhost unless ALLOW_LOCALHOST_ORIGINS=true',
+            });
+        }
+
+        const invalidCorsOrigin = (config.CORS_ORIGINS ?? []).some((origin) => {
+            const url = safeOrigin(origin);
+            if (!url) return true;
+            if (localhostAllowed && isLocalhostOrigin(origin)) return false;
+            return url.protocol !== 'https:' || isLocalhostOrigin(origin);
+        });
+        if (invalidCorsOrigin) {
+            context.addIssue({
+                code: 'custom',
+                path: ['CORS_ORIGINS'],
+                message: 'Production CORS origins must use HTTPS and exclude localhost unless ALLOW_LOCALHOST_ORIGINS=true',
+            });
+        }
+
+        const redirect = new URL(config.GOOGLE_OAUTH_REDIRECT_URL);
+        if (redirect.protocol !== 'https:') {
+            context.addIssue({
+                code: 'custom',
+                path: ['GOOGLE_OAUTH_REDIRECT_URL'],
+                message: 'Production OAuth callback must use HTTPS',
+            });
+        }
+    });
+}
+
+export function parseEnv(input: Record<string, string | undefined> = process.env) {
+    return createEnvSchema(defaultNodeEnv(input)).safeParse(input);
+}
+
+const parsed = parseEnv(process.env);
 
 if (!parsed.success) {
     const invalidVariables = [...new Set(

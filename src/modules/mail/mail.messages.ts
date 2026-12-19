@@ -14,7 +14,7 @@ export function verificationMessage(email: string, code: string): MailMessage {
 export function passwordResetMessage(email: string, token: string): MailMessage {
     return {
         to: email,
-        subject: 'Reset your UpSovle AI Analyzer password',
+        subject: 'Reset your UpSolve AI Analyzer password',
         text: `Use this one-time reset token in the password reset form: ${token}. It expires in ${RESET_LIFETIME_MINUTES} minutes.`,
     };
 }

@@ -169,11 +169,14 @@ export class AuthService {
 
   async forgotPassword(email: string): Promise<void> {
     const account = await this.repository.findByEmail(email);
+    const token = generateResetToken();
     if (!account) {
+      // Decoy work keeps response timing and mail-enqueue cost comparable to known accounts.
+      this.protectedToken('password_reset', UNKNOWN_USER_ID, token);
       await this.delayUnknownAccount();
+      await this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
       return;
     }
-    const token = generateResetToken();
     const issued = await this.repository.issueVerification({
       email,
       userId: account.id,

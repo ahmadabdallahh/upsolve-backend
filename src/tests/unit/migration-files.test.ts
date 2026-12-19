@@ -42,6 +42,7 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '015_audit_fixes.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '016_training_plans.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '017_training_sync.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '018_ops_progress_fencing.sql')).toBe(true);
   });
 
   it('migration 013 creates only the demo_accounts table without plaintext seed rows', async () => {

@@ -122,7 +122,7 @@ describe('training routes', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ data: planResult });
-    expect(service.regenerate).toHaveBeenCalledWith(userId);
+    expect(service.regenerate).toHaveBeenCalledWith(userId, expect.any(AbortSignal));
   });
 
   it('protects sync with auth and CSRF, maps timeout, and calls the service', async () => {

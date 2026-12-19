@@ -74,6 +74,31 @@ describe('AnalysisSectionRunner provider fallback', () => {
     expect(result.interpretations.performance).toEqual(sections.performance);
   });
 
+  it('resumes from checkpointed sections and persists each new section', async () => {
+    const calls: AnalysisSectionName[] = [];
+    const runner = new AnalysisSectionRunner(interpreter('model', undefined, calls));
+    const onCheckpoint = jest.fn();
+    const result = await runner.run(
+      deterministic,
+      new AbortController().signal,
+      { progress: jest.fn(), section: jest.fn() },
+      jest.fn(),
+      undefined,
+      {
+        initial: {
+          outputs: { performance: sections.performance },
+          model: 'model',
+          provider: 'google-genai',
+        },
+        onCheckpoint,
+      },
+    );
+
+    expect(calls).toEqual(['topics', 'difficulty', 'consistency', 'recommendations']);
+    expect(onCheckpoint).toHaveBeenCalledTimes(4);
+    expect(result.interpretations.performance).toEqual(sections.performance);
+  });
+
   it('never decreases progress and avoids duplicate section boundaries across fallback', async () => {
     const primaryCalls: AnalysisSectionName[] = [];
     const fallbackCalls: AnalysisSectionName[] = [];

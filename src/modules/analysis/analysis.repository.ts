@@ -11,6 +11,7 @@ import type {
 } from './analysis.types';
 import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 import { PostgresAnalysisHistoryRepository } from './analysis-history.repository';
 import { PostgresAnalysisJobRepository } from './analysis-job.repository';
 import type { AnalysisCursor, AnalysisHistoryEntry } from './analysis.types';
@@ -89,8 +90,9 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
         `UPDATE analyses
          SET status = 'cancelled', started_at = COALESCE(started_at, NOW()),
            lease_owner = NULL, lease_expires_at = NULL
-         WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'processing')`,
-        [analysisId, userId],
+         WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'processing')
+           AND lease_owner = $3::uuid`,
+        [analysisId, userId, this.runtimeId],
       );
     });
   }
@@ -100,8 +102,24 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
       const result = await this.pool.query(
         `UPDATE analyses
          SET status = 'failed', error_code = $3, lease_owner = NULL, lease_expires_at = NULL
-         WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
-        [analysisId, userId, errorCode],
+         WHERE id = $1 AND user_id = $2 AND status = 'processing' AND lease_owner = $4::uuid`,
+        [analysisId, userId, errorCode, this.runtimeId],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async saveCheckpoint(
+    analysisId: string,
+    userId: string,
+    checkpoint: AnalysisSectionCheckpoint,
+  ): Promise<boolean> {
+    return withDatabaseError('analysis_checkpoint_save', async () => {
+      const result = await this.pool.query(
+        `UPDATE analyses
+         SET section_checkpoint = $3::jsonb
+         WHERE id = $1 AND user_id = $2 AND status = 'processing' AND lease_owner = $4::uuid`,
+        [analysisId, userId, JSON.stringify(checkpoint), this.runtimeId],
       );
       return result.rowCount === 1;
     });
@@ -117,7 +135,7 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
       this.pool,
       async (client) => {
         if (signal?.aborted) throw signal.reason;
-        const result = await updateCompleted(client, analysisId, userId, report);
+        const result = await updateCompleted(client, analysisId, userId, report, this.runtimeId);
         if (signal?.aborted) throw signal.reason;
         return result.rowCount === 1 ? completedAtFrom(result.rows[0]) : null;
       },

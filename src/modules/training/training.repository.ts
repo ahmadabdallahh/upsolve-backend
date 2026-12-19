@@ -4,6 +4,7 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { toIsoString } from '../analysis/analysis.mapper';
 import type {
   CreateTrainingPlanInput,
+  CreateTrainingPlanOptions,
   SyncedTrainingItem,
   TrainingHistoryEntry,
   TrainingPlan,
@@ -110,11 +111,51 @@ export class PostgresTrainingRepository implements TrainingRepository {
     return withDatabaseError('training_plan_find_active', () => selectActivePlan(this.pool, userId));
   }
 
-  createActivePlan(input: CreateTrainingPlanInput): Promise<TrainingPlan> {
+  createActivePlan(
+    input: CreateTrainingPlanInput,
+    options: CreateTrainingPlanOptions = {},
+  ): Promise<TrainingPlan> {
     return withDatabaseError('training_plan_create', () => inTransaction(
       this.pool,
       async (client) => {
         await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [input.userId]);
+        if (options.onlyIfNewer && input.analysisId) {
+          const recency = await client.query<{
+            id: string;
+            analysis_id: string | null;
+            skip: boolean;
+          }>(
+            `SELECT tp.id, tp.analysis_id,
+               (tp.analysis_id = $2::uuid OR (
+                 active_a.completed_at IS NOT NULL
+                 AND incoming_a.completed_at IS NOT NULL
+                 AND active_a.completed_at >= incoming_a.completed_at
+               )) AS skip
+             FROM training_plans tp
+             LEFT JOIN analyses active_a ON active_a.id = tp.analysis_id
+             JOIN analyses incoming_a ON incoming_a.id = $2::uuid
+             WHERE tp.user_id = $1 AND tp.status = 'active'
+             FOR UPDATE OF tp`,
+            [input.userId, input.analysisId],
+          );
+          if (recency.rows[0]?.skip) {
+            const current = await selectActivePlan(client, input.userId);
+            if (current) return current;
+          }
+        }
+        const previousItems = await client.query<{
+          problem_identity: string;
+          status: 'done' | 'skipped';
+          completed_at: Date | string | null;
+          skipped_at: Date | string | null;
+        }>(
+          `SELECT tpi.problem_identity, tpi.status, tpi.completed_at, tpi.skipped_at
+           FROM training_plan_items tpi
+           JOIN training_plans tp ON tp.id = tpi.plan_id
+           WHERE tp.user_id = $1 AND tp.status = 'active' AND tpi.status IN ('done', 'skipped')`,
+          [input.userId],
+        );
+        const carried = new Map(previousItems.rows.map((row) => [row.problem_identity, row]));
         await client.query(
           `UPDATE training_plans
            SET status = 'archived', archived_at = NOW()
@@ -137,10 +178,12 @@ export class PostgresTrainingRepository implements TrainingRepository {
         if (!planRow) throw new Error('training_plan_insert_returned_no_row');
         const items: TrainingPlanItem[] = [];
         for (const [position, item] of input.items.entries()) {
+          const previous = carried.get(item.problemIdentity);
           const insertedItem = await client.query<ItemRow>(
             `INSERT INTO training_plan_items
-              (plan_id, position, problem_identity, contest_id, problem_index, title, rating, tags, reason)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+              (plan_id, position, problem_identity, contest_id, problem_index, title, rating, tags, reason,
+               status, completed_at, skipped_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              RETURNING ${ITEM_COLUMNS}`,
             [
               planRow.id,
@@ -152,6 +195,9 @@ export class PostgresTrainingRepository implements TrainingRepository {
               item.rating,
               item.tags,
               item.reason,
+              previous?.status ?? 'pending',
+              previous?.completed_at ?? null,
+              previous?.skipped_at ?? null,
             ],
           );
           if (insertedItem.rows[0]) items.push(toPlanItem(insertedItem.rows[0]));
@@ -287,7 +333,11 @@ export class PostgresTrainingRepository implements TrainingRepository {
     });
   }
 
-  findCompletedAnalysis(userId: string, analysisId?: string): Promise<TrainingSourceAnalysis | null> {
+  findCompletedAnalysis(
+    userId: string,
+    analysisId?: string,
+    handle?: string,
+  ): Promise<TrainingSourceAnalysis | null> {
     return withDatabaseError('training_plan_source_analysis', async () => {
       const result = await this.pool.query<{
         id: string;
@@ -299,9 +349,10 @@ export class PostgresTrainingRepository implements TrainingRepository {
          WHERE user_id = $1
            AND status = 'completed'
            AND ($2::uuid IS NULL OR id = $2::uuid)
+           AND ($3::text IS NULL OR lower(codeforces_username) = lower($3::text))
          ORDER BY completed_at DESC NULLS LAST, created_at DESC, id DESC
          LIMIT 1`,
-        [userId, analysisId ?? null],
+        [userId, analysisId ?? null, handle ?? null],
       );
       const row = result.rows[0];
       if (!row) return null;
@@ -310,6 +361,16 @@ export class PostgresTrainingRepository implements TrainingRepository {
         codeforcesUsername: row.codeforces_username,
         fullContent: row.full_content,
       };
+    });
+  }
+
+  findSavedHandle(userId: string): Promise<string | null> {
+    return withDatabaseError('training_plan_saved_handle', async () => {
+      const result = await this.pool.query<{ codeforces_handle: string | null }>(
+        'SELECT codeforces_handle FROM users WHERE id = $1',
+        [userId],
+      );
+      return result.rows[0]?.codeforces_handle ?? null;
     });
   }
 }

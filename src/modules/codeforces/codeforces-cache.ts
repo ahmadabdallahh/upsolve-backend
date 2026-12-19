@@ -1,4 +1,4 @@
-import type { CodeforcesClient } from './codeforces.client';
+import type { CodeforcesClient, CodeforcesStatusOptions } from './codeforces.client';
 import { BoundedTtlCache } from './bounded-ttl-cache';
 import type {
   NormalizedProfile,
@@ -93,11 +93,15 @@ export class CachedCodeforcesClient implements CodeforcesClient {
     ).then((changes) => [...changes]);
   }
 
-  getUserStatus(handle: string, signal: AbortSignal): Promise<NormalizedSubmission[]> {
+  getUserStatus(
+    handle: string,
+    signal: AbortSignal,
+    options?: CodeforcesStatusOptions,
+  ): Promise<NormalizedSubmission[]> {
     return this.run(
       this.statusCache,
       handle,
-      (loadSignal) => this.inner.getUserStatus(handle.trim(), loadSignal),
+      (loadSignal) => this.inner.getUserStatus(handle.trim(), loadSignal, options),
       signal,
     ).then((submissions) => [...submissions]);
   }

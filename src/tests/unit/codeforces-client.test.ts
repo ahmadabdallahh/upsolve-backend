@@ -113,6 +113,26 @@ describe('CodeforcesHttpClient', () => {
     expect((requests - 1) * 2_000).toBeLessThan(CONTEST_LOAD_TIMEOUT_MS);
   });
 
+  it('caps submission pages for bounded contest loads', async () => {
+    const page = Array.from({ length: 5_000 }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const from = Number(url.searchParams.get('from'));
+        const count = Number(url.searchParams.get('count'));
+        return okEnvelope(page.slice(0, count).map((item, index) => ({
+          ...item,
+          id: from - 1 + index + 1,
+        })));
+      });
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    const result = await client.getUserStatus('tourist', new AbortController().signal, { maxPages: 2 });
+
+    expect(result).toHaveLength(10_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('stops paginating on a short page', async () => {
     const items = Array.from({ length: 3 }, (_, index) => submission(index + 1));
     const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()

@@ -1,5 +1,6 @@
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import type { AnalysisSelection } from './analysis.selection';
+import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 
 export type AnalysisStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
 
@@ -14,6 +15,7 @@ export interface AnalysisRecord {
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+  sectionCheckpoint?: AnalysisSectionCheckpoint | null;
 }
 
 export interface AnalysisListFilters {
@@ -64,6 +66,7 @@ export interface AnalysisRepository {
   markFailed(analysisId: string, userId: string, errorCode: string): Promise<boolean>;
   renewLease?(analysisId: string, userId: string): Promise<boolean>;
   complete(analysisId: string, userId: string, report: AnalysisReportV1, signal?: AbortSignal): Promise<string | null>;
+  saveCheckpoint?(analysisId: string, userId: string, checkpoint: AnalysisSectionCheckpoint): Promise<boolean>;
   listOwned(
     userId: string,
     limit: number,

@@ -17,6 +17,7 @@ import { applyAnalysisSelection } from './analysis.selection';
 import type { ProblemRecommender, RecommendProblemsInput } from '../recommendations/problem-recommender';
 import type { RecommendedProblem } from '../recommendations/recommendation.selector';
 import { logger } from '../../utils/logger';
+import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 
 const BASE_MESSAGES = {
   fetching: 'Fetching Codeforces activity',
@@ -25,13 +26,19 @@ const BASE_MESSAGES = {
   validating: 'Validating the complete report',
 };
 
+export interface AnalysisPipelineRunOptions {
+  checkpoint?: AnalysisSectionCheckpoint;
+  onCheckpoint?: (checkpoint: AnalysisSectionCheckpoint) => Promise<void> | void;
+}
+
 export interface AnalysisPipelinePort {
   run(
     record: AnalysisRecord,
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
-    onSection: (section: AnalysisSectionName | undefined) => void,
+    onSection: (section: AnalysisSectionName | undefined) => void | Promise<void>,
     interpreters?: AiInterpreterRun,
+    options?: AnalysisPipelineRunOptions,
   ): Promise<AnalysisReportV1>;
 }
 
@@ -52,12 +59,21 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     record: AnalysisRecord,
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
-    onSection: (section: AnalysisSectionName | undefined) => void,
+    onSection: (section: AnalysisSectionName | undefined) => void | Promise<void>,
     interpreters?: AiInterpreterRun,
+    options?: AnalysisPipelineRunOptions,
   ) {
     const calculated = await this.calculate(record.codeforcesUsername, record.selection, signal, events);
+    signal.throwIfAborted();
     const recommendations = calculated.recommendations;
-    const ai = await this.sections.run(calculated.deterministic, signal, events, onSection, interpreters);
+    const ai = await this.sections.run(
+      calculated.deterministic,
+      signal,
+      events,
+      onSection,
+      interpreters,
+      options ? { initial: options.checkpoint, onCheckpoint: options.onCheckpoint } : undefined,
+    );
     const recommendedProblems = await recommendations;
     events.progress({ stage: 'validating_report', progress: 92, message: BASE_MESSAGES.validating });
     const report = analysisReportV1Schema.parse(

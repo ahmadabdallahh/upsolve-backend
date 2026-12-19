@@ -5,7 +5,7 @@ import { toAnalysisRecord, toIsoString } from './analysis.mapper';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 
 export const ANALYSIS_RECORD_COLUMNS = `id, user_id, codeforces_username, selection, status, full_content,
-  error_code, started_at, completed_at, created_at`;
+  error_code, started_at, completed_at, created_at, section_checkpoint`;
 export const RECORD_COLUMNS = ANALYSIS_RECORD_COLUMNS;
 export const DEFAULT_ANALYSIS_LEASE_MS = 5 * 60_000;
 
@@ -51,14 +51,16 @@ export async function updateCompleted(
   analysisId: string,
   userId: string,
   report: AnalysisReportV1,
+  owner?: string,
 ) {
   return client.query<{ completed_at: Date | string }>(
     `UPDATE analyses
      SET status = 'completed', full_content = $3::jsonb, completed_at = NOW(),
-       lease_owner = NULL, lease_expires_at = NULL
+       lease_owner = NULL, lease_expires_at = NULL, section_checkpoint = NULL
      WHERE id = $1 AND user_id = $2 AND status = 'processing'
+       AND ($4::uuid IS NULL OR lease_owner = $4::uuid)
      RETURNING completed_at`,
-    [analysisId, userId, JSON.stringify(report)],
+    [analysisId, userId, JSON.stringify(report), owner ?? null],
   );
 }
 

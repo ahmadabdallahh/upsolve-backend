@@ -1,5 +1,6 @@
 import type { AnalysisRecord } from './analysis.types';
 import { analysisSelectionSchema } from './analysis.selection';
+import { parseAnalysisCheckpoint } from './analysis.checkpoint';
 
 export interface AnalysisRecordRow {
   id: string;
@@ -12,9 +13,11 @@ export interface AnalysisRecordRow {
   started_at: Date | string | null;
   completed_at: Date | string | null;
   created_at: Date | string;
+  section_checkpoint?: unknown | null;
 }
 
 export function toAnalysisRecord(row: AnalysisRecordRow): AnalysisRecord {
+  const checkpoint = parseAnalysisCheckpoint(row.section_checkpoint);
   return {
     id: row.id,
     userId: row.user_id,
@@ -26,6 +29,7 @@ export function toAnalysisRecord(row: AnalysisRecordRow): AnalysisRecord {
     startedAt: toIsoString(row.started_at),
     completedAt: toIsoString(row.completed_at),
     createdAt: toIsoString(row.created_at),
+    ...(checkpoint ? { sectionCheckpoint: checkpoint } : {}),
   };
 }
 

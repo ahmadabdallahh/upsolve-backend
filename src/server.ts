@@ -31,6 +31,7 @@ import { ExportService } from './modules/users/export.service';
 import { UsersService } from './modules/users/users.service';
 import { createUsersRouter } from './modules/users/users.routes';
 import { CodeforcesHttpClient } from './modules/codeforces/codeforces.client';
+import { IntervalRequestGate } from './modules/codeforces/request-gate';
 import { CachedCodeforcesClient } from './modules/codeforces/codeforces-cache';
 import { DeterministicAnalysisEngine } from './modules/analysis/engine/analysis-engine';
 import { PostgresAnalysisRepository } from './modules/analysis/analysis.repository';
@@ -179,7 +180,10 @@ const analysisShareService = new AnalysisShareService(
   analysisRepository,
   new PostgresAnalysisShareRepository(pool),
 );
-const contestService = new ContestService(codeforcesHttpClient, userRepository);
+const contestCodeforcesClient = new CodeforcesHttpClient({
+  gate: new IntervalRequestGate(2_000, { maxQueueDepth: 16, maxWaitMs: 30_000 }),
+});
+const contestService = new ContestService(contestCodeforcesClient, userRepository);
 const rbacRepository = new PostgresRbacRepository(pool);
 const requireRole = createRequireRole(rbacRepository);
 const roleBootstrapService = new RoleBootstrapService(rbacRepository, env.INITIAL_ADMIN_EMAIL);
@@ -208,6 +212,10 @@ export function createRuntimeApp() {
     trustProxyHops: env.TRUST_PROXY_HOPS,
     sessionMiddleware: createSessionMiddleware(pool, env),
     sessionCookie,
+    metrics: {
+      production: env.NODE_ENV === 'production',
+      token: env.METRICS_TOKEN,
+    },
     readinessCheck: async () => { await pool.query('SELECT 1'); },
     authRouter: createAuthRouter(
       authService,

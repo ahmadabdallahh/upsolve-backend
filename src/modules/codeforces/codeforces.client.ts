@@ -28,10 +28,18 @@ const HANDLE_PATTERN = /^[A-Za-z0-9_-]{3,24}$/;
 const SUBMISSION_PAGE_SIZE = 5_000;
 const MAX_SUBMISSIONS = 250_000;
 
+export interface CodeforcesStatusOptions {
+  maxPages?: number;
+}
+
 export interface CodeforcesClient {
   getUserInfo(handle: string, signal: AbortSignal): Promise<NormalizedProfile>;
   getUserRating(handle: string, signal: AbortSignal): Promise<NormalizedRatingChange[]>;
-  getUserStatus(handle: string, signal: AbortSignal): Promise<NormalizedSubmission[]>;
+  getUserStatus(
+    handle: string,
+    signal: AbortSignal,
+    options?: CodeforcesStatusOptions,
+  ): Promise<NormalizedSubmission[]>;
 }
 
 export class CodeforcesHttpClient implements CodeforcesClient {
@@ -67,17 +75,27 @@ export class CodeforcesHttpClient implements CodeforcesClient {
     return changes.map(normalizeRatingChange);
   }
 
-  async getUserStatus(handle: string, signal: AbortSignal): Promise<NormalizedSubmission[]> {
+  async getUserStatus(
+    handle: string,
+    signal: AbortSignal,
+    options: CodeforcesStatusOptions = {},
+  ): Promise<NormalizedSubmission[]> {
     const normalizedHandle = validateHandle(handle);
     const submissions: NormalizedSubmission[] = [];
+    const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY;
+    let pages = 0;
 
     for (let from = 1; from <= MAX_SUBMISSIONS; from += SUBMISSION_PAGE_SIZE) {
+      if (pages >= maxPages) return submissions;
       if (signal.aborted) throw abortReason(signal);
       const page = await this.fetchSubmissionPage(normalizedHandle, from, SUBMISSION_PAGE_SIZE, signal);
+      pages += 1;
       submissions.push(...page.map(normalizeSubmission));
       if (page.length < SUBMISSION_PAGE_SIZE) return submissions;
+      if (pages >= maxPages) return submissions;
     }
 
+    if (pages >= maxPages) return submissions;
     const extra = await this.fetchSubmissionPage(normalizedHandle, MAX_SUBMISSIONS + 1, 1, signal);
     if (extra.length > 0) throw new CodeforcesError('CODEFORCES_HISTORY_LIMIT_EXCEEDED', 422);
     return submissions;
