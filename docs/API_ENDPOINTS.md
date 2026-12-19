@@ -10,7 +10,7 @@
 - Browser requests use `credentials: "include"` and an `Origin` exactly matching `FRONTEND_URL`. All `POST`, `PUT`, `PATCH`, and `DELETE` requests require `X-CSRF-Token` obtained from `GET /auth/csrf`.
 - Authenticated requests send the `cfai.sid` session cookie. Identity always comes from the session, never a request body.
 - Authenticated sessions have a rolling 24-hour idle expiry and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
-- Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED`/`ANALYSIS_IN_PROGRESS`/`ANALYSIS_STATE_CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. Analysis Intelligence codes: `COMPARE_HANDLE_MISMATCH` (422), `COMPARE_INCOMPATIBLE` (422); `ANALYSIS_SELECTION_EMPTY` is emitted as an SSE `error` event (not a pre-stream HTTP status) and persisted as the failed analysis `error_code`. RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). `Retry-After` is returned and exposed for 429.
+- Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED`/`ANALYSIS_IN_PROGRESS`/`ANALYSIS_STATE_CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. Analysis Intelligence codes: `COMPARE_HANDLE_MISMATCH` (422), `COMPARE_INCOMPATIBLE` (422); `ANALYSIS_SELECTION_EMPTY` is emitted as an SSE `error` event (not a pre-stream HTTP status) and persisted as the failed analysis `error_code`. RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). Training-specific code: `TRAINING_ANALYSIS_REQUIRED` (422 regenerate with no completed analysis). `Retry-After` is returned and exposed for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`; unsupported request charset or content encoding is `415 UNSUPPORTED_MEDIA_TYPE`; other exposed body-parser 4xx errors are mapped to standard envelope codes (`400 BAD_REQUEST`, `403 FORBIDDEN`, `413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, or `BAD_REQUEST` for other 4xx statuses).
 - Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `login` 10/min/IP + normalized account; `two-factor` 10/15 min/IP + normalized account; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP. `/auth/login` and `/auth/reactivate` use `login`; both `/auth/login/two-factor*` routes use `two-factor` (separate from email verification); signup/logout use `auth`. Verification issuance (resend, forgot, email change, two-factor) enforces a 60-second per-user/purpose cooldown in addition to rate limits. When `REDIS_URL` is configured, all limiters use the shared Redis store; connect is bounded to 2 seconds and each Redis command has a 500ms timeout with `rejectInFlight`, errors/timeouts/end events trip a 30-second failure circuit breaker that destroys the client and falls back to in-memory counters, and shutdown closes the Redis client. Without `REDIS_URL`, limiters stay process-local.
 
@@ -651,6 +651,43 @@ All coach routes are read-only GETs with `A + coach` (CSRF not required), return
 | GET | `/api/v1/coach/students/:studentId/analyses/:analysisId/export` | `analysis-read` | `200` raw attachment | Query `format=markdown` (default), `csv`, or `pdf`; attachment `analysis-<analysisId>.md`, `.csv`, or `.pdf` (PDF is paginated text-rendered Markdown; CSV rows `section,label,metric,value`); completed required else `409 ANALYSIS_NOT_COMPLETED`; `404` hidden. |
 
 Coach paths validate UUID params (`422 VALIDATION_ERROR`); failure modes are `401 AUTH_REQUIRED`, `403 FORBIDDEN`, `404 NOT_FOUND`, `409 ANALYSIS_NOT_COMPLETED` (visualizations/export), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR` (or stored-report-invalid code). Contests reuse existing authenticated `GET /api/v1/contests` and `GET /api/v1/contests/:contestId` with optional `handle` (public-to-auth handle override applies to coaches too).
+
+## Training plans
+
+Deterministic weekly training plan for the authenticated user. All routes require an authenticated session; non-GET routes also require `X-CSRF-Token`. Responses use the `{data}` envelope with `TrainingPlanResult = {plan: TrainingPlan | null, stats: {totalItems, doneItems, skippedItems, pendingItems, completionRatio, weeklyStreak}, history: TrainingHistoryEntry[]}`; `TrainingPlan = {id, userId, analysisId, handle, status, weekStart, summary, createdAt, archivedAt, items: TrainingPlanItem[]}`; `TrainingPlanItem = {id, planId, problemIdentity, contestId, problemIndex, title, rating, tags, reason, status, completedAt, skippedAt, createdAt}`; `TrainingHistoryEntry = {id, weekStart, createdAt, archivedAt, totalItems, doneItems}`. Problem links use `https://codeforces.com/contest/{contestId}/problem/{index}`. `weekStart` is the Monday of the plan week in UTC. `completionRatio = doneItems / totalItems` (0 when empty); `weeklyStreak` counts consecutive UTC Monday-week buckets derived from `training_plan_items.completed_at` (`date_trunc('week', completed_at AT TIME ZONE 'UTC')`), each with at least one done item, ending the current week if it has a done item otherwise the prior week.
+
+Selector: deterministic; uses the latest completed analysis + shared Codeforces problemset (24h bounded `ProblemsetCache` shared with the report recommender) + cached submissions (15-minute cache); unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items. Auto-create/replace happens fire-and-forget after analysis completion (does not hold the SSE stream open after `complete`; Vercel server wrapper uses `waitUntil` so generation continues); a failure logs `analysis.training_plan_failed` and does not fail the analysis. The auto hook uses cached submissions. Previous active plan is archived and history retained. Plan summary reuses the analysis report's AI recommendation interpretations (no new AI call) with deterministic fallback focus text. Manual regenerate refetches Codeforces submissions once via raw `CodeforcesHttpClient` (bypasses the 15-minute cache) while problemset still uses the shared 24h bounded cache; generation has a 120-second outer timeout and timeout/abort maps to `504 CODEFORCES_TIMEOUT`. `GET /training/plan` remains cached. No cron/background worker; Milestone 3 (not yet implemented) will add auto-detect sync.
+
+### `GET /api/v1/training/plan`
+
+Returns the active plan or `null`, computed stats, and archived history. Authentication required. Rate category: `analysis-read`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`.
+**Request body:** none.
+**Success:** `200 OK`.
+```json
+{"data":{"plan":{"id":"9f0e2a1b-3c4d-4e5f-8a9b-0c1d2e3f4a5b","userId":"62f7c315-7fd0-4b13-8ab0-fcc04fe2c9b0","analysisId":"c4721c7d-5b90-4743-8db9-7ab3dfd95754","handle":"tourist","status":"active","weekStart":"2026-01-05","summary":"Focus on weak tags within your current rating band.","createdAt":"2026-01-05T10:15:00.000Z","archivedAt":null,"items":[{"id":"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d","planId":"9f0e2a1b-3c4d-4e5f-8a9b-0c1d2e3f4a5b","problemIdentity":"1900:A","contestId":1900,"problemIndex":"A","title":"DP practice","rating":1400,"tags":["dp"],"reason":"Targets weak tag dp in your rating band.","status":"pending","completedAt":null,"skippedAt":null,"createdAt":"2026-01-05T10:15:00.000Z"}]},"stats":{"totalItems":6,"doneItems":0,"skippedItems":0,"pendingItems":6,"completionRatio":0,"weeklyStreak":0},"history":[]}}
+```
+**Errors:** `401 AUTH_REQUIRED`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
+
+### `POST /api/v1/training/plan/regenerate`
+
+Archives the active plan and generates a new one from the latest completed analysis (auto hook after analysis completion is fire-and-forget, uses cached submissions, and Vercel uses `waitUntil`; regenerate is the explicit refresh and refetches submissions once via raw `CodeforcesHttpClient`, bypassing the 15-minute cache, while reusing the shared 24h bounded problemset cache). Authentication required. Rate category: `analysis-write`.
+
+**Headers:** `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Request body:** none.
+**Success:** `200 OK` with the same `TrainingPlanResult` envelope.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 CODEFORCES_PROFILE_NOT_FOUND`, `422 VALIDATION_ERROR` or `TRAINING_ANALYSIS_REQUIRED` (no completed analysis) or `CODEFORCES_INVALID_HANDLE` or `CODEFORCES_HISTORY_LIMIT_EXCEEDED`, `429 RATE_LIMITED`, `500 STORED_REPORT_INVALID`/`DATABASE_ERROR`/`INTERNAL_ERROR`, `502 CODEFORCES_UNAVAILABLE`/`CODEFORCES_HTTP_ERROR`/`CODEFORCES_INVALID_RESPONSE`/`CODEFORCES_RESPONSE_TOO_LARGE`/`CONFLICTING_SUBMISSION_ID`, `503 CODEFORCES_BUSY`, `504 CODEFORCES_TIMEOUT` (120-second generation timeout or abort).
+
+### `PATCH /api/v1/training/items/:itemId`
+
+Marks an item in the user's active plan as `done` or `skipped`. Takes a per-user row lock for consistency with regenerate. Authentication required. Rate category: `analysis-write`.
+
+**Headers:** `Content-Type: application/json`, `Accept: application/json`, `Cookie: cfai.sid=...`, `X-CSRF-Token`.
+**Path schema:** `itemId` UUID.
+**Body schema:** strict `{status: "done" | "skipped"}`; extra keys rejected.
+**Success:** `200 OK` with the updated `TrainingPlanResult` envelope.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `404 NOT_FOUND` (item not in the user's active plan; hidden for other users/archived plans), `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 
 ## Operations
 

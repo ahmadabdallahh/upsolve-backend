@@ -1,0 +1,639 @@
+import { AnalysisService } from '../../modules/analysis/analysis.service';
+import type { AnalysisPipelinePort } from '../../modules/analysis/analysis.pipeline';
+import type { AnalysisRecord, AnalysisRepository } from '../../modules/analysis/analysis.types';
+import { analysisReportV1Schema } from '../../modules/analysis/engine/schemas/analysis-report.schema';
+import type { AnalysisReportV1 } from '../../modules/analysis/engine/schemas/analysis-report.schema';
+import type { CodeforcesClient } from '../../modules/codeforces/codeforces.client';
+import type { NormalizedProblem, NormalizedSubmission } from '../../modules/codeforces/normalizer';
+import { ProblemsetCache } from '../../modules/recommendations/problemset-cache';
+import {
+  TrainingService,
+  buildTrainingSummary,
+  computeTrainingStats,
+  weekStartUtc,
+} from '../../modules/training/training.service';
+import type {
+  TrainingPlan,
+  TrainingPlanItem,
+  TrainingRepository,
+  TrainingSourceAnalysis,
+} from '../../modules/training/training.types';
+import { logger } from '../../utils/logger';
+import { mailDeliveryStub } from '../helpers/fakes';
+
+const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+const analysisId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+const now = new Date('2026-01-07T12:00:00.000Z');
+
+function makeBaseReport(): AnalysisReportV1 {
+  return analysisReportV1Schema.parse({
+    schemaVersion: '1.0.0',
+    metadata: {
+      analysisId,
+      generatedAt: '2026-01-03T10:16:00.000Z',
+      analysisWindow: { startAt: null, endAt: null },
+      source: {
+        provider: 'codeforces',
+        handle: 'tourist',
+        submissionsFetched: 0,
+        ratingChangesFetched: 0,
+      },
+      metricVersion: '1.0.0',
+      ai: { provider: 'google-genai', model: 'gemini-test', promptVersion: '1.1.0' },
+    },
+    analysisWindow: { startAt: null, endAt: null },
+    profile: {
+      handle: 'tourist',
+      rank: null,
+      maxRank: null,
+      rating: 1500,
+      maxRating: 1600,
+      contribution: null,
+      friendOfCount: null,
+      registrationTimeSeconds: null,
+    },
+    activityMetrics: {
+      submissionCount: 0,
+      acceptedSubmissionCount: 0,
+      failedSubmissionCount: 0,
+      unjudgedSubmissionCount: 0,
+      nonAcceptedSubmissionCount: 0,
+      uniqueProblemsAttempted: 0,
+      uniqueProblemsSolved: 0,
+      activeDays: 0,
+      observedDays: 0,
+      submissionAcceptanceRate: null,
+      uniqueProblemSolveRate: null,
+    },
+    performanceMetrics: {
+      averageAcceptedAttemptsPerSolvedProblem: null,
+      medianAcceptedAttemptsPerSolvedProblem: null,
+      averageSolveDurationSeconds: null,
+      contestCount: 0,
+    },
+    topicStatistics: [],
+    difficultyStatistics: [],
+    consistencyMetrics: {
+      activeDays: 0,
+      observedDays: 0,
+      longestActiveStreakDays: 0,
+      activeDayRatio: null,
+      averageSubmissionsPerActiveDay: null,
+      medianDaysBetweenActiveDays: null,
+    },
+    languageStatistics: [],
+    ratingProgression: [],
+    strengths: [],
+    weaknesses: [],
+    interpretations: {
+      performance: { summary: 'Performance summary.', observations: [] },
+      topics: { summary: 'Topics summary.', insights: [] },
+      difficulty: { summary: 'Difficulty summary.', insights: [] },
+      consistency: { summary: 'Consistency summary.', observations: [] },
+      recommendations: { items: [] },
+    },
+  });
+}
+
+function makeRecommendationReport(): AnalysisReportV1 {
+  return analysisReportV1Schema.parse({
+    ...makeBaseReport(),
+    activityMetrics: {
+      submissionCount: 10,
+      acceptedSubmissionCount: 5,
+      failedSubmissionCount: 5,
+      unjudgedSubmissionCount: 0,
+      nonAcceptedSubmissionCount: 5,
+      uniqueProblemsAttempted: 10,
+      uniqueProblemsSolved: 5,
+      activeDays: 2,
+      observedDays: 10,
+      submissionAcceptanceRate: 0.5,
+      uniqueProblemSolveRate: 0.5,
+    },
+    consistencyMetrics: {
+      activeDays: 2,
+      observedDays: 10,
+      longestActiveStreakDays: 1,
+      activeDayRatio: 0.2,
+      averageSubmissionsPerActiveDay: 5,
+      medianDaysBetweenActiveDays: 1,
+    },
+    topicStatistics: [{
+      tag: 'dp',
+      submissionCount: 10,
+      acceptedSubmissionCount: 5,
+      uniqueProblemsAttempted: 10,
+      uniqueProblemsSolved: 5,
+      solveRate: 0.5,
+    }],
+    weaknesses: [{
+      tag: 'dp',
+      classification: 'growth_area',
+      evidence: {
+        attemptedProblems: 10,
+        topicSolveRate: 0.5,
+        overallSolveRate: 1,
+        differenceFromOverall: -0.5,
+      },
+    }],
+    interpretations: {
+      performance: {
+        summary: 'Performance summary.',
+        observations: [{ metricPath: 'activityMetrics.submissionCount', observation: 'Ten submissions.' }],
+      },
+      topics: {
+        summary: 'Topics summary.',
+        insights: [{ tag: 'dp', classification: 'growth_area', explanation: 'DP is weak.' }],
+      },
+      difficulty: { summary: 'Difficulty summary.', insights: [] },
+      consistency: {
+        summary: 'Consistency summary.',
+        observations: [{ metricPath: 'consistencyMetrics.observedDays', observation: 'Ten days.' }],
+      },
+      recommendations: {
+        items: [
+          {
+            title: 'Low item',
+            action: 'Low action.',
+            rationale: 'Low rationale.',
+            priority: 'low',
+            evidenceMetricPaths: ['activityMetrics.submissionCount'],
+          },
+          {
+            title: 'High one',
+            action: 'High action.',
+            rationale: 'High rationale.',
+            priority: 'high',
+            evidenceMetricPaths: ['topicStatistics[dp].solveRate'],
+          },
+          {
+            title: 'High two',
+            action: 'High action two.',
+            rationale: 'High rationale two.',
+            priority: 'high',
+            evidenceMetricPaths: ['topicStatistics[dp].solveRate'],
+          },
+          {
+            title: 'Medium item',
+            action: 'Medium action.',
+            rationale: 'Medium rationale.',
+            priority: 'medium',
+            evidenceMetricPaths: ['topicStatistics[dp].solveRate'],
+          },
+        ],
+      },
+    },
+  });
+}
+
+function makeItem(overrides: Partial<TrainingPlanItem>): TrainingPlanItem {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    planId: '22222222-2222-4222-8222-222222222222',
+    problemIdentity: '2000:A',
+    contestId: 2000,
+    problemIndex: 'A',
+    title: 'Problem',
+    rating: 1500,
+    tags: ['dp'],
+    reason: 'Reason.',
+    status: 'pending',
+    completedAt: null,
+    skippedAt: null,
+    createdAt: '2026-01-05T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function makePlan(items: TrainingPlanItem[] = []): TrainingPlan {
+  return {
+    id: '22222222-2222-4222-8222-222222222222',
+    userId,
+    analysisId,
+    handle: 'tourist',
+    status: 'active',
+    weekStart: '2026-01-05',
+    summary: 'Weekly training plan.',
+    createdAt: '2026-01-05T00:00:00.000Z',
+    archivedAt: null,
+    items,
+  };
+}
+
+type MockTrainingRepository = {
+  [K in keyof TrainingRepository]: jest.Mock;
+};
+
+function makeRepository(
+  overrides: Partial<MockTrainingRepository> = {},
+): MockTrainingRepository {
+  return {
+    findActivePlan: jest.fn().mockResolvedValue(null),
+    createActivePlan: jest.fn().mockResolvedValue(makePlan()),
+    updateItemStatus: jest.fn().mockResolvedValue(null),
+    listHistory: jest.fn().mockResolvedValue([]),
+    listCompletedWeeks: jest.fn().mockResolvedValue([]),
+    findCompletedAnalysis: jest.fn().mockResolvedValue(null),
+    ...overrides,
+  };
+}
+
+const catalog: NormalizedProblem[] = [
+  {
+    contestId: 1900,
+    index: 'A',
+    identity: '1900:A',
+    title: 'Solved Problem',
+    rating: 1500,
+    tags: ['math'],
+    solvedCount: 100,
+  },
+  {
+    contestId: 2000,
+    index: 'A',
+    identity: '2000:A',
+    title: 'Unsolved Problem',
+    rating: 1500,
+    tags: ['dp'],
+    solvedCount: 90,
+  },
+];
+
+const solvedSubmission: NormalizedSubmission = {
+  id: 1,
+  creationTimeSeconds: 1_700_000_000,
+  contestId: 1900,
+  problemIndex: 'A',
+  problemIdentity: '1900:A',
+  rating: 1500,
+  tags: ['math'],
+  verdict: 'accepted',
+  language: 'GNU C++20',
+  participantType: 'CONTESTANT',
+};
+
+function makeService(
+  repository: MockTrainingRepository,
+  options: {
+    submissions?: NormalizedSubmission[];
+    problems?: NormalizedProblem[];
+  } = {},
+) {
+  const getUserStatus = jest.fn().mockResolvedValue(options.submissions ?? []);
+  const loader = jest.fn().mockResolvedValue(options.problems ?? catalog);
+  const service = new TrainingService(
+    repository,
+    { getUserStatus },
+    new ProblemsetCache(),
+    loader,
+    () => now,
+  );
+  return { service, getUserStatus, loader };
+}
+
+function sourceAnalysis(report: AnalysisReportV1, handle = 'tourist'): TrainingSourceAnalysis {
+  return { id: analysisId, codeforcesUsername: handle, fullContent: report };
+}
+
+describe('TrainingService', () => {
+  it('returns null plan with zero stats and history when no active plan exists', async () => {
+    const history = [{
+      id: 'plan-1',
+      weekStart: '2025-12-29',
+      createdAt: '2025-12-29T00:00:00.000Z',
+      archivedAt: '2026-01-05T00:00:00.000Z',
+      totalItems: 5,
+      doneItems: 3,
+    }];
+    const repository = makeRepository({
+      listHistory: jest.fn().mockResolvedValue(history),
+    });
+    const { service } = makeService(repository);
+
+    const result = await service.getPlan(userId);
+
+    expect(result).toEqual({
+      plan: null,
+      stats: {
+        totalItems: 0,
+        doneItems: 0,
+        skippedItems: 0,
+        pendingItems: 0,
+        completionRatio: 0,
+        weeklyStreak: 0,
+      },
+      history,
+    });
+    expect(repository.listHistory).toHaveBeenCalledWith(userId, 12);
+  });
+
+  it('rejects regenerate with 422 when no completed analysis exists', async () => {
+    const repository = makeRepository();
+    const { service } = makeService(repository);
+
+    await expect(service.regenerate(userId)).rejects.toMatchObject({
+      status: 422,
+      code: 'TRAINING_ANALYSIS_REQUIRED',
+    });
+    expect(repository.createActivePlan).not.toHaveBeenCalled();
+  });
+
+  it('regenerates from the latest completed analysis and excludes solved problems', async () => {
+    const plan = makePlan();
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(
+        sourceAnalysis(makeBaseReport(), 'planned_handle'),
+      ),
+      createActivePlan: jest.fn().mockResolvedValue(plan),
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+    });
+    const { service, getUserStatus } = makeService(repository, {
+      submissions: [solvedSubmission],
+    });
+
+    const result = await service.regenerate(userId);
+
+    expect(getUserStatus).toHaveBeenCalledWith('tourist', expect.any(AbortSignal));
+    expect(repository.createActivePlan).toHaveBeenCalledWith({
+      userId,
+      analysisId,
+      handle: 'planned_handle',
+      weekStart: '2026-01-05',
+      summary: 'Weekly training plan.',
+      items: [{
+        problemIdentity: '2000:A',
+        contestId: 2000,
+        problemIndex: 'A',
+        title: 'Unsolved Problem',
+        rating: 1500,
+        tags: ['dp'],
+        reason: expect.any(String),
+      }],
+    });
+    expect(result.plan).toEqual(plan);
+  });
+
+  it('generates for a specific analysis and throws NotFoundError when it is missing', async () => {
+    const repository = makeRepository();
+    const { service } = makeService(repository);
+
+    await expect(service.generateForAnalysis(userId, analysisId)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(repository.findCompletedAnalysis).toHaveBeenCalledWith(userId, analysisId);
+
+    repository.findCompletedAnalysis.mockResolvedValue(sourceAnalysis(makeBaseReport()));
+    await service.generateForAnalysis(userId, analysisId);
+    expect(repository.createActivePlan).toHaveBeenCalledWith(expect.objectContaining({
+      userId,
+      analysisId,
+      handle: 'tourist',
+    }));
+  });
+
+  it('updates item status and returns refreshed plan; missing item throws 404', async () => {
+    const repository = makeRepository();
+    const { service } = makeService(repository);
+
+    await expect(service.updateItem(userId, 'item-1', 'done')).rejects.toMatchObject({ status: 404 });
+
+    const updated = makePlan([
+      makeItem({ status: 'done', completedAt: '2026-01-06T00:00:00.000Z' }),
+      makeItem({ id: '33333333-3333-4333-8333-333333333333', status: 'pending' }),
+    ]);
+    repository.updateItemStatus.mockResolvedValue(updated);
+    repository.findActivePlan.mockResolvedValue(updated);
+
+    const result = await service.updateItem(userId, 'item-1', 'done');
+
+    expect(repository.updateItemStatus).toHaveBeenCalledWith(userId, 'item-1', 'done');
+    expect(result.plan).toEqual(updated);
+    expect(result.stats).toMatchObject({
+      totalItems: 2,
+      doneItems: 1,
+      pendingItems: 1,
+      completionRatio: 0.5,
+    });
+  });
+
+  it('computes weekly start, counts, ratio and weekly streak across gaps', () => {
+    expect(weekStartUtc(new Date('2026-01-05T00:00:00.000Z'))).toBe('2026-01-05');
+    expect(weekStartUtc(new Date('2026-01-11T23:59:59.000Z'))).toBe('2026-01-05');
+
+    const plan = makePlan([
+      makeItem({ status: 'done' }),
+      makeItem({ id: '2', status: 'done' }),
+      makeItem({ id: '3', status: 'skipped' }),
+      makeItem({ id: '4', status: 'pending' }),
+    ]);
+
+    expect(computeTrainingStats(plan, ['2026-01-05', '2025-12-29'], now)).toEqual({
+      totalItems: 4,
+      doneItems: 2,
+      skippedItems: 1,
+      pendingItems: 1,
+      completionRatio: 0.5,
+      weeklyStreak: 2,
+    });
+
+    // In-progress current week with no done items keeps the prior streak alive.
+    expect(computeTrainingStats(null, ['2025-12-29', '2025-12-22'], now).weeklyStreak).toBe(2);
+    // A gap on the previous week ends the streak when current week is also empty.
+    expect(computeTrainingStats(null, ['2025-12-22'], now).weeklyStreak).toBe(0);
+    // Current week done alone starts a streak of one.
+    expect(computeTrainingStats(null, ['2026-01-05'], now).weeklyStreak).toBe(1);
+    // Gap between current week and older week.
+    expect(computeTrainingStats(null, ['2026-01-05', '2025-12-22'], now).weeklyStreak).toBe(1);
+  });
+
+  it('builds summary from top AI recommendations and falls back when missing', () => {
+    const report = makeRecommendationReport();
+    expect(buildTrainingSummary(report))
+      .toBe('High one: High rationale. High two: High rationale two.');
+
+    expect(buildTrainingSummary(makeBaseReport())).toBe('Weekly training plan.');
+
+    const weakFallback = {
+      ...makeBaseReport(),
+      weaknesses: [{
+        tag: 'dp',
+        classification: 'growth_area',
+        evidence: {
+          attemptedProblems: 10,
+          topicSolveRate: 0.5,
+          overallSolveRate: 1,
+          differenceFromOverall: -0.5,
+        },
+      }],
+    } as AnalysisReportV1;
+    expect(buildTrainingSummary(weakFallback)).toBe('Weekly focus: dp.');
+  });
+
+  it('uses the refresh client for manual regenerate only', async () => {
+    const plan = makePlan();
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(makeBaseReport())),
+      createActivePlan: jest.fn().mockResolvedValue(plan),
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+    });
+    const cached = jest.fn().mockResolvedValue([]);
+    const refresh = jest.fn().mockResolvedValue([]);
+    const service = new TrainingService(
+      repository,
+      { getUserStatus: cached },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+      { getUserStatus: refresh },
+    );
+
+    await service.regenerate(userId);
+    expect(refresh).toHaveBeenCalledWith('tourist', expect.any(AbortSignal));
+    expect(cached).not.toHaveBeenCalled();
+
+    await service.generateForAnalysis(userId, analysisId);
+    expect(cached).toHaveBeenCalledWith('tourist', expect.any(AbortSignal));
+  });
+
+  it('maps a generation timeout to 504 CODEFORCES_TIMEOUT', async () => {
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(makeBaseReport())),
+    });
+    const timeoutError = new Error('The operation was aborted due to timeout');
+    timeoutError.name = 'TimeoutError';
+    const service = new TrainingService(
+      repository,
+      { getUserStatus: jest.fn().mockRejectedValue(timeoutError) },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+    );
+
+    await expect(service.regenerate(userId)).rejects.toMatchObject({
+      status: 504,
+      code: 'CODEFORCES_TIMEOUT',
+    });
+  });
+});
+
+describe('AnalysisService training plan hook', () => {
+  const record: AnalysisRecord = {
+    id: analysisId,
+    userId,
+    codeforcesUsername: 'tourist',
+    selection: null,
+    status: 'processing',
+    fullContent: null,
+    errorCode: null,
+    startedAt: '2026-01-03T10:15:00.000Z',
+    completedAt: null,
+    createdAt: '2026-01-03T10:15:00.000Z',
+  };
+
+  type MockAnalysisRepository = {
+    [K in keyof AnalysisRepository]: jest.Mock;
+  };
+
+  function makeAnalysisRepository(): MockAnalysisRepository {
+    return {
+      createAndStart: jest.fn(),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn().mockResolvedValue(true),
+      complete: jest.fn().mockResolvedValue('2026-01-03T10:16:00.000Z'),
+      listOwned: jest.fn(),
+      findOwned: jest.fn().mockResolvedValue(null),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn().mockResolvedValue('user@example.com'),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+  }
+
+  function makePipeline(): AnalysisPipelinePort {
+    return { run: jest.fn().mockResolvedValue(makeBaseReport()) };
+  }
+
+  const events = () => ({
+    progress: jest.fn(),
+    section: jest.fn(),
+    complete: jest.fn(),
+    error: jest.fn(),
+  });
+
+  it('calls the generator after completing and swallows generator errors', async () => {
+    const repository = makeAnalysisRepository();
+    const generator = { generateForAnalysis: jest.fn().mockResolvedValue(undefined) };
+    const service = new AnalysisService(
+      repository,
+      makePipeline(),
+      mailDeliveryStub(),
+      undefined,
+      generator,
+    );
+    const order: string[] = [];
+    const completionEvents = {
+      progress: jest.fn(),
+      section: jest.fn(),
+      complete: jest.fn(() => order.push('complete')),
+      error: jest.fn(),
+    };
+    generator.generateForAnalysis.mockImplementation(async () => { order.push('training'); });
+
+    await service.process(record, userId, new AbortController().signal, completionEvents, 'req-1');
+
+    expect(generator.generateForAnalysis).toHaveBeenCalledWith(userId, record.id);
+    expect(order).toEqual(['complete', 'training']);
+  });
+
+  it('does not fail the completed analysis when training generation throws', async () => {
+    const repository = makeAnalysisRepository();
+    const generator = {
+      generateForAnalysis: jest.fn().mockRejectedValue(new Error('codeforces down')),
+    };
+    const service = new AnalysisService(
+      repository,
+      makePipeline(),
+      mailDeliveryStub(),
+      undefined,
+      generator,
+    );
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    const completionEvents = events();
+    let warnCalls: unknown[][] = [];
+
+    try {
+      await service.process(record, userId, new AbortController().signal, completionEvents, 'req-1');
+      warnCalls = warn.mock.calls.map((call) => [...call]);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(completionEvents.complete).toHaveBeenCalledTimes(1);
+    expect(completionEvents.error).not.toHaveBeenCalled();
+    expect(repository.markFailed).not.toHaveBeenCalled();
+    expect(warnCalls).toEqual([['analysis.training_plan_failed', {
+      analysisId: record.id,
+      errorName: 'Error',
+    }]]);
+  });
+
+  it('still completes analyses when no training generator is configured', async () => {
+    const repository = makeAnalysisRepository();
+    const service = new AnalysisService(repository, makePipeline(), mailDeliveryStub());
+    const completionEvents = events();
+
+    await service.process(record, userId, new AbortController().signal, completionEvents, 'req-1');
+
+    expect(completionEvents.complete).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Type-only check that the fake client satisfies the service dependency.
+const _codeforcesTypeCheck: Pick<CodeforcesClient, 'getUserStatus'> = {
+  getUserStatus: jest.fn(),
+};
+void _codeforcesTypeCheck;

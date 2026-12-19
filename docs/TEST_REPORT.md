@@ -17,7 +17,7 @@ Two implementation defects were reproduced and fixed:
 
 The original Jest setup was also unusable: Jest 19 rejected the configured CLI option and did not load the `.cjs` config, so the default command found no tests. Jest and ts-jest were upgraded to compatible versions; Supertest, fast-check, and StrykerJS were added. A property test, a real bcrypt test, a Supertest HTTP-boundary test, and a Stryker configuration are now present.
 
-The latest full suite on this branch passes: **77 suites, 416 tests** via full `npm test`. Type checking and build pass. The initial audit ran in a sandbox that rejected local TCP binds with `EPERM`, so only the unit suite could run then; PostgreSQL is not running and no dedicated test database URL is configured. Stryker, real repository tests, full SSE failure/disconnect tests, and performance tests were not executed. This report does not certify production readiness.
+The latest full suite on this branch passes: **81 suites, 456 tests** via full `npm test`. Type checking and build pass. The initial audit ran in a sandbox that rejected local TCP binds with `EPERM`, so only the unit suite could run then; PostgreSQL is not running and no dedicated test database URL is configured. Stryker, real repository tests, full SSE failure/disconnect tests, and performance tests were not executed. This report does not certify production readiness.
 
 ## Documentation and implementation discrepancies
 
@@ -49,7 +49,7 @@ The latest full suite on this branch passes: **77 suites, 416 tests** via full `
 
 | Command | Result |
 |---|---|
-| `npm test -- --runInBand` | **Pass (latest branch verification): 77 suites, 416 tests**, full unit + HTTP/SSE suite. Includes the bcrypt, timestamp, and property tests. |
+| `npm test -- --runInBand` | **Pass (latest branch verification): 81 suites, 456 tests**, full unit + HTTP/SSE suite. Includes the bcrypt, timestamp, and property tests. |
 | Initial audit `npm test` (pre-Supertest) | **Incomplete:** 17 suites passed and 8 integration suites failed while binding local HTTP servers (`listen EPERM: operation not permitted 0.0.0.0`). Hook/test timeouts and “Server is not running” errors followed those bind failures. The run had 52 passed and 15 failed tests; failures were in the HTTP integration suites. This run preceded the Supertest rewrite of `app.test.ts`. |
 | `npm run typecheck` | **Pass:** `tsc --noEmit`. |
 | `npm run build` | **Pass:** `tsc -p tsconfig.build.json`. |
@@ -124,9 +124,11 @@ Latest local verification:
 
 | Command | Result |
 |---|---|
-| `npm test -- --runInBand` | **Latest branch verification (fix/backend-audit): Pass — 77 suites, 416 tests** from full `npm test`, including HTTP/SSE suites via Supertest. |
+| `npm test -- --runInBand` | **Latest branch verification (feat/training-plan): Pass — 81 suites, 456 tests** from full `npm test`, including HTTP/SSE suites via Supertest and training selector/repository/service tests. |
 | `npm run typecheck` | **Pass (latest verification).** |
 | `npm run build` | **Pass (latest verification).** |
 | `npm run test:mutation` | **Completed:** 44.97% mutation score; 487 mutants killed, 380 survived, 216 had no coverage, and 71 errored. This is a signal for more focused assertions, not a passing mutation-quality gate. |
 
 PostgreSQL-backed repository/migration tests and performance/load tests remain unavailable and unrun. No live Codeforces, Gemini, SMTP, or OAuth provider was contacted. The initial HTTP-bind blocker is resolved for the checked-in suite, but fake repositories still do not validate PostgreSQL ownership, transaction rollback, or concurrency.
+
+**Training plans (Milestone 1) note:** training tests cover the deterministic selector, training repository, and training service. Final verification on `feat/training-plan`: `npm test` **81 suites, 456 tests** pass, `npm run typecheck` pass, `npm run build` pass, and `docs/openapi.json` JSON parse pass. Milestone 3 auto-detect sync is not implemented yet.

@@ -32,6 +32,7 @@ interface AppDependencies {
   contestsRouter?: Router;
   adminRouter?: Router;
   coachRouter?: Router;
+  trainingRouter?: Router;
   initialAdminMiddleware?: RequestHandler;
 }
 
@@ -102,6 +103,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   if (dependencies.contestsRouter) app.use('/api/v1/contests', dependencies.contestsRouter);
+  if (dependencies.trainingRouter) app.use('/api/v1/training', dependencies.trainingRouter);
   if (dependencies.adminRouter) app.use('/api/v1/admin', dependencies.adminRouter);
   if (dependencies.coachRouter) app.use('/api/v1/coach', dependencies.coachRouter);
   app.use(notFoundMiddleware);

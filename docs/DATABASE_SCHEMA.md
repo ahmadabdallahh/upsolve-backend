@@ -14,6 +14,8 @@ users 1 ─── * auth_events
 users 1 ─── * coach_students (as coach and as student; link creator is nullable SET NULL)
 users 1 ─── * admin_audit_events (as actor/target; nullable SET NULL)
 users 1 ─── * two_factor_challenges (login challenge jti; cascade)
+users 1 ─── * training_plans (one active plan per user partial unique index; analyses.analysis_id SET NULL)
+training_plans 1 ─── * training_plan_items (cascade)
 session (independent connect-pg-simple store; user identity is in sess JSON)
 ```
 
@@ -84,6 +86,47 @@ Checks enforce: `completed` has non-null report, start and completion times; non
 
 `full_content` follows the complete strict JSON contract in `ANALYSIS_DATA_CONTRACT.md`. JSONB is used for the versioned report payload, not for core identity, ownership, or lifecycle fields. `selection` stores the normalized scoped-analysis selection and is `NULL` for full-history/legacy rows; retry copies the original selection. Scoped completed reports also include `metadata.selection` inside `full_content`; legacy reports omit it. Migration 015 adds processing lease columns `lease_owner` and `lease_expires_at`; lease state is operational (not part of `AnalysisRecord` projections) and is cleared on terminal transitions. Stale-candidate queries use `status IN ('pending','processing') AND (lease_expires_at IS NULL OR lease_expires_at < NOW())` with `FOR UPDATE SKIP LOCKED`.
 
+### `training_plans`
+
+Created by migration `016_training_plans.sql`.
+
+| Column | PostgreSQL type | Constraints |
+|---|---|---|
+| `id` | `uuid` | Primary key |
+| `user_id` | `uuid` | Not null, FK to `users(id)` with `ON DELETE CASCADE` |
+| `analysis_id` | `uuid` | Nullable, FK to `analyses(id)` with `ON DELETE SET NULL` |
+| `handle` | `varchar(24)` | Not null |
+| `status` | `text` | Not null, check `active` or `archived` |
+| `week_start` | `date` | Not null; Monday of the plan week in UTC |
+| `summary` | `text` | Not null |
+| `created_at` | `timestamptz` | Not null, default `now()` |
+| `archived_at` | `timestamptz` | Nullable |
+
+Indexes: partial unique index enforcing one active plan per user; index on `(user_id, created_at)`. Archiving the previous active plan retains it as history (`status='archived'`, `archived_at` set). Deleting the linked analysis sets `analysis_id` null; deleting the user cascades plans.
+
+### `training_plan_items`
+
+Created by migration `016_training_plans.sql`.
+
+| Column | PostgreSQL type | Constraints |
+|---|---|---|
+| `id` | `uuid` | Primary key |
+| `plan_id` | `uuid` | Not null, FK to `training_plans(id)` with `ON DELETE CASCADE` |
+| `position` | `integer` | Not null |
+| `problem_identity` | `text` | Not null |
+| `contest_id` | `integer` | Not null |
+| `problem_index` | `text` | Not null |
+| `title` | `text` | Not null |
+| `rating` | `integer` | Nullable |
+| `tags` | `text[]` | Not null |
+| `reason` | `text` | Not null |
+| `status` | `text` | Not null, check `pending`, `done`, `skipped` |
+| `completed_at` | `timestamptz` | Nullable |
+| `skipped_at` | `timestamptz` | Nullable |
+| `created_at` | `timestamptz` | Not null, default `now()` |
+
+Constraints/indexes: unique `(plan_id, problem_identity)`; index `(plan_id, status)`. Problem links use `https://codeforces.com/contest/{contest_id}/problem/{problem_index}`.
+
 ### `session`
 
 This table uses the default schema expected by `connect-pg-simple`; table creation is managed by the migration (`createTableIfMissing: false` in runtime configuration).
@@ -146,11 +189,11 @@ Use explicit PostgreSQL transactions for multi-step changes: user + verification
 
 ## Migration order and operation
 
-Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Migration 006 creates `user_ai_credentials` and saves `ai_provider`/`ai_model` on users. Migration 007 adds profile/avatar/deactivation columns, `user_preferences`, `user_sessions`, and `auth_events`. Migration 008 expands the `auth_events.event` check with `password_reset`, `google_linked`, and `google_unlinked`. Migration 009 adds `users.role` with check/index and creates `coach_students` and `admin_audit_events`. Migration 010 normalizes existing `admin_audit_events.created_at` to millisecond precision, changes its default to `date_trunc('milliseconds', now())`, and recreates `admin_audit_events_created_idx` to match the raw `(created_at DESC, id DESC)` cursor query. Migration 011 adds nullable `analyses.selection` (`jsonb`) for scoped analysis selection. Migration 012 adds `users.deactivated_by_admin` (with check that it requires `deactivated_at`) so admin deactivation blocks Google-only auto-reactivation. Migration 013 creates `demo_accounts` and seeds demo rows for `scripts/rbac-demo.ts` (demo credentials live in database, not script source); the insert is guarded with `WHERE NOT EXISTS (SELECT 1 FROM users)` so only fresh/empty databases seed demo rows and existing production databases keep `demo_accounts` empty. Migration 014 adds `users.two_factor_enabled`, extends email verification purposes with `two_factor`/`two_factor_setup`, and extends auth event types with `two_factor_enabled`/`two_factor_disabled`. Migration 015 adds `session_user_id_idx` on `session ((sess->>'userId'))`, `analyses.lease_owner`/`lease_expires_at`, `mail_outbox.claimed_at`, `two_factor_challenges` with its `user_id` index, and `avatar_files(key text PRIMARY KEY, bytes bytea NOT NULL, content_type text NOT NULL, created_at timestamptz DEFAULT now())` for durable avatar bytes. Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. Migrations also run automatically via `vercel.json` `buildCommand` (`npm run build && npm run db:migrate`), non-Vercel server startup, and a lazy once-per-runtime migration in `api/index.ts` (advisory-locked, safe to rerun). The migration loader tries module-relative `migrations` plus cwd `src`/`dist` candidates, skipping empty/missing directories so it works independent of process cwd. Future migrations must be numbered, ordered, and reviewed against these contracts.
+Migration 001 creates local-auth, analysis, and session tables. Migration 002 makes the local password nullable and creates `oauth_accounts`. Migration 003 adds optional analysis `idempotency_key` and its partial unique index. Migration 004 adds profile `codeforces_handle`/`pending_email`, extends verification purpose with `email_change`, adds `retried_from_analysis_id` to analyses, and creates `analysis_shares` and `mail_outbox`. Migration 005 creates `gemini_daily_usage` for durable per-day Gemini request quota tracking. Migration 006 creates `user_ai_credentials` and saves `ai_provider`/`ai_model` on users. Migration 007 adds profile/avatar/deactivation columns, `user_preferences`, `user_sessions`, and `auth_events`. Migration 008 expands the `auth_events.event` check with `password_reset`, `google_linked`, and `google_unlinked`. Migration 009 adds `users.role` with check/index and creates `coach_students` and `admin_audit_events`. Migration 010 normalizes existing `admin_audit_events.created_at` to millisecond precision, changes its default to `date_trunc('milliseconds', now())`, and recreates `admin_audit_events_created_idx` to match the raw `(created_at DESC, id DESC)` cursor query. Migration 011 adds nullable `analyses.selection` (`jsonb`) for scoped analysis selection. Migration 012 adds `users.deactivated_by_admin` (with check that it requires `deactivated_at`) so admin deactivation blocks Google-only auto-reactivation. Migration 013 creates `demo_accounts` and seeds demo rows for `scripts/rbac-demo.ts` (demo credentials live in database, not script source); the insert is guarded with `WHERE NOT EXISTS (SELECT 1 FROM users)` so only fresh/empty databases seed demo rows and existing production databases keep `demo_accounts` empty. Migration 014 adds `users.two_factor_enabled`, extends email verification purposes with `two_factor`/`two_factor_setup`, and extends auth event types with `two_factor_enabled`/`two_factor_disabled`. Migration 015 adds `session_user_id_idx` on `session ((sess->>'userId'))`, `analyses.lease_owner`/`lease_expires_at`, `mail_outbox.claimed_at`, `two_factor_challenges` with its `user_id` index, and `avatar_files(key text PRIMARY KEY, bytes bytea NOT NULL, content_type text NOT NULL, created_at timestamptz DEFAULT now())` for durable avatar bytes. Migration 016 creates `training_plans` and `training_plan_items` (one active plan per user partial unique index; archived plans retained; unique `(plan_id, problem_identity)`). Run `npm run db:seed` after configuring `DATABASE_URL`; it applies pending `NNN_name.sql` files in order in a transaction and records each filename in `schema_migrations`. Migrations also run automatically via `vercel.json` `buildCommand` (`npm run build && npm run db:migrate`), non-Vercel server startup, and a lazy once-per-runtime migration in `api/index.ts` (advisory-locked, safe to rerun). The migration loader tries module-relative `migrations` plus cwd `src`/`dist` candidates, skipping empty/missing directories so it works independent of process cwd. Future migrations must be numbered, ordered, and reviewed against these contracts.
 
 ## Deletion and retention
 
-Deleting a user cascades verification tokens, OAuth links, analyses, shares, `coach_students` links (where the user is either coach or student), `two_factor_challenges`, and cascades/nullifies session-related rows; `admin_audit_events` actor/target refs and `coach_students.created_by` use `ON DELETE SET NULL` so audit history and remaining links survive. `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs at most once per 24h (`cleanupIfDue`) and removes already-expired verification rows and session rows (`expires_at`/`expire` before now), terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days by `COALESCE(completed_at, created_at)`, `gemini_daily_usage` older than 30 days, terminal `mail_outbox` (`sent`/`failed`) older than 30 days by `COALESCE(sent_at, created_at)` in batches of 1,000 (max 10 batches), and `auth_events` older than 90 days in batches of 1,000 (max 10 batches). Cleanup does not delete `admin_audit_events` or `coach_students`.
+Deleting a user cascades verification tokens, OAuth links, analyses, shares, training plans (and their items), `coach_students` links (where the user is either coach or student), `two_factor_challenges`, and cascades/nullifies session-related rows; `admin_audit_events` actor/target refs and `coach_students.created_by` use `ON DELETE SET NULL` so audit history and remaining links survive. `training_plans.analysis_id` uses `ON DELETE SET NULL` so plans survive analysis cleanup. `DELETE /api/v1/users/me` also deletes serialized session rows for the user in the same transaction. Automated cleanup runs at most once per 24h (`cleanupIfDue`) and removes already-expired verification rows and session rows (`expires_at`/`expire` before now), terminal analyses (`completed`, `failed`, `cancelled`) older than 30 days by `COALESCE(completed_at, created_at)`, `gemini_daily_usage` older than 30 days, terminal `mail_outbox` (`sent`/`failed`) older than 30 days by `COALESCE(sent_at, created_at)` in batches of 1,000 (max 10 batches), and `auth_events` older than 90 days in batches of 1,000 (max 10 batches). Cleanup does not delete `admin_audit_events` or `coach_students`.
 
 ### Migration 004 additions
 
@@ -199,3 +242,8 @@ Deleting a user cascades verification tokens, OAuth links, analyses, shares, `co
 ### Migration 013 additions
 
 - `demo_accounts(role text PRIMARY KEY CHECK (role IN ('admin','coach','user')), username varchar(32) UNIQUE, email varchar(254) UNIQUE, password text, created_at timestamptz DEFAULT now())` seeds the local/demo admin, coach, and student credentials used by `scripts/rbac-demo.ts`. The migration's demo INSERT is guarded with `WHERE NOT EXISTS (SELECT 1 FROM users)` so only fresh/empty databases seed demo rows and existing production databases keep `demo_accounts` empty. The script reads all credentials from this table and upserts matching `users` rows with bcrypt hashes; no credentials are hardcoded in the script. Demo/local use only (`NODE_ENV != production`), plaintext password here is demo-only.
+
+### Migration 016 additions
+
+- `training_plans(id uuid PK, user_id uuid FK users ON DELETE CASCADE, analysis_id uuid FK analyses ON DELETE SET NULL, handle varchar(24), status active|archived, week_start date, summary text, created_at, archived_at)` with partial unique index enforcing one active plan per user and index on `(user_id, created_at)`.
+- `training_plan_items(id uuid PK, plan_id uuid FK training_plans ON DELETE CASCADE, position integer, problem_identity, contest_id, problem_index, title, rating nullable, tags text[], reason text, status pending|done|skipped, completed_at, skipped_at, created_at)` with unique `(plan_id, problem_identity)` and index `(plan_id, status)`.

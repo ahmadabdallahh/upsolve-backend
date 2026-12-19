@@ -1,6 +1,7 @@
 import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { AnalysisSectionName } from '../ai/section-schemas';
+import type { TrainingPlanGenerator } from '../training/training.types';
 import type { AiRunSelection } from '../ai/ai-settings.service';
 import type { AiInterpreterResolver } from '../ai/ai-interpreter-factory';
 import type { MailDelivery } from '../mail/mail.types';
@@ -29,6 +30,7 @@ export class AnalysisService {
     private readonly pipeline: AnalysisPipelinePort,
     mailer: MailDelivery,
     private readonly aiResolver?: AiInterpreterResolver,
+    private readonly trainingGenerator?: TrainingPlanGenerator,
   ) {
     this.notifier = new AnalysisNotifier(repository, mailer);
   }
@@ -158,6 +160,14 @@ export class AnalysisService {
     }
     events.complete({ analysisId: record.id, completedAt, reportUrl: `/api/v1/analyses/${record.id}` });
     this.notifier.completed(record.id, userId);
+    if (this.trainingGenerator) {
+      try {
+        const task = this.trainingGenerator.generateForAnalysis(userId, record.id);
+        void task.catch((error: unknown) => logTrainingFailure(record.id, error));
+      } catch (error) {
+        logTrainingFailure(record.id, error);
+      }
+    }
   }
 
   private async handleFailure(
@@ -225,4 +235,11 @@ export class AnalysisService {
       });
     }
   }
+}
+
+function logTrainingFailure(analysisId: string, error: unknown): void {
+  logger.warn('analysis.training_plan_failed', {
+    analysisId,
+    errorName: error instanceof Error ? error.name : 'UnknownError',
+  });
 }

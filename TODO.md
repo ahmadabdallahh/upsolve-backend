@@ -56,6 +56,15 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 - [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 180-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback; `ContestService` uses raw client + own cache while analysis cache is used only by `AnalysisPipeline`
 - [x] No database schema changes (contest analysis recomputed from cached Codeforces data)
 
+## Training plans
+
+- [x] Milestone 1: deterministic weekly training plan selector (unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items; shared bounded problemset cache + 15-minute cached submissions; manual regenerate refetches submissions once via raw client; 120s timeout → `504 CODEFORCES_TIMEOUT`)
+- [x] Migration `016_training_plans.sql`: `training_plans` (`summary text NOT NULL`, one active plan per user partial unique index) and `training_plan_items` (unique plan + problem identity)
+- [x] Authenticated API: `GET /training/plan`, `POST /training/plan/regenerate`, `PATCH /training/items/:itemId` (CSRF on writes, `analysis-read`/`analysis-write` limits, per-user row lock on regenerate/item PATCH); `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis
+- [x] Auto-create/replace active plan fire-and-forget after analysis completion (does not hold SSE open after `complete`; Vercel uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected); previous active plan archived, history retained
+- [x] Plan summary reuses report AI recommendation interpretations with deterministic fallback (no new AI call); `completionRatio` and weekly streak stats (UTC Monday buckets from `training_plan_items.completed_at`, not `plan.week_start`)
+- [ ] Milestone 3 (not implemented yet): auto-detect sync endpoint for plan item completion
+
 ## Sharing and output
 
 - [x] Public read-only share link for completed report
