@@ -1,0 +1,397 @@
+import type { Pool, PoolClient } from 'pg';
+import { PostgresTrainingRepository } from '../../modules/training/training.repository';
+import {
+  trainingItemParamsSchema,
+  updateTrainingItemSchema,
+} from '../../modules/training/training.validation';
+
+const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+const planId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+const analysisId = 'b1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+const itemId = 'c1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+const itemId2 = 'd1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+
+function makeTransactionPool(
+  handler: (sql: string, values?: unknown[]) => unknown,
+): { pool: Pool; calls: Array<{ sql: string; values?: unknown[] }>; client: PoolClient } {
+  const calls: Array<{ sql: string; values?: unknown[] }> = [];
+  const client = {
+    query: jest.fn(async (sql: string, values?: unknown[]) => {
+      calls.push({ sql, values });
+      return handler(sql, values);
+    }),
+    release: jest.fn(),
+  } as unknown as PoolClient;
+  const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+  return { pool, calls, client };
+}
+
+function planRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: planId,
+    user_id: userId,
+    analysis_id: analysisId,
+    handle: 'tourist',
+    status: 'active',
+    week_start: '2026-12-14',
+    summary: 'Focus on DP',
+    created_at: '2026-12-14T08:00:00.000Z',
+    archived_at: null,
+    ...overrides,
+  };
+}
+
+function itemRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: itemId,
+    plan_id: planId,
+    problem_identity: '10-A',
+    contest_id: 10,
+    problem_index: 'A',
+    title: 'First Problem',
+    rating: 1200,
+    tags: ['dp', 'math'],
+    reason: 'Weak topic',
+    status: 'pending',
+    completed_at: null,
+    skipped_at: null,
+    created_at: '2026-12-14T08:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('PostgresTrainingRepository.findActivePlan', () => {
+  it('maps plan and items ordered by position then id', async () => {
+    const queries: Array<{ sql: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        if (sql.startsWith('SELECT id, user_id')) { return { rows: [planRow()] }; }
+        return {
+          rows: [
+            itemRow(),
+            itemRow({
+              id: itemId2,
+              problem_identity: '20-B',
+              contest_id: 20,
+              problem_index: 'B',
+              rating: 1500,
+              status: 'done',
+              completed_at: '2026-12-15T10:00:00.000Z',
+            }),
+          ],
+        };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    const plan = await repo.findActivePlan(userId);
+
+    expect(queries[0]?.values).toEqual([userId]);
+    expect(queries[0]?.sql).toContain("status = 'active'");
+    expect(queries[1]?.values).toEqual([planId]);
+    expect(queries[1]?.sql).toContain('ORDER BY position, id');
+    expect(plan).toEqual({
+      id: planId,
+      userId,
+      analysisId,
+      handle: 'tourist',
+      status: 'active',
+      weekStart: '2026-12-14',
+      summary: 'Focus on DP',
+      createdAt: '2026-12-14T08:00:00.000Z',
+      archivedAt: null,
+      items: [
+        {
+          id: itemId,
+          planId,
+          problemIdentity: '10-A',
+          contestId: 10,
+          problemIndex: 'A',
+          title: 'First Problem',
+          rating: 1200,
+          tags: ['dp', 'math'],
+          reason: 'Weak topic',
+          status: 'pending',
+          completedAt: null,
+          skippedAt: null,
+          createdAt: '2026-12-14T08:00:00.000Z',
+        },
+        {
+          id: itemId2,
+          planId,
+          problemIdentity: '20-B',
+          contestId: 20,
+          problemIndex: 'B',
+          title: 'First Problem',
+          rating: 1500,
+          tags: ['dp', 'math'],
+          reason: 'Weak topic',
+          status: 'done',
+          completedAt: '2026-12-15T10:00:00.000Z',
+          skippedAt: null,
+          createdAt: '2026-12-14T08:00:00.000Z',
+        },
+      ],
+    });
+  });
+
+  it('returns null when no active plan exists', async () => {
+    const pool = {
+      query: jest.fn(async () => ({ rows: [] })),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.findActivePlan(userId)).resolves.toBeNull();
+  });
+});
+
+describe('PostgresTrainingRepository.createActivePlan', () => {
+  it('locks user, archives current plan, inserts positioned items, returns mapped plan', async () => {
+    const itemInsertCalls: Array<{ sql: string; values?: unknown[] }> = [];
+    const { pool, calls } = makeTransactionPool((sql, values) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+      if (sql.startsWith('UPDATE training_plans')) return { rowCount: 1, rows: [] };
+      if (sql.startsWith('INSERT INTO training_plans')) return { rows: [planRow()] };
+      if (sql.startsWith('INSERT INTO training_plan_items')) {
+        itemInsertCalls.push({ sql, values });
+        return {
+          rows: [itemRow({
+            id: (values?.[1] as number) === 0 ? itemId : itemId2,
+            problem_identity: values?.[2],
+            contest_id: values?.[3],
+            problem_index: values?.[4],
+            title: values?.[5],
+            rating: values?.[6],
+            tags: values?.[7],
+            reason: values?.[8],
+          })],
+        };
+      }
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    const result = await repo.createActivePlan({
+      userId,
+      analysisId,
+      handle: 'tourist',
+      weekStart: '2026-12-14',
+      summary: 'Focus on DP',
+      items: [
+        {
+          problemIdentity: '10-A',
+          contestId: 10,
+          problemIndex: 'A',
+          title: 'First Problem',
+          rating: 1200,
+          tags: ['dp', 'math'],
+          reason: 'Weak topic',
+        },
+        {
+          problemIdentity: '20-B',
+          contestId: 20,
+          problemIndex: 'B',
+          title: 'Second Problem',
+          rating: null,
+          tags: [],
+          reason: 'Contest practice',
+        },
+      ],
+    });
+
+    expect(calls[0]?.sql).toBe('BEGIN');
+    const lock = calls.find(({ sql }) => sql.startsWith('SELECT id FROM users'));
+    expect(lock?.sql).toContain('FOR UPDATE');
+    expect(lock?.values).toEqual([userId]);
+    const archive = calls.find(({ sql }) => sql.startsWith('UPDATE training_plans'));
+    expect(archive?.sql).toContain("status = 'archived'");
+    expect(archive?.sql).toContain('archived_at = NOW()');
+    expect(archive?.values).toEqual([userId]);
+    expect(itemInsertCalls).toHaveLength(2);
+    expect(itemInsertCalls[0]?.values).toEqual([
+      planId, 0, '10-A', 10, 'A', 'First Problem', 1200, ['dp', 'math'], 'Weak topic',
+    ]);
+    expect(itemInsertCalls[1]?.values).toEqual([
+      planId, 1, '20-B', 20, 'B', 'Second Problem', null, [], 'Contest practice',
+    ]);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+    expect(result.items.map((item) => item.problemIdentity)).toEqual(['10-A', '20-B']);
+    expect(result.items[0]).toMatchObject({ id: itemId, planId, rating: 1200, status: 'pending' });
+    expect(result).toMatchObject({
+      id: planId,
+      userId,
+      analysisId,
+      weekStart: '2026-12-14',
+      status: 'active',
+      archivedAt: null,
+    });
+  });
+});
+
+describe('PostgresTrainingRepository.updateItemStatus', () => {
+  it('returns null when item is not owned by an active plan', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('UPDATE training_plan_items')) return { rowCount: 0, rows: [] };
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.updateItemStatus(userId, itemId, 'done')).resolves.toBeNull();
+
+    const update = calls.find(({ sql }) => sql.startsWith('UPDATE training_plan_items'));
+    expect(update?.values).toEqual([itemId, userId, 'done']);
+    expect(update?.sql).toContain('p.user_id = $2');
+    expect(update?.sql).toContain("p.status = 'active'");
+    expect(calls.some(({ sql }) => sql.startsWith('SELECT id, user_id'))).toBe(false);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('sets timestamps and returns the updated active plan', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('UPDATE training_plan_items')) return { rowCount: 1, rows: [{ id: itemId }] };
+      if (sql.startsWith('SELECT id, user_id')) return { rows: [planRow()] };
+      if (sql.startsWith('SELECT id, plan_id')) {
+        return {
+          rows: [itemRow({
+            status: 'skipped',
+            skipped_at: '2026-12-16T10:00:00.000Z',
+          })],
+        };
+      }
+      return { rows: [] };
+    });
+    const repo = new PostgresTrainingRepository(pool);
+
+    const plan = await repo.updateItemStatus(userId, itemId, 'skipped');
+
+    const update = calls.find(({ sql }) => sql.startsWith('UPDATE training_plan_items'));
+    expect(update?.sql).toContain("WHEN $3 = 'done'");
+    expect(update?.sql).toContain("WHEN $3 = 'skipped'");
+    expect(update?.sql).toContain('COALESCE');
+    expect(update?.values).toEqual([itemId, userId, 'skipped']);
+    expect(plan?.items[0]).toMatchObject({
+      id: itemId,
+      status: 'skipped',
+      skippedAt: '2026-12-16T10:00:00.000Z',
+      completedAt: null,
+    });
+  });
+});
+
+describe('PostgresTrainingRepository.listHistory', () => {
+  it('maps archived plan counts and passes limit', async () => {
+    const queries: Array<{ sql: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        return {
+          rows: [{
+            id: planId,
+            week_start: '2026-12-07',
+            created_at: '2026-12-07T08:00:00.000Z',
+            archived_at: '2026-12-14T08:00:00.000Z',
+            total_items: 6,
+            done_items: 4,
+          }],
+        };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    const history = await repo.listHistory(userId, 5);
+
+    expect(queries[0]?.sql).toContain("tp.status = 'archived'");
+    expect(queries[0]?.sql).toContain('LEFT JOIN training_plan_items');
+    expect(queries[0]?.sql).toContain('COUNT(tpi.id)::int AS total_items');
+    expect(queries[0]?.sql).toContain('LIMIT $2');
+    expect(queries[0]?.values).toEqual([userId, 5]);
+    expect(history).toEqual([{
+      id: planId,
+      weekStart: '2026-12-07',
+      createdAt: '2026-12-07T08:00:00.000Z',
+      archivedAt: '2026-12-14T08:00:00.000Z',
+      totalItems: 6,
+      doneItems: 4,
+    }]);
+  });
+});
+
+describe('PostgresTrainingRepository.listCompletedWeeks', () => {
+  it('returns distinct week strings descending', async () => {
+    const queries: Array<{ sql: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        return { rows: [{ week_start: '2026-12-14' }, { week_start: '2026-12-07' }] };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.listCompletedWeeks(userId)).resolves.toEqual(['2026-12-14', '2026-12-07']);
+    expect(queries[0]?.sql).toContain("date_trunc('week', tpi.completed_at AT TIME ZONE 'UTC')");
+    expect(queries[0]?.sql).toContain('tpi.completed_at IS NOT NULL');
+    expect(queries[0]?.sql).toContain("tpi.status = 'done'");
+    expect(queries[0]?.sql).toContain('ORDER BY week_start DESC');
+    expect(queries[0]?.values).toEqual([userId]);
+  });
+});
+
+describe('PostgresTrainingRepository.findCompletedAnalysis', () => {
+  it('returns completed analysis with optional filter null', async () => {
+    const queries: Array<{ sql: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        return {
+          rows: [{
+            id: analysisId,
+            codeforces_username: 'tourist',
+            full_content: { summary: 'done' },
+          }],
+        };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    const result = await repo.findCompletedAnalysis(userId);
+
+    expect(result).toEqual({
+      id: analysisId,
+      codeforcesUsername: 'tourist',
+      fullContent: { summary: 'done' },
+    });
+    expect(queries[0]?.sql).toContain("status = 'completed'");
+    expect(queries[0]?.sql).toContain('($2::uuid IS NULL OR id = $2::uuid)');
+    expect(queries[0]?.values).toEqual([userId, null]);
+  });
+
+  it('passes analysisId filter and returns null when missing', async () => {
+    const queries: Array<{ sql: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        queries.push({ sql, values });
+        return { rows: [] };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.findCompletedAnalysis(userId, analysisId)).resolves.toBeNull();
+    expect(queries[0]?.values).toEqual([userId, analysisId]);
+  });
+});
+
+describe('training validation schemas', () => {
+  it('accepts valid itemId and rejects non-uuid or extra keys', () => {
+    expect(trainingItemParamsSchema.parse({ itemId })).toEqual({ itemId });
+    expect(trainingItemParamsSchema.safeParse({ itemId: 'not-a-uuid' }).success).toBe(false);
+    expect(trainingItemParamsSchema.safeParse({ itemId, extra: true }).success).toBe(false);
+  });
+
+  it('accepts done/skipped and rejects other statuses or extra keys', () => {
+    expect(updateTrainingItemSchema.parse({ status: 'done' })).toEqual({ status: 'done' });
+    expect(updateTrainingItemSchema.parse({ status: 'skipped' })).toEqual({ status: 'skipped' });
+    expect(updateTrainingItemSchema.safeParse({ status: 'pending' }).success).toBe(false);
+    expect(updateTrainingItemSchema.safeParse({ status: 'done', extra: 1 }).success).toBe(false);
+  });
+});
