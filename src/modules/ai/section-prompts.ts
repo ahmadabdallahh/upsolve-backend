@@ -72,6 +72,7 @@ function referenceRules<K extends AnalysisSectionName>(
     'Priority "high" requires a reference to topicStatistics[<tag>].solveRate for a supplied weakness with attemptedProblems >= 10 and differenceFromOverall <= -0.25.',
     'Priority "medium" requires a supplied weakness topic path or a difficulty path with attemptedProblems >= 5 and solveRate below overallSolveRate.',
     'Otherwise use "low". Return an empty items array when no supplied weakness or qualifying low-rate difficulty bucket exists.',
+    'When deterministic weaknesses are supplied, return at least one item using that weakness path (priority "medium" unless it satisfies the "high" rule).',
   ].join(' ');
 }
 

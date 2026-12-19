@@ -95,11 +95,15 @@ describe('AI output references', () => {
     };
 
     expect(areSectionReferencesValid('recommendations', { items: [recommendation] }, input)).toBe(true);
+    expect(areSectionReferencesValid('recommendations', { items: [] }, input)).toBe(true);
     expect(areSectionReferencesValid('recommendations', {
       items: [{ ...recommendation, evidenceMetricPaths: ['activityMetrics.submissionCount'] }],
     }, input)).toBe(false);
     const withoutEvidence = { ...input, weaknesses: [], difficultyStatistics: [] };
     expect(areSectionReferencesValid('recommendations', { items: [] }, withoutEvidence)).toBe(true);
+    expect(areSectionReferencesValid('recommendations', {
+      items: [{ ...recommendation, priority: 'low', evidenceMetricPaths: ['activityMetrics.submissionCount'] }],
+    }, withoutEvidence)).toBe(true);
     expect(areSectionReferencesValid('recommendations', { items: [recommendation] }, withoutEvidence)).toBe(false);
   });
 });
