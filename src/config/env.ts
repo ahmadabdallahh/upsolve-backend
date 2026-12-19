@@ -6,6 +6,12 @@ const originSchema = z.string().url().refine((value) => {
     return url.origin === value && ['http:', 'https:'].includes(url.protocol);
 }, 'Must be an HTTP(S) origin without a path');
 
+const originListSchema = z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const origins = value.split(',').map((origin) => origin.trim()).filter(Boolean);
+    return origins.length > 0 ? origins : undefined;
+}, z.array(originSchema).optional());
+
 const googleRedirectSchema = z.string().url().refine((value) => {
     const url = new URL(value);
     return url.pathname === '/api/v1/auth/google/callback' && !url.search && !url.hash;
@@ -22,6 +28,7 @@ const envSchema = z.object({
     TOKEN_HMAC_SECRET: z.string().min(32),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     FRONTEND_URL: originSchema,
+    CORS_ORIGINS: originListSchema,
     SESSION_COOKIE_SAME_SITE: z.enum(['lax', 'none']).default('lax'),
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     SMTP_HOST: z.string().min(1),
@@ -77,6 +84,19 @@ const envSchema = z.object({
             code: 'custom',
             path: ['FRONTEND_URL'],
             message: 'Production frontend origin must use HTTPS',
+        });
+    }
+
+    const insecureCorsOrigin = (config.CORS_ORIGINS ?? []).some((origin) => {
+        const url = new URL(origin);
+        const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+        return url.protocol !== 'https:' && !isLocal;
+    });
+    if (config.NODE_ENV === 'production' && insecureCorsOrigin) {
+        context.addIssue({
+            code: 'custom',
+            path: ['CORS_ORIGINS'],
+            message: 'Production CORS origins must use HTTPS (except localhost)',
         });
     }
 

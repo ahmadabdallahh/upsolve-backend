@@ -18,6 +18,7 @@ import type { SessionCookieConfig } from './middlewares/authenticate.middleware'
 
 interface AppDependencies {
   frontendUrl: string;
+  allowedOrigins?: readonly string[];
   trustProxyHops: number;
   sessionMiddleware: RequestHandler;
   sessionCookie?: SessionCookieConfig;
@@ -55,6 +56,7 @@ export const CORS_EXPOSED_HEADERS = [
 
 export function createApp(dependencies: AppDependencies): express.Express {
   const app = express();
+  const allowedOrigins = dependencies.allowedOrigins ?? [dependencies.frontendUrl];
   app.locals.sessionCookie = dependencies.sessionCookie ?? DEFAULT_SESSION_COOKIE;
   app.set('trust proxy', dependencies.trustProxyHops);
   app.disable('x-powered-by');
@@ -63,7 +65,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(metricsMiddleware);
   app.use(helmet());
   app.use(cors({
-    origin: dependencies.frontendUrl,
+    origin: [...allowedOrigins],
     credentials: true,
     methods: CORS_METHODS,
     allowedHeaders: CORS_ALLOWED_HEADERS,
@@ -93,9 +95,9 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.get(
     '/api/v1/auth/csrf',
     ...endpointRateLimiters.csrf,
-    createCsrfTokenHandler(dependencies.frontendUrl),
+    createCsrfTokenHandler(allowedOrigins),
   );
-  app.use('/api/v1', createCsrfProtection(dependencies.frontendUrl));
+  app.use('/api/v1', createCsrfProtection(allowedOrigins));
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
   if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);
