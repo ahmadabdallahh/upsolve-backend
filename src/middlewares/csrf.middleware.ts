@@ -6,9 +6,10 @@ import { safeEqual } from '../utils/safe-equal';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export function createCsrfTokenHandler(frontendOrigin: string): RequestHandler {
+export function createCsrfTokenHandler(frontendOrigins: string | readonly string[]): RequestHandler {
+  const allowedOrigins = normalizeOrigins(frontendOrigins);
   return (request, response, next) => {
-    if (!isAllowedOrigin(request, frontendOrigin, true)) {
+    if (!isAllowedOrigin(request, allowedOrigins, true)) {
       next(csrfError());
       return;
     }
@@ -26,7 +27,8 @@ export function createCsrfTokenHandler(frontendOrigin: string): RequestHandler {
   };
 }
 
-export function createCsrfProtection(frontendOrigin: string): RequestHandler {
+export function createCsrfProtection(frontendOrigins: string | readonly string[]): RequestHandler {
+  const allowedOrigins = normalizeOrigins(frontendOrigins);
   return (request, _response, next) => {
     if (SAFE_METHODS.has(request.method)) {
       next();
@@ -39,7 +41,7 @@ export function createCsrfProtection(frontendOrigin: string): RequestHandler {
       return;
     }
 
-    if (!isAllowedOrigin(request, frontendOrigin, false)
+    if (!isAllowedOrigin(request, allowedOrigins, false)
       || !safeEqual(request.session.csrfToken, request.get('X-CSRF-Token'))) {
       next(csrfError());
       return;
@@ -48,9 +50,14 @@ export function createCsrfProtection(frontendOrigin: string): RequestHandler {
   };
 }
 
-function isAllowedOrigin(request: Request, frontendOrigin: string, allowMissing: boolean): boolean {
+function normalizeOrigins(origins: string | readonly string[]): readonly string[] {
+  return typeof origins === 'string' ? [origins] : origins;
+}
+
+function isAllowedOrigin(request: Request, allowedOrigins: readonly string[], allowMissing: boolean): boolean {
   const origin = request.get('Origin');
-  return origin === undefined && allowMissing || origin === frontendOrigin;
+  return (origin === undefined && allowMissing)
+    || (origin !== undefined && allowedOrigins.includes(origin));
 }
 
 function csrfError(): HttpError {

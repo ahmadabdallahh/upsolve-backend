@@ -39,7 +39,7 @@ Do not commit `.env`. Environment variables are validated when the server starts
 | `DATABASE_URL` | PostgreSQL connection string |
 | `SESSION_SECRET`, `TOKEN_HMAC_SECRET` | Session signing and keyed verification/reset token protection |
 | `BCRYPT_ROUNDS` | bcrypt work factor; defaults to 12 |
-| `FRONTEND_URL`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Browser origin, cookie policy, and trusted proxy hop count |
+| `FRONTEND_URL`, `CORS_ORIGINS`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Primary browser origin (OAuth redirects), optional comma-separated extra CORS/CSRF origins (e.g. `http://localhost:3001` for local frontend against deployed API), cookie policy, and trusted proxy hop count |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
 | `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET` | Gemini credentials, selected model, and daily request quota (default 1000) |
 | `BYOK_ENCRYPTION_KEY` | Base64 encoded 32-byte key for encrypting user AI provider keys at rest |

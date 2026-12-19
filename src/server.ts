@@ -204,6 +204,7 @@ export function createRuntimeApp() {
   } as const;
   return createApp({
     frontendUrl: env.FRONTEND_URL,
+    allowedOrigins: [...new Set([env.FRONTEND_URL, ...(env.CORS_ORIGINS ?? [])])],
     trustProxyHops: env.TRUST_PROXY_HOPS,
     sessionMiddleware: createSessionMiddleware(pool, env),
     sessionCookie,

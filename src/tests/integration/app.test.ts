@@ -111,4 +111,35 @@ describe('application HTTP boundary', () => {
     expect(rejected.status).toBe(403);
     expect(acceptedByCsrf.status).toBe(404);
   });
+
+  it('allows configured additional CORS and CSRF origins while rejecting others', async () => {
+    const localOrigin = 'http://localhost:3001';
+    const appWithOrigins = createApp({
+      frontendUrl: FRONTEND_ORIGIN,
+      allowedOrigins: [FRONTEND_ORIGIN, localOrigin],
+      trustProxyHops: 0,
+      sessionMiddleware: session({
+        secret: 'integration-test-session-secret-with-more-than-32-characters',
+        resave: false,
+        saveUninitialized: false,
+      }),
+    });
+
+    const preflight = await request(appWithOrigins)
+      .options('/api/v1/auth/csrf')
+      .set('Origin', localOrigin)
+      .set('Access-Control-Request-Method', 'GET');
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers['access-control-allow-origin']).toBe(localOrigin);
+
+    const token = await request(appWithOrigins)
+      .get('/api/v1/auth/csrf')
+      .set('Origin', localOrigin);
+    expect(token.status).toBe(200);
+
+    const denied = await request(appWithOrigins)
+      .get('/api/v1/auth/csrf')
+      .set('Origin', 'https://attacker.example');
+    expect(denied.status).toBe(403);
+  });
 });
