@@ -63,6 +63,7 @@ function userRow(overrides: Record<string, unknown> = {}) {
     links: {},
     avatar_key: null,
     deactivated_at: null,
+    deactivated_by_admin: false,
     ...overrides,
   };
 }
@@ -353,7 +354,7 @@ describe('PostgresAdminRepository', () => {
 
     const reactivate = createClient((call) => {
       if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
-        return { rows: [userRow({ deactivated_at: '2026-01-04T00:00:00.000Z' })] };
+        return { rows: [userRow({ deactivated_at: '2026-01-04T00:00:00.000Z', deactivated_by_admin: true })] };
       }
       if (call.text.includes('UPDATE users SET deactivated_at = NULL')) {
         return { rows: [userRow()] };
@@ -373,6 +374,63 @@ describe('PostgresAdminRepository', () => {
       actor: actorSnapshot,
       target: targetSnapshot,
     });
+  });
+
+  it('upgrades self-deactivated users to admin-deactivated and keeps flag idempotence', async () => {
+    const upgraded = createClient((call) => {
+      if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
+        return {
+          rows: [userRow({
+            deactivated_at: '2026-01-04T00:00:00.000Z',
+            deactivated_by_admin: false,
+          })],
+        };
+      }
+      if (call.text.includes('UPDATE users SET deactivated_by_admin = true')) {
+        return {
+          rows: [userRow({
+            deactivated_at: '2026-01-04T00:00:00.000Z',
+            deactivated_by_admin: true,
+          })],
+        };
+      }
+      if (isIdentityQuery(call.text)) return identityRows(actorSnapshot, targetSnapshot);
+      return { rows: [] };
+    });
+    await expect(adminRepository(upgraded.pool).deactivateUser({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toMatchObject({ status: 'changed' });
+    expect(upgraded.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(true);
+    expect(upgraded.calls.some((call) => call.text.includes('UPDATE users SET deactivated_by_admin = true')))
+      .toBe(true);
+    expect(upgraded.calls.some((call) => call.text.includes('DELETE FROM session'))).toBe(true);
+    expect(auditMetadata(upgraded.calls)).toEqual({
+      previousDeactivatedByAdmin: false,
+      actor: actorSnapshot,
+      target: targetSnapshot,
+    });
+
+    const alreadyAdminDeactivated = createClient((call) => {
+      if (call.text.includes('FROM users WHERE id = $1 FOR UPDATE')) {
+        return {
+          rows: [userRow({
+            deactivated_at: '2026-01-04T00:00:00.000Z',
+            deactivated_by_admin: true,
+          })],
+        };
+      }
+      return { rows: [] };
+    });
+    await expect(adminRepository(alreadyAdminDeactivated.pool).deactivateUser({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toMatchObject({ status: 'unchanged' });
+    expect(alreadyAdminDeactivated.calls.some((call) => call.text.includes('UPDATE users'))).toBe(false);
+    expect(alreadyAdminDeactivated.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
+      .toBe(false);
   });
 
   it('revokes sessions without taking the admin advisory lock', async () => {
@@ -490,6 +548,9 @@ describe('PostgresAdminRepository', () => {
     expect(removed.calls.some((call) => call.text.includes('INSERT INTO admin_audit_events')))
       .toBe(true);
     expect(removed.calls.some((call) => call.text === RBAC_ADMIN_ADVISORY_LOCK_SQL)).toBe(false);
+    const lockQuery = removed.calls.find((call) => call.text.includes('FROM users WHERE id = ANY($1::uuid[])'));
+    expect(lockQuery?.text).toContain('ORDER BY id');
+    expect(lockQuery?.text).toContain('FOR UPDATE');
     expect(auditMetadata(removed.calls)).toEqual({
       coachId: adminId,
       studentId,

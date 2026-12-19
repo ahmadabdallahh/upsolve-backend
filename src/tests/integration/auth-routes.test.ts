@@ -33,6 +33,9 @@ describe('authentication routes', () => {
       findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
       issueVerification: jest.fn().mockResolvedValue(true),
       verifyTwoFactor: jest.fn().mockResolvedValue(true),
+      createTwoFactorChallenge: jest.fn().mockResolvedValue(undefined),
+      consumeTwoFactorChallenge: jest.fn().mockResolvedValue(true),
+      hasActiveTwoFactorChallenge: jest.fn().mockResolvedValue(true),
       confirmEmail: jest.fn().mockResolvedValue(true),
       resetPassword: jest.fn().mockResolvedValue(true),
       reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -145,17 +148,19 @@ describe('authentication routes', () => {
     const missing = await client.post('/auth/login/two-factor/resend').set(headers)
       .send({ email: user.email });
     expect(missing.status).toBe(422);
-    expect(missing.body).toMatchObject({ error: { code: 'INVALID_TWO_FACTOR_CHALLENGE' } });
+    expect(missing.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
 
     const resent = await client.post('/auth/login/two-factor/resend').set(headers)
       .send({ email: user.email, challengeToken });
     expect(resent.status).toBe(202);
+    expect(repository.hasActiveTwoFactorChallenge).toHaveBeenCalled();
 
     (repository.findByIdentifier as jest.Mock).mockResolvedValueOnce(enabled);
     const verified = await client.post('/auth/login/two-factor').set(headers)
       .send({ email: user.email, code: '123456', challengeToken });
     expect(verified.status).toBe(200);
     expect(verified.body.data.user.id).toBe(user.id);
+    expect(repository.consumeTwoFactorChallenge).toHaveBeenCalled();
   });
 
   it('skips CSRF on logout for an expired authenticated session so authenticate clears it', async () => {

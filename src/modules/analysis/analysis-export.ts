@@ -1,14 +1,8 @@
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import { csvCell } from '../../utils/csv';
 
 function percent(value: number | null): string {
   return value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`;
-}
-
-function csvCell(value: string | number | boolean | null): string {
-  if (value === null) return '';
-  const text = String(value);
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 export function formatReportMarkdown(report: AnalysisReportV1): string {
@@ -16,16 +10,28 @@ export function formatReportMarkdown(report: AnalysisReportV1): string {
     `# Codeforces Analysis - ${report.profile.handle}`,
     '',
     `Generated: ${report.metadata.generatedAt}`,
-    '',
   ];
+  if (report.metadata.selection) {
+    lines.push(`Selection: ${JSON.stringify(report.metadata.selection)}`);
+  }
+  lines.push('');
   appendProfile(lines, report);
   appendActivity(lines, report);
-  appendTable(lines, 'Topics', 'Tag', report.topicStatistics.map((topic) => [
+  appendTable(lines, 'Topics', ['Tag', 'Attempted', 'Solved', 'Solve rate'], report.topicStatistics.map((topic) => [
     topic.tag, topic.uniqueProblemsAttempted, topic.uniqueProblemsSolved, percent(topic.solveRate),
   ]));
-  appendTable(lines, 'Difficulty', 'Bucket', report.difficultyStatistics.map((bucket) => [
+  appendTable(lines, 'Difficulty', ['Bucket', 'Attempted', 'Solved', 'Solve rate'], report.difficultyStatistics.map((bucket) => [
     bucket.label, bucket.attemptedProblems, bucket.solvedProblems, percent(bucket.solveRate),
   ]));
+  appendTable(lines, 'Languages', ['Language', 'Submissions', 'Accepted', 'Solved', 'Acceptance rate'], report.languageStatistics.map((language) => [
+    language.language,
+    language.submissionCount,
+    language.acceptedSubmissionCount,
+    language.uniqueProblemsSolved,
+    percent(language.submissionAcceptanceRate),
+  ]));
+  appendTopicStrength(lines, report);
+  appendRecommendedProblems(lines, report);
   appendSignals(lines, report);
   appendInterpretations(lines, report);
   return `${lines.join('\n')}\n`;
@@ -49,9 +55,52 @@ function appendActivity(lines: string[], report: AnalysisReportV1): void {
   lines.push(`- Acceptance rate: ${percent(metrics.submissionAcceptanceRate)}`, '');
 }
 
-function appendTable(lines: string[], title: string, firstColumn: string, rows: Array<Array<string | number>>): void {
-  lines.push(`## ${title}`, '', `| ${firstColumn} | Attempted | Solved | Solve rate |`, '|---|---|---|---|');
+function appendTable(
+  lines: string[],
+  title: string,
+  headers: string[],
+  rows: Array<Array<string | number>>,
+): void {
+  lines.push(
+    `## ${title}`,
+    '',
+    `| ${headers.join(' | ')} |`,
+    `|${headers.map(() => '---').join('|')}|`,
+  );
   for (const row of rows) lines.push(`| ${row.join(' | ')} |`);
+  lines.push('');
+}
+
+function appendTopicStrength(lines: string[], report: AnalysisReportV1): void {
+  const entries = report.topicStrengthMap ?? [];
+  if (entries.length === 0) return;
+  appendTable(
+    lines,
+    'Topic strength',
+    ['Tag', 'State', 'Attempted', 'Solved', 'Solve rate', 'Recent rate', 'Earlier rate', 'Trend delta'],
+    entries.map((entry) => [
+      entry.tag,
+      entry.state,
+      entry.attemptedProblems,
+      entry.solvedProblems,
+      percent(entry.solveRate),
+      percent(entry.recentAcceptanceRate),
+      percent(entry.earlierAcceptanceRate),
+      percent(entry.trendDelta),
+    ]),
+  );
+}
+
+function appendRecommendedProblems(lines: string[], report: AnalysisReportV1): void {
+  const recommended = report.recommendedProblems ?? [];
+  if (recommended.length === 0) return;
+  lines.push('## Recommended problems', '');
+  for (const item of recommended) {
+    const tags = item.tags.length > 0 ? ` Tags: ${item.tags.join(', ')}.` : '';
+    lines.push(
+      `- [${item.title}](${item.url}) (${item.contestId}/${item.problemIndex}, rating ${item.rating ?? 'n/a'}): ${item.reason}${tags}`,
+    );
+  }
   lines.push('');
 }
 
@@ -92,6 +141,9 @@ export function formatReportCsv(report: AnalysisReportV1): string {
   };
   add('profile', report.profile.handle, 'rating', report.profile.rating);
   add('profile', report.profile.handle, 'maxRating', report.profile.maxRating);
+  if (report.metadata.selection) {
+    add('metadata', report.profile.handle, 'selection', JSON.stringify(report.metadata.selection));
+  }
   add('activity', 'overall', 'submissionCount', report.activityMetrics.submissionCount);
   add('activity', 'overall', 'acceptedSubmissionCount', report.activityMetrics.acceptedSubmissionCount);
   add('activity', 'overall', 'uniqueProblemsSolved', report.activityMetrics.uniqueProblemsSolved);
@@ -105,6 +157,29 @@ export function formatReportCsv(report: AnalysisReportV1): string {
     add('difficulty', bucket.label, 'attemptedProblems', bucket.attemptedProblems);
     add('difficulty', bucket.label, 'solvedProblems', bucket.solvedProblems);
     add('difficulty', bucket.label, 'solveRate', bucket.solveRate);
+  }
+  for (const language of report.languageStatistics) {
+    add('language', language.language, 'submissionCount', language.submissionCount);
+    add('language', language.language, 'acceptedSubmissionCount', language.acceptedSubmissionCount);
+    add('language', language.language, 'uniqueProblemsSolved', language.uniqueProblemsSolved);
+    add('language', language.language, 'submissionAcceptanceRate', language.submissionAcceptanceRate);
+  }
+  for (const entry of report.topicStrengthMap ?? []) {
+    add('topicStrength', entry.tag, 'state', entry.state);
+    add('topicStrength', entry.tag, 'solveRate', entry.solveRate);
+    add('topicStrength', entry.tag, 'attemptedProblems', entry.attemptedProblems);
+    add('topicStrength', entry.tag, 'solvedProblems', entry.solvedProblems);
+    add('topicStrength', entry.tag, 'recentAcceptanceRate', entry.recentAcceptanceRate);
+    add('topicStrength', entry.tag, 'earlierAcceptanceRate', entry.earlierAcceptanceRate);
+    add('topicStrength', entry.tag, 'recentSubmissionCount', entry.recentSubmissionCount);
+    add('topicStrength', entry.tag, 'trendDelta', entry.trendDelta);
+  }
+  for (const problem of report.recommendedProblems ?? []) {
+    add('recommendedProblem', problem.problemIdentity, 'title', problem.title);
+    add('recommendedProblem', problem.problemIdentity, 'rating', problem.rating);
+    add('recommendedProblem', problem.problemIdentity, 'tags', problem.tags.join(' '));
+    add('recommendedProblem', problem.problemIdentity, 'reason', problem.reason);
+    add('recommendedProblem', problem.problemIdentity, 'url', problem.url);
   }
   const header = ['section', 'label', 'metric', 'value'].join(',');
   const body = rows.map((row) => row.map(csvCell).join(','));

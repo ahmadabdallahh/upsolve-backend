@@ -180,6 +180,21 @@ describe('DeterministicAnalysisEngine', () => {
     expect(report.weaknesses.map(({ tag }) => tag)).toEqual(['dp']);
   });
 
+  it('sorts topics and languages by code point rather than locale order', () => {
+    const report = new DeterministicAnalysisEngine().analyze({
+      profile,
+      submissions: [
+        submission(20, '30:A', 1_704_067_200, 'accepted', 800, ['alpha'], 'rust'),
+        submission(21, '30:B', 1_704_067_201, 'accepted', 800, ['Zeta'], 'Zig'),
+        submission(22, '30:C', 1_704_067_202, 'accepted', 800, ['beta'], 'Python'),
+      ],
+      ratingChanges: [],
+    });
+
+    expect(report.topicStatistics.map(({ tag }) => tag)).toEqual(['Zeta', 'alpha', 'beta']);
+    expect(report.languageStatistics.map(({ language }) => language)).toEqual(['Python', 'Zig', 'rust']);
+  });
+
   it('rejects deterministic reports whose aggregate invariants do not hold', () => {
     const report = new DeterministicAnalysisEngine().analyze({ profile, submissions, ratingChanges });
     const invalid = structuredClone(report);

@@ -143,6 +143,37 @@ describe('CodeforcesHttpClient', () => {
     }]);
     expect(String(fetcher.mock.calls[0]?.[0])).toContain('/contest.list');
   });
+
+  it('uses a fallback abort reason when signal.reason is missing', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+    const aborted = { aborted: true, reason: undefined } as unknown as AbortSignal;
+
+    await expect(client.getUserStatus('tourist', aborted))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('caps history at 250,000 submissions and probes one overflow row', async () => {
+    const page = Array.from({ length: 5_000 }, (_, index) => submission(index + 1));
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const from = Number(url.searchParams.get('from'));
+        const count = Number(url.searchParams.get('count'));
+        if (from === 250_001) return okEnvelope([]);
+        return okEnvelope(page.slice(0, count));
+      });
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    const result = await client.getUserStatus('tourist', new AbortController().signal);
+
+    expect(result).toHaveLength(250_000);
+    expect(fetcher).toHaveBeenCalledTimes(51);
+    const lastUrl = new URL(String(fetcher.mock.calls.at(-1)?.[0]));
+    expect(lastUrl.searchParams.get('from')).toBe('250001');
+    expect(lastUrl.searchParams.get('count')).toBe('1');
+  }, 30_000);
 });
 
 function submission(id: number) {

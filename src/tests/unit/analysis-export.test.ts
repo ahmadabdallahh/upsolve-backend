@@ -166,6 +166,65 @@ describe('analysis exports', () => {
     });
   });
 
+  it('renders selection metadata, languages, topic strength, and recommended problems', () => {
+    const scoped = {
+      ...report,
+      metadata: { ...report.metadata, selection: { contestIds: [10, 20] } },
+      languageStatistics: [{
+        language: 'GNU C++20',
+        submissionCount: 4,
+        acceptedSubmissionCount: 2,
+        uniqueProblemsSolved: 1,
+        submissionAcceptanceRate: 0.5,
+      }],
+      topicStrengthMap: [{
+        tag: 'dp',
+        state: 'weak',
+        solveRate: 0.5,
+        attemptedProblems: 2,
+        solvedProblems: 1,
+        recentAcceptanceRate: 0.5,
+        earlierAcceptanceRate: null,
+        recentSubmissionCount: 1,
+        trendDelta: null,
+      }],
+      recommendedProblems: [{
+        contestId: 1900,
+        problemIndex: 'C',
+        problemIdentity: '1900:C',
+        title: 'Graph Problem',
+        rating: 1500,
+        tags: ['graphs'],
+        reason: 'Weak tag "graphs" fits your rating.',
+        url: 'https://codeforces.com/problemset/problem/1900/C',
+      }],
+    } as unknown as AnalysisReportV1;
+
+    const markdown = formatReportMarkdown(scoped);
+    expect(markdown).toContain('Selection: {"contestIds":[10,20]}');
+    expect(markdown).toContain('| GNU C++20 | 4 | 2 | 1 | 50.0% |');
+    expect(markdown).toContain('## Topic strength');
+    expect(markdown).toContain('| dp | weak | 2 | 1 | 50.0% | 50.0% | n/a | n/a |');
+    expect(markdown).toContain('## Recommended problems');
+    expect(markdown).toContain('[Graph Problem](https://codeforces.com/problemset/problem/1900/C)');
+
+    const csv = formatReportCsv(scoped);
+    expect(csv).toContain('metadata,tourist,selection,"{""contestIds"":[10,20]}"');
+    expect(csv).toContain('language,GNU C++20,submissionCount,4');
+    expect(csv).toContain('language,GNU C++20,submissionAcceptanceRate,0.5');
+    expect(csv).toContain('topicStrength,dp,state,weak');
+    expect(csv).toContain('topicStrength,dp,trendDelta,');
+    expect(csv).toContain('recommendedProblem,1900:C,title,Graph Problem');
+    expect(csv).toContain('recommendedProblem,1900:C,url,https://codeforces.com/problemset/problem/1900/C');
+
+    expect(formatReportPdf(scoped).toString('latin1')).toContain('Selection: {"contestIds":[10,20]}');
+  });
+
+  it('omits selection metadata from full-history exports', () => {
+    expect(formatReportMarkdown(report)).not.toContain('Selection:');
+    expect(formatReportCsv(report)).not.toContain('metadata,tourist,selection');
+  });
+
   it('paginates long pdf content across multiple pages', () => {
     const long = {
       ...report,

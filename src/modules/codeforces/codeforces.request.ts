@@ -7,7 +7,7 @@ import { readBoundedText } from './response-reader';
 import { getTraceHeaders } from '../../utils/tracing';
 
 const API_BASE_URL = 'https://codeforces.com/api/';
-const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_RETRIES = 2;
 const TIMEOUT_MS = 10_000;
 

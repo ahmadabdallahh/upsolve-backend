@@ -9,7 +9,7 @@ export function toAnalysisFailure(error: unknown, section?: AnalysisSectionName)
   return {
     code: isAiError || isCodeforcesError ? error.code : isHttpError ? error.code : 'ANALYSIS_FAILED',
     message: 'Analysis could not be completed.',
-    retryable: isAiError ? error.retryable : isCodeforcesError ? error.status >= 500 : false,
+    retryable: isAiError ? error.retryable : isHttpError && error.status >= 500,
     stage: section ? 'ai_section_failed' : 'analysis_failed',
     ...(section ? { section } : {}),
   };

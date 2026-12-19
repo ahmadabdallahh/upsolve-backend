@@ -24,7 +24,7 @@ Scope: backend only. No frontend source files changed for this feature.
 
 ### Deferred (Phase 2)
 
-- [x] Two-factor authentication (email OTP) — added in migration 014 with challenge binding and Google redirect enforcement.
+- [x] Two-factor authentication (email OTP) — added in migration 014 with signed challenge binding and Google redirect enforcement; migration 015 persists single-use challenge `jti` rows consumed atomically on verify.
 - [ ] Weekly summary / product updates / mentions email jobs (toggles stored now).
 - [ ] External IP geolocation (audit log stores IP + user-agent only).
 - [ ] Frontend Settings UI for these endpoints.
@@ -36,7 +36,7 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 
 | Method | Path | Auth | CSRF | Rate | Summary |
 |---|---|---|---|---|---|
-| POST | `/api/v1/auth/reactivate` | – | yes | `auth` | Reactivate deactivated local account with `{email,password}`. `200` returns `{user,message}`; `409 ACCOUNT_NOT_DEACTIVATED`; `401 INVALID_CREDENTIALS`. |
+| POST | `/api/v1/auth/reactivate` | – | yes | `login` | Reactivate self-deactivated local account with `{email,password}`. `200` returns `{user,message}`; `403 ACCOUNT_DEACTIVATED` for admin-deactivated accounts; `409 ACCOUNT_NOT_DEACTIVATED`; `401 INVALID_CREDENTIALS`. |
 | GET | `/api/v1/users/username-available?username=...` | A | – | `profile-read` | Live username check. `200 {username,available}`; invalid username `422`. |
 | PATCH | `/api/v1/users/me` | A | yes | `profile-write` | Extended profile update: `username?`, `codeforcesHandle?`, `displayName?`, `bio?`, `links?`. At least one field required. |
 | POST | `/api/v1/users/me/deactivate` | A | yes | `profile-write` | Soft-deactivate after re-auth (`{password?}` for local; recent Google re-auth for Google-only). Revokes all sessions and clears cookie. `204`. |
@@ -57,7 +57,7 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 - `GET /api/v1/users/me` now also returns `displayName`, `bio`, `links`, `avatarUrl`, `deactivatedAt`, `role`, and `coachIds` (shape `{user,coachIds}`); `GET /api/v1/users/me/coaches` lists active assigned coach basic profiles.
 - `PATCH /api/v1/users/me` now accepts `displayName`, `bio`, `links` alongside `username`, `codeforcesHandle`.
 - `POST /api/v1/users/me/email`, `/email/confirm`, `/password`, `DELETE /users/me`, `/oauth-accounts/google` keep existing contracts and now record audit events.
-- `POST /api/v1/auth/login` returns `403 ACCOUNT_DEACTIVATED` for deactivated accounts; Google login auto-reactivates a deactivated Google-linked account; `publicUser` includes `role`.
+- `POST /api/v1/auth/login` returns `403 ACCOUNT_DEACTIVATED` for deactivated accounts; Google login auto-reactivates a deactivated Google-linked account only when `deactivated_by_admin = false`; `publicUser` includes `role`. Local `/auth/reactivate` never clears admin deactivation (`403 ACCOUNT_DEACTIVATED` while `deactivated_by_admin = true`); admin deactivating a self-deactivated account upgrades it to admin-deactivated (`deactivated_by_admin = true`) and audits the change. Login and reactivate use the `login` rate category (10/min/IP + 5/min/account); two-factor login/resend use the separate `two-factor` category (10/15m/IP + 5/15m/account), and resend requires `challengeToken` with an active unconsumed persisted `two_factor_challenges` row.
 - `DELETE /api/v1/users/me` and `POST /api/v1/users/me/deactivate` return `409 LAST_ADMIN_REQUIRED` for the sole active admin and share transaction advisory lock `pg_advisory_xact_lock(740001)` with admin role/deactivation and bootstrap; admin reactivation is `POST /api/v1/admin/users/:userId/reactivate` (idempotent no-op when already active). `GET /api/v1/users/me/coaches` returns active verified assigned coach profiles without `email`/`deactivatedAt`. Migration 009 adds RBAC (`users.role`, `coach_students`, `admin_audit_events`); migration 010 normalizes admin audit timestamps to milliseconds and recreates the created_at cursor index. See [SECURITY.md](SECURITY.md), [ROUTES.md](ROUTES.md), and [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
 
 ## Preferences schema
@@ -116,16 +116,17 @@ Notification enforcement:
 
 Events include IP and user-agent (truncated to 512 chars). Failed login is recorded for known accounts (wrong password or deactivated local account). Password reset records `password_reset`; Google link/unlink record events; Google-only auto-reactivation records both `login` and `account_reactivated`. `account_deleted` is recorded after successful deletion with `user_id = null`. No external geolocation lookup is done. Pagination uses `date_trunc('milliseconds', created_at)` to match the millisecond cursor serialization and avoid skipped rows.
 
-## Database changes (migrations 007, 008)
+## Database changes (migrations 007, 008, 014, 015)
 
-- `users`: adds `display_name`, `bio`, `links jsonb`, `avatar_key`, `deactivated_at`.
+- `users`: adds `display_name`, `bio`, `links jsonb`, `avatar_key`, `deactivated_at` (migration 007), `deactivated_by_admin` (migration 012), `two_factor_enabled` (migration 014); local/admin-deactivated distinction blocks local self-reactivation with `403 ACCOUNT_DEACTIVATED`.
 - `user_preferences`: one row per user with typed preference columns + `notifications jsonb`, `updated_at`.
 - `user_sessions`: tracks `sid` (FK to `session.sid` cascade), `user_id`, `ip`, `user_agent`, `created_at`, `last_seen_at`; index `(user_id, last_seen_at DESC)`.
-- `auth_events`: `id`, nullable `user_id` (FK `ON DELETE SET NULL` so deletion event survives), `event`, `ip`, `user_agent`, `created_at`; index `(user_id, created_at DESC, id DESC)`. Migration 008 expands the event check to include `password_reset`, `google_linked`, and `google_unlinked`.
+- `auth_events`: `id`, nullable `user_id` (FK `ON DELETE SET NULL` so deletion event survives), `event`, `ip`, `user_agent`, `created_at`; index `(user_id, created_at DESC, id DESC)`. Migration 008 expands the event check to include `password_reset`, `google_linked`, and `google_unlinked`; migration 014 adds `two_factor_enabled`/`two_factor_disabled`. Cleanup retains 90 days of `auth_events`.
+- Migration 015: `session_user_id_idx` on `session ((sess->>'userId'))`; `two_factor_challenges(jti uuid PK, user_id uuid FK CASCADE, email varchar(254), expires_at timestamptz, consumed_at timestamptz NULL, created_at timestamptz default now())` with `(user_id)` index; `analyses.lease_owner`/`lease_expires_at` for processing leases; `mail_outbox.claimed_at` for outbox claims. Persisted login 2FA challenges are single-use: verify atomically consumes an unconsumed/unexpired row, and replay/resend after consumption returns `422 INVALID_TWO_FACTOR_CHALLENGE`.
 
 ## Environment
 
-- `UPLOAD_DIR` — local directory for avatar files, default `uploads`; ignored by git.
+- `UPLOAD_DIR` — local fallback directory for avatar files in dev/test, default `uploads`; production uses PostgreSQL `avatar_files`; ignored by git.
 - Avatar max size is 2 MB; accepted formats are validated by magic bytes (JPEG/PNG/WebP).
 
 ## Behavior notes
@@ -133,16 +134,16 @@ Events include IP and user-agent (truncated to 512 chars). Failed login is recor
 - Avatar replacement removes the previous file after DB update and only cleans up the newly written file if the DB update fails; old/removed file unlink failures are logged, not fatal. Public avatar responses set `Cross-Origin-Resource-Policy: cross-origin`; avatarUrl is relative to the API origin and frontend must prefix its API base URL. Multipart upload limits: 1 file, 2 fields, 3 parts, 1 KB field size, 2 MB file.
 - Account deletion removes the avatar file after DB deletion; audit event `account_deleted` is inserted after successful deletion with `user_id = null`.
 - Session metadata is awaited/touched on authenticated requests through `session-tracking` middleware and after local/Google login; `GET /users/me/sessions` also upserts the current session before listing. Current session identity comes from `request.sessionID`.
-- Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie. Local accounts (including local accounts linked to Google) reactivate with `POST /auth/reactivate` email+password; only Google-only accounts auto-reactivate on Google sign-in (and record `account_reactivated`).
+- Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie. Local accounts (including local accounts linked to Google) reactivate with `POST /auth/reactivate` email+password only for self-deactivation (`deactivated_by_admin = false`); admin-deactivated accounts return `403 ACCOUNT_DEACTIVATED`. Only Google-only accounts auto-reactivate on Google sign-in when not admin-deactivated (and record `account_reactivated`). Admin deactivation of an already self-deactivated account sets `deactivated_by_admin = true` and revokes sessions.
 - Export JSON/CSV sets `Cache-Control: no-store, private`; JSON analysis records include persisted `selection` (null for full history); CSV cells starting with `= + - @` tab or CR are prefixed with `'` to prevent spreadsheet formula injection. Export excludes `password_hash`, provider API keys, session secrets, and raw cookies; export is unbounded in Phase 1 (all owned analyses loaded in memory).
 - Preferences `analysisEmails` and deactivation suppression is evaluated when analysis notification email is enqueued; already queued outbox rows may still deliver after a later preference change or deactivation.
 
 ## Verification
 
+Latest suite on this branch: `npm test` full run — **77 suites, 416 tests pass**; typecheck and build pass.
 - `npm run typecheck` — pass.
-- `npm test -- --runInBand` — **40 suites, 145 tests pass**.
 - `npm run build` — pass.
-- `npm run db:seed` — migrations `007_account_settings_security.sql` and `008_auth_event_types.sql` applied.
+- Original account-settings feature verification: `40 suites, 145 tests pass`, migrations `007_account_settings_security.sql` and `008_auth_event_types.sql` applied.
 - Live PostgreSQL + HTTP smoke on port `8000`: profile update, username availability, preferences get/patch/reset, avatar upload/get/delete, session list/revoke others, password change + audit event list, JSON/CSV export, deactivate, reactivate — all passed.
 - Review fixes verified: avatar CORP header test, avatar cleanup ordering test, audit millisecond cursor, CSV formula prefix, export no-store/Content-Disposition, password reset/Google audit events, Google-only reactivation scope, local reactivate verification check, session touch awaiting, atomic preferences patch.
 - Frontend untouched for this feature.

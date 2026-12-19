@@ -2,6 +2,7 @@ import {
   ProblemsetCache,
   PROBLEMSET_CACHE_FAILURE_BACKOFF_MS,
   PROBLEMSET_CACHE_TTL_MS,
+  estimateProblemBytes,
 } from '../../modules/recommendations/problemset-cache';
 import type { NormalizedProblem } from '../../modules/codeforces/normalizer';
 
@@ -144,5 +145,37 @@ describe('ProblemsetCache', () => {
     resolveLoader?.([problem('1:A')]);
     await expect(activeCaller).resolves.toEqual([problem('1:A')]);
     expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps the cached catalog by problem count and estimated bytes', async () => {
+    const problems = [problem('1:A'), problem('2:B'), problem('3:C')];
+    const byCount = new ProblemsetCache({ maxProblems: 2 });
+    const countLoader = jest.fn().mockResolvedValue(problems);
+    const signal = new AbortController().signal;
+
+    await expect(byCount.load(countLoader, signal)).resolves.toHaveLength(2);
+    await expect(byCount.load(countLoader, signal)).resolves.toHaveLength(2);
+    expect(countLoader).toHaveBeenCalledTimes(1);
+
+    const maxBytes = estimateProblemBytes(problems[0]!) + estimateProblemBytes(problems[1]!);
+    const byBytes = new ProblemsetCache({ maxBytes });
+    const bytesLoader = jest.fn().mockResolvedValue(problems);
+
+    await expect(byBytes.load(bytesLoader, signal)).resolves.toHaveLength(2);
+  });
+
+  it('takes ownership of the loaded catalog by freezing the stored copy', async () => {
+    const loaded = [problem('1:A')];
+    const cache = new ProblemsetCache();
+    const signal = new AbortController().signal;
+
+    await cache.load(jest.fn().mockResolvedValue(loaded), signal);
+
+    const internals = cache as unknown as {
+      entry: { value: NormalizedProblem[] };
+    };
+    expect(Object.isFrozen(internals.entry.value)).toBe(true);
+    expect(Object.isFrozen(internals.entry.value[0])).toBe(true);
+    expect(Object.isFrozen(internals.entry.value[0]!.tags)).toBe(true);
   });
 });

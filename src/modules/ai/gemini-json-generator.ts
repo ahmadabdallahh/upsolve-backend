@@ -1,5 +1,6 @@
 import type { GoogleGenAI, Schema } from '@google/genai';
 import { AIProviderError } from '../../utils/application-error';
+import { getTraceHeaders } from '../../utils/tracing';
 import type { GeminiJsonGenerator } from './ai.types';
 import type { GeminiBudget } from './gemini-budget';
 import type { AiReportProvider } from './model-catalog';
@@ -24,6 +25,7 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
         model: this.configuredModel,
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         config: {
+          httpOptions: { headers: getTraceHeaders() },
           responseMimeType: 'application/json',
           responseSchema: schema,
           abortSignal: signal,
@@ -67,7 +69,7 @@ function isRateLimited(error: unknown): boolean {
 
 function isConfigurationFailure(error: unknown): boolean {
   const status = getStatus(error);
-  return status === 400 || status === 401 || status === 403;
+  return status === 400 || status === 401 || status === 403 || status === 404;
 }
 
 function getStatus(error: unknown): number | undefined {

@@ -3,6 +3,7 @@ import {
   CachedCodeforcesClient,
   ANALYSIS_CACHE_MAX_PENDING_LOADS,
   ANALYSIS_CACHE_TTL_MS,
+  estimateSubmissionBytes,
 } from '../../modules/codeforces/codeforces-cache';
 import type {
   NormalizedProfile,
@@ -107,10 +108,14 @@ describe('CachedCodeforcesClient', () => {
     expect(inner.getUserInfo).toHaveBeenCalledTimes(4);
   });
 
-  it('evicts insertion-oldest handles to stay under the submission cap', async () => {
+  it('evicts insertion-oldest handles to stay under the submission byte budget', async () => {
     const inner = fakeClient();
     inner.getUserStatus.mockImplementation(async () => submissions(2));
-    const client = new CachedCodeforcesClient(inner, { maxEntries: 10, maxSubmissions: 4 });
+    const perHandleBytes = estimateSubmissionBytes(submissions(2));
+    const client = new CachedCodeforcesClient(inner, {
+      maxEntries: 10,
+      maxBytes: perHandleBytes * 2,
+    });
 
     await client.getUserStatus('one', signal());
     await client.getUserStatus('two', signal());
@@ -118,6 +123,24 @@ describe('CachedCodeforcesClient', () => {
     await client.getUserStatus('one', signal());
 
     expect(inner.getUserStatus).toHaveBeenCalledTimes(4);
+  });
+
+  it('purges expired entries across handles on lookup', async () => {
+    let now = 1_000;
+    const inner = fakeClient();
+    inner.getUserInfo.mockImplementation(async (handle) => profile(handle));
+    const client = new CachedCodeforcesClient(inner, { ttlMs: 100, now: () => now });
+
+    await client.getUserInfo('one', signal());
+    await client.getUserInfo('two', signal());
+    now += 100;
+    await client.getUserInfo('three', signal());
+
+    const internals = client as unknown as {
+      profileCache: { entries: Map<string, unknown>; totalWeight: number };
+    };
+    expect([...internals.profileCache.entries.keys()]).toEqual(['three']);
+    expect(internals.profileCache.totalWeight).toBe(1);
   });
 
   it('rejects with CODEFORCES_BUSY when pending loads reach the cap', async () => {

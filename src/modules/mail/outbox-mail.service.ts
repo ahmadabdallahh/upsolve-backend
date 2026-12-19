@@ -5,6 +5,7 @@ import type { MailMessage, MailTransport } from './mail.types';
 
 export const OUTBOX_MAX_ATTEMPTS = 5;
 const OUTBOX_BATCH_SIZE = 20;
+const OUTBOX_CLAIM_TIMEOUT = '10 minutes';
 let processing = false;
 
 export class OutboxMailService extends MessageMailDelivery {
@@ -46,11 +47,22 @@ export async function processMailOutbox(
   processing = true;
   try {
     const result = await pool.query<OutboxRow>(
-      `SELECT id, recipient, subject, body, attempts
-       FROM mail_outbox
-       WHERE status = 'pending' AND next_attempt_at <= $1
-       ORDER BY next_attempt_at ASC
-       LIMIT $2`,
+      `UPDATE mail_outbox
+       SET claimed_at = now()
+       WHERE id IN (
+         SELECT id
+         FROM mail_outbox
+         WHERE status = 'pending'
+           AND next_attempt_at <= $1
+           AND (
+             claimed_at IS NULL
+             OR claimed_at < now() - interval '${OUTBOX_CLAIM_TIMEOUT}'
+           )
+         ORDER BY next_attempt_at, created_at
+         LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING id, recipient, subject, body, attempts`,
       [now(), OUTBOX_BATCH_SIZE],
     );
     for (const row of result.rows) await deliverRow(pool, transport, from, row, now);
@@ -71,7 +83,8 @@ async function deliverRow(
     await transport.sendMail({ from, to: row.recipient, subject: row.subject, text: row.body });
     await pool.query(
       `UPDATE mail_outbox
-       SET status = 'sent', sent_at = $2, attempts = attempts + 1, last_error = NULL
+       SET status = 'sent', sent_at = $2, attempts = attempts + 1,
+           last_error = NULL, claimed_at = NULL, body = ''
        WHERE id = $1`,
       [row.id, now()],
     );
@@ -81,7 +94,9 @@ async function deliverRow(
     const nextAttempt = new Date(now().getTime() + outboxBackoffSeconds(attempts) * 1_000);
     await pool.query(
       `UPDATE mail_outbox
-       SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5
+       SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5,
+           claimed_at = NULL,
+           body = CASE WHEN $2 = 'failed' THEN '' ELSE body END
        WHERE id = $1`,
       [row.id, status, attempts, nextAttempt, error instanceof Error ? error.name : 'UnknownError'],
     );

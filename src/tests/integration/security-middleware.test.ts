@@ -106,6 +106,48 @@ describe('endpoint rate limits', () => {
     expect(limited.status).toBe(429);
   });
 
+  it('separates login, two-factor, and verification limits by normalized account and field', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    const limiters = createEndpointRateLimiters({
+      login: { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+      'two-factor': { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+      verification: { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+    });
+    app.post('/login', ...limiters.login, (_req, res) => res.status(200).end());
+    app.post('/reactivate', ...limiters.login, (_req, res) => res.status(200).end());
+    app.post('/two-factor', ...limiters['two-factor'], (_req, res) => res.status(200).end());
+    app.post('/verify', ...limiters.verification, (_req, res) => res.status(200).end());
+
+    expect((await request(app).post('/login')
+      .set('X-Forwarded-For', '198.51.100.20')
+      .send({ identifier: '  Coder@Example.com ', password: 'x' })).status).toBe(200);
+    expect((await request(app).post('/login')
+      .set('X-Forwarded-For', '198.51.100.21')
+      .send({ identifier: 'coder@example.com', password: 'x' })).status).toBe(200);
+    expect((await request(app).post('/login')
+      .set('X-Forwarded-For', '198.51.100.22')
+      .send({ identifier: 'CODER@example.com', password: 'x' })).status).toBe(429);
+    expect((await request(app).post('/reactivate')
+      .set('X-Forwarded-For', '198.51.100.23')
+      .send({ email: 'coder@example.com', password: 'x' })).status).toBe(429);
+
+    expect((await request(app).post('/two-factor')
+      .set('X-Forwarded-For', '198.51.100.24')
+      .send({ email: 'coder@example.com', code: '123456', challengeToken: 'token' })).status).toBe(200);
+    expect((await request(app).post('/two-factor')
+      .set('X-Forwarded-For', '198.51.100.25')
+      .send({ email: 'coder@example.com', code: '123456', challengeToken: 'token' })).status).toBe(200);
+    expect((await request(app).post('/two-factor')
+      .set('X-Forwarded-For', '198.51.100.26')
+      .send({ email: 'coder@example.com', code: '123456', challengeToken: 'token' })).status).toBe(429);
+
+    expect((await request(app).post('/verify')
+      .set('X-Forwarded-For', '198.51.100.27')
+      .send({ email: 'coder@example.com' })).status).toBe(200);
+  });
+
   it('applies user-specific analysis quotas across separate IP addresses', async () => {
     const app = express();
     app.set('trust proxy', 1);

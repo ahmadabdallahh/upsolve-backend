@@ -34,6 +34,9 @@ describe('auth account lifecycle', () => {
       findByEmail: jest.fn(),
       issueVerification: jest.fn(),
       verifyTwoFactor: jest.fn(),
+      createTwoFactorChallenge: jest.fn(),
+      consumeTwoFactorChallenge: jest.fn(),
+      hasActiveTwoFactorChallenge: jest.fn(),
       confirmEmail: jest.fn(),
       resetPassword: jest.fn(),
       reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -70,6 +73,16 @@ describe('auth account lifecycle', () => {
     const active = setupAuth({ ...deactivatedAccount, deactivatedAt: null });
     await expect(active.service.reactivate({ email: 'coder@example.com', password: 'a password value' }))
       .rejects.toMatchObject({ status: 409, code: 'ACCOUNT_NOT_DEACTIVATED' });
+  });
+  it('blocks local reactivation when an admin deactivated the account', async () => {
+    const { service, repository, audit } = setupAuth({
+      ...deactivatedAccount,
+      deactivatedByAdmin: true,
+    });
+    repository.reactivateAccount.mockResolvedValueOnce(false);
+    await expect(service.reactivate({ email: 'coder@example.com', password: 'a password value' }))
+      .rejects.toMatchObject({ status: 403, code: 'ACCOUNT_DEACTIVATED' });
+    expect(audit.record).not.toHaveBeenCalled();
   });
   it('rejects unverified local accounts and logs password resets', async () => {
     const unverified = setupAuth({ ...deactivatedAccount, isVerified: false });

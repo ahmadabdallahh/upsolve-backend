@@ -45,22 +45,22 @@ export function createAuthRouter(
     validateBody(emailSchemaBody),
     controller.resendVerification,
   );
-  router.post('/login', ...endpointRateLimiters.auth, validateBody(loginSchema), controller.login);
+  router.post('/login', ...endpointRateLimiters.login, validateBody(loginSchema), controller.login);
   router.post(
     '/login/two-factor',
-    ...endpointRateLimiters.verification,
+    ...endpointRateLimiters['two-factor'],
     validateBody(twoFactorLoginSchema),
     controller.loginTwoFactor,
   );
   router.post(
     '/login/two-factor/resend',
-    ...endpointRateLimiters.verification,
+    ...endpointRateLimiters['two-factor'],
     validateBody(twoFactorResendSchema),
     controller.resendTwoFactor,
   );
   router.post(
     '/reactivate',
-    ...endpointRateLimiters.auth,
+    ...endpointRateLimiters.login,
     validateBody(reactivateSchema),
     controller.reactivate,
   );

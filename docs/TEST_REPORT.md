@@ -17,7 +17,7 @@ Two implementation defects were reproduced and fixed:
 
 The original Jest setup was also unusable: Jest 19 rejected the configured CLI option and did not load the `.cjs` config, so the default command found no tests. Jest and ts-jest were upgraded to compatible versions; Supertest, fast-check, and StrykerJS were added. A property test, a real bcrypt test, a Supertest HTTP-boundary test, and a Stryker configuration are now present.
 
-The available unit suite passes: **18 suites, 54 tests**. Type checking and build pass. The full HTTP integration suite could not run because the sandbox rejects local TCP binds with `EPERM`. PostgreSQL is not running and no dedicated test database URL is configured. Stryker, real repository tests, full SSE failure/disconnect tests, and performance tests were not executed. This report does not certify production readiness.
+The latest full suite on this branch passes: **77 suites, 416 tests** via full `npm test`. Type checking and build pass. The initial audit ran in a sandbox that rejected local TCP binds with `EPERM`, so only the unit suite could run then; PostgreSQL is not running and no dedicated test database URL is configured. Stryker, real repository tests, full SSE failure/disconnect tests, and performance tests were not executed. This report does not certify production readiness.
 
 ## Documentation and implementation discrepancies
 
@@ -43,14 +43,14 @@ The available unit suite passes: **18 suites, 54 tests**. Type checking and buil
 | SSE | Unit tests cover report persistence before completion and cancellation paths. Existing route tests cover stream framing/order when executable. | Partial; HTTP stream tests were blocked, and database-failure/disconnect races were not verified end to end. There is no client-side chunk parser in this backend. |
 | Property/fuzz testing | New fast-check property test ran 100 cases for valid submission arrays and independent activity-rate calculations. | Partial; arbitrary JSON and malformed request/provider fuzzing were not run. |
 | Mutation testing | `stryker.config.mjs` targets analysis metrics, report/history services, AI references, auth crypto, and validation. | Not run. No mutation score or surviving-mutant review is available. |
-| Performance/reliability | Static bounds include a 500,000-submission safety cap (5,000-row pages), 180-second shared cache/cold-load deadline, 5 MiB per-response cap, provider timeouts, and bounded retries. | Not measured; no concurrency, pool exhaustion, memory, or load test ran. |
+| Performance/reliability | Static bounds include a 250,000-submission safety cap (5,000-row pages), 10 MiB per-response cap, 180-second shared cache/cold-load deadline, 64 MiB estimated submission cache budget (100 profile/rating entries), 20,000-problem/16 MiB frozen problemset cache, provider timeouts, and bounded retries. | Not measured; no concurrency, pool exhaustion, memory, or load test ran. |
 
 ## Test execution evidence
 
 | Command | Result |
 |---|---|
-| `npm run test:unit -- --runInBand` | **Pass:** 18 suites, 54 tests on the latest verification run. Includes the bcrypt, timestamp, and property tests. |
-| `npm test -- --runInBand` | **Incomplete:** 17 suites passed and 8 integration suites failed while binding local HTTP servers (`listen EPERM: operation not permitted 0.0.0.0`). Hook/test timeouts and “Server is not running” errors followed those bind failures. The run had 52 passed and 15 failed tests; failures were in the HTTP integration suites. This run preceded the Supertest rewrite of `app.test.ts`. |
+| `npm test -- --runInBand` | **Pass (latest branch verification): 77 suites, 416 tests**, full unit + HTTP/SSE suite. Includes the bcrypt, timestamp, and property tests. |
+| Initial audit `npm test` (pre-Supertest) | **Incomplete:** 17 suites passed and 8 integration suites failed while binding local HTTP servers (`listen EPERM: operation not permitted 0.0.0.0`). Hook/test timeouts and “Server is not running” errors followed those bind failures. The run had 52 passed and 15 failed tests; failures were in the HTTP integration suites. This run preceded the Supertest rewrite of `app.test.ts`. |
 | `npm run typecheck` | **Pass:** `tsc --noEmit`. |
 | `npm run build` | **Pass:** `tsc -p tsconfig.build.json`. |
 | `npm audit --omit=dev` | **Pass:** 0 known production dependency advisories. |
@@ -72,17 +72,17 @@ The available unit suite passes: **18 suites, 54 tests**. Type checking and buil
 
 ## Remaining findings and risks
 
-### Medium — Email-enumeration timing needs verification
+### Medium — Email-enumeration timing (addressed in follow-up)
 
-Signup and password-recovery responses use generic messages, but the existing-account path awaits SMTP delivery while the unknown-account path returns without sending. This creates an account-dependent response-time difference in source. Its practical exploitability was not measured with a controlled delayed mailer over HTTP because local HTTP tests could not bind. Use a durable asynchronous mail/outbox flow or otherwise equalize the observable response path, then verify with a fake delayed mail provider.
+Initially, signup and password-recovery responses used generic messages, but the existing-account path awaited SMTP delivery while the unknown-account path returned without sending, creating an account-dependent response-time difference. Follow-up now enqueues auth mail into the durable PostgreSQL `mail_outbox` (awaited enqueue, fast) and adds a small best-effort timing delay for unknown accounts on resend/forgot paths (`unknownAccountDelayMs`, default 5 ms); practical exploitability with a controlled delayed mail provider was not re-measured.
 
 ### Medium — Repository ownership and transaction guarantees lack PostgreSQL evidence
 
 Repository SQL is parameterized and user-scoped on static review. Existing HTTP tests stub repositories, so they do not prove foreign-key/unique constraints, JSONB behavior, transaction rollback, concurrent verification, session deletion, or cross-user SQL isolation. Run migrations against a dedicated disposable PostgreSQL database and add repository integration tests before relying on these guarantees.
 
-### Medium — Absolute session lifetime remains undecided
+### Medium — Absolute session lifetime (resolved in follow-up)
 
-The session cookie uses a rolling 24-hour idle expiry. There is no absolute maximum age, and the security documentation lists that as a production decision. A continuously used or stolen session can therefore remain valid beyond 24 hours. Set and test an absolute authenticated-session lifetime before production.
+At the initial audit the session cookie only used a rolling 24-hour idle expiry with no absolute maximum age. Follow-up adds a seven-day absolute authenticated-session lifetime recorded at login (expired sessions destroyed on authentication); keep verifying the lifetime remains enforced as auth evolves.
 
 ### Medium — Development dependency advisories remain
 
@@ -106,8 +106,8 @@ The mutation suite, PostgreSQL integration, endpoint-by-endpoint Supertest cover
 1. Run `npm run test:mutation` in an isolated CI worker and review surviving business-logic mutants.
 2. Configure a dedicated disposable PostgreSQL test database; test migrations, actual repository methods, ownership, constraints, transactions, rollback, and concurrency.
 3. Run HTTP/SSE tests in an environment that permits loopback binding; cover all documented endpoints and terminal failure/disconnect ordering.
-4. Add delayed-mail enumeration tests and move account-dependent delivery out of the synchronous response path.
-5. Decide and enforce an absolute session lifetime; verify production secret generation and shared rate-limit storage for multi-instance deployments.
+4. Add delayed-mail enumeration tests for the outbox/unknown-account delay path.
+5. Verify the enforced seven-day absolute session lifetime, production secret generation, and shared rate-limit storage for multi-instance deployments.
 6. Expand property/fuzz coverage to malformed usernames/emails, arbitrary JSON, unknown verdicts, invalid/missing Codeforces fields, extreme array sizes, and AI prompt-injection strings.
 7. Triage moderate development dependency advisories without blindly downgrading Jest or Stryker.
 
@@ -115,15 +115,16 @@ The mutation suite, PostgreSQL integration, endpoint-by-endpoint Supertest cover
 
 The following changes were made after the initial audit evidence above:
 
-- Authentication and analysis emails now use the durable PostgreSQL `mail_outbox` with background retry and single-instance overlap guard; direct `MailService` remains available as transport adapter. A unit regression test holds both mail sends pending while signup and recovery return. Delivery failures are logged without including addresses or tokens.
+- Authentication and analysis emails now use the durable PostgreSQL `mail_outbox` with atomic `claimed_at` claims (`FOR UPDATE SKIP LOCKED`, 10-minute stale-claim lease, body redacted after sent/terminal failure), background retry, and single-instance overlap guard; direct `MailService` remains available as transport adapter. Auth delivery/enqueue is awaited; a unit regression test verifies signup/recovery wait for delivery and still succeed when delivery fails, and unknown-account timing delay (`unknownAccountDelayMs`) is covered. Delivery failures are logged without including addresses or tokens.
 - Authenticated sessions now carry a login timestamp and expire after seven days absolutely, in addition to the rolling 24-hour idle cookie expiry. Local/Google login initialize the timestamp; account linking does not refresh it. Expired sessions are destroyed when a protected route authenticates the request.
 - HTTP integration tests use Supertest rather than application-owned TCP listeners. SSE durable background processing and explicit cancellation are tested through the controller and real analysis service/repository fakes.
+- Analysis processing now uses 5-minute leases with `FOR UPDATE SKIP LOCKED` stale recovery, bounded resume concurrency 4, and Vercel `waitUntil` recovery/cleanup scheduling; cleanup retains terminal analyses 30d, terminal mail outbox 30d, and auth events 90d.
 
 Latest local verification:
 
 | Command | Result |
 |---|---|
-| `npm test -- --runInBand` | **Latest reviewer verification (PR #6 head `e127c31`): Pass — 61 suites, 298 tests, including HTTP/SSE suites via Supertest. Follow-up auth/ops edits add focused coverage; re-run on final head for exact counts.** |
+| `npm test -- --runInBand` | **Latest branch verification (fix/backend-audit): Pass — 77 suites, 416 tests** from full `npm test`, including HTTP/SSE suites via Supertest. |
 | `npm run typecheck` | **Pass (latest verification).** |
 | `npm run build` | **Pass (latest verification).** |
 | `npm run test:mutation` | **Completed:** 44.97% mutation score; 487 mutants killed, 380 survived, 216 had no coverage, and 71 errored. This is a signal for more focused assertions, not a passing mutation-quality gate. |

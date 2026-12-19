@@ -1,30 +1,40 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
-import { AnalysisError } from '../../utils/application-error';
-import type { CreateAnalysisResult, AnalysisRecord, AnalysisListFilters, AnalysisRepository, BulkDeleteOutcome } from './analysis.types';
+import type {
+  AnalysisRecord,
+  AnalysisListFilters,
+  AnalysisRepository,
+  BulkDeleteOutcome,
+  CreateAnalysisOutcome,
+} from './analysis.types';
 import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { PostgresAnalysisHistoryRepository } from './analysis-history.repository';
 import { PostgresAnalysisJobRepository } from './analysis-job.repository';
 import type { AnalysisCursor, AnalysisHistoryEntry } from './analysis.types';
-import type { AnalysisRecordRow } from './analysis.mapper';
 import { toAnalysisRecord } from './analysis.mapper';
 import {
-  RECORD_COLUMNS,
+  DEFAULT_ANALYSIS_LEASE_MS,
   completedAtFrom,
   findByIdempotencyKey,
   startInserted,
   updateCompleted,
+  userEligibleSql,
 } from './analysis.repository.shared';
 
 export class PostgresAnalysisRepository implements AnalysisRepository {
   private readonly history: PostgresAnalysisHistoryRepository;
   private readonly jobs: PostgresAnalysisJobRepository;
 
-  constructor(private readonly pool: Pool) {
+  constructor(
+    private readonly pool: Pool,
+    private readonly runtimeId: string = randomUUID(),
+    private readonly leaseMs: number = DEFAULT_ANALYSIS_LEASE_MS,
+  ) {
     this.history = new PostgresAnalysisHistoryRepository(pool);
-    this.jobs = new PostgresAnalysisJobRepository(pool);
+    this.jobs = new PostgresAnalysisJobRepository(pool, runtimeId, leaseMs);
   }
 
   async createAndStart(
@@ -32,18 +42,18 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     codeforcesUsername: string,
     idempotencyKey?: string,
     selection?: AnalysisSelection,
-  ): Promise<CreateAnalysisResult | null> {
+    owner: string = this.runtimeId,
+  ): Promise<CreateAnalysisOutcome> {
     return withDatabaseError('analysis_start', () => inTransaction(
       this.pool,
       async (client) => {
-        const verified = await client.query<{ id: string }>(
-          'SELECT id FROM users WHERE id = $1 AND is_verified = true',
-          [userId],
-        );
-        if (!verified.rows[0]) return null;
+        const verified = await client.query<{ id: string }>(userEligibleSql(), [userId]);
+        if (!verified.rows[0]) return { outcome: 'unverified' } as const;
         if (idempotencyKey) {
           const existing = await findByIdempotencyKey(client, userId, idempotencyKey);
-          if (existing) return { record: toAnalysisRecord(existing), created: false };
+          if (existing) {
+            return { outcome: 'created', record: toAnalysisRecord(existing), created: false } as const;
+          }
         }
         const inserted = await client.query<{ id: string }>(
           `INSERT INTO analyses (user_id, codeforces_username, status, idempotency_key, selection)
@@ -59,12 +69,16 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
         );
         const id = inserted.rows[0]?.id;
         if (!id) {
-          if (!idempotencyKey) return null;
+          if (!idempotencyKey) return { outcome: 'state_conflict' } as const;
           const raced = await findByIdempotencyKey(client, userId, idempotencyKey);
-          return raced ? { record: toAnalysisRecord(raced), created: false } : null;
+          return raced
+            ? { outcome: 'created', record: toAnalysisRecord(raced), created: false } as const
+            : { outcome: 'state_conflict' } as const;
         }
-        const record = await startInserted(client, id, userId);
-        return record ? { record, created: true } : null;
+        const record = await startInserted(client, id, userId, owner, this.leaseMs);
+        return record
+          ? { outcome: 'created', record, created: true } as const
+          : { outcome: 'state_conflict' } as const;
       },
     ));
   }
@@ -73,20 +87,23 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     await withDatabaseError('analysis_cancel', async () => {
       await this.pool.query(
         `UPDATE analyses
-         SET status = 'cancelled', started_at = COALESCE(started_at, NOW())
+         SET status = 'cancelled', started_at = COALESCE(started_at, NOW()),
+           lease_owner = NULL, lease_expires_at = NULL
          WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'processing')`,
         [analysisId, userId],
       );
     });
   }
 
-  async markFailed(analysisId: string, userId: string, errorCode: string): Promise<void> {
-    await withDatabaseError('analysis_fail', async () => {
-      await this.pool.query(
-        `UPDATE analyses SET status = 'failed', error_code = $3
+  async markFailed(analysisId: string, userId: string, errorCode: string): Promise<boolean> {
+    return withDatabaseError('analysis_fail', async () => {
+      const result = await this.pool.query(
+        `UPDATE analyses
+         SET status = 'failed', error_code = $3, lease_owner = NULL, lease_expires_at = NULL
          WHERE id = $1 AND user_id = $2 AND status = 'processing'`,
         [analysisId, userId, errorCode],
       );
+      return result.rowCount === 1;
     });
   }
 
@@ -95,19 +112,16 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     userId: string,
     report: AnalysisReportV1,
     signal?: AbortSignal,
-  ): Promise<string> {
-    const completedAt = await withDatabaseError('analysis_complete', async () => inTransaction(
+  ): Promise<string | null> {
+    return withDatabaseError('analysis_complete', () => inTransaction(
       this.pool,
       async (client) => {
         if (signal?.aborted) throw signal.reason;
         const result = await updateCompleted(client, analysisId, userId, report);
         if (signal?.aborted) throw signal.reason;
-        const row = result.rows[0];
-        return result.rowCount === 1 ? completedAtFrom(row) : null;
+        return result.rowCount === 1 ? completedAtFrom(result.rows[0]) : null;
       },
     ));
-    if (!completedAt) throw new AnalysisError('ANALYSIS_STATE_CONFLICT');
-    return completedAt;
   }
 
   listOwned(
@@ -141,7 +155,7 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     userId: string,
     original: AnalysisRecord,
     idempotencyKey?: string,
-  ): Promise<CreateAnalysisResult | null> {
+  ): Promise<CreateAnalysisOutcome> {
     return this.jobs.createRetry(userId, original, idempotencyKey);
   }
 
@@ -157,7 +171,7 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     return this.jobs.findSavedHandle(userId);
   }
 
-  recoverStale(): Promise<AnalysisRecord[]> {
-    return this.jobs.recoverStale();
+  recoverStale(owner: string = this.runtimeId, leaseMs: number = this.leaseMs): Promise<AnalysisRecord[]> {
+    return this.jobs.recoverStale(owner, leaseMs);
   }
 }

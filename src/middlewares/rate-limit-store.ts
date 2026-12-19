@@ -1,6 +1,6 @@
 import { MemoryStore } from 'express-rate-limit';
 import type { ClientRateLimitInfo, IncrementResponse, Options, Store } from 'express-rate-limit';
-import { getSharedRedis } from '../config/redis';
+import { getSharedRedis, markSharedRedisFailure, REDIS_COMMAND_TIMEOUT_MS } from '../config/redis';
 import type { RateLimitRedis } from '../config/redis';
 import { logger } from '../utils/logger';
 
@@ -48,6 +48,7 @@ interface StoreOptions {
   getRedis?: () => Promise<RateLimitRedis | undefined>;
   logWarning?: (event: string) => void;
   resolveTimeoutMs?: number;
+  commandTimeoutMs?: number;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -100,7 +101,7 @@ export class SharedRateLimitStore implements Store {
     const redis = await this.resolveRedis();
     if (!redis) return this.fallback.increment(key);
     try {
-      const pair = parsePair(await redis.eval(INCREMENT_SCRIPT, {
+      const pair = parsePair(await this.runCommand(redis, INCREMENT_SCRIPT, {
         keys: [this.redisKey(key)],
         arguments: [String(this.windowMs)],
       }));
@@ -116,7 +117,7 @@ export class SharedRateLimitStore implements Store {
     const redis = await this.resolveRedis();
     if (!redis) return this.fallback.get?.(key);
     try {
-      const pair = parsePair(await redis.eval(GET_SCRIPT, {
+      const pair = parsePair(await this.runCommand(redis, GET_SCRIPT, {
         keys: [this.redisKey(key)],
         arguments: [],
       }));
@@ -132,7 +133,7 @@ export class SharedRateLimitStore implements Store {
     const redis = await this.resolveRedis();
     if (!redis) return this.fallback.decrement(key);
     try {
-      await redis.eval(DECREMENT_SCRIPT, { keys: [this.redisKey(key)], arguments: [] });
+      await this.runCommand(redis, DECREMENT_SCRIPT, { keys: [this.redisKey(key)], arguments: [] });
     } catch {
       this.warnOnce();
       await this.fallback.decrement(key);
@@ -143,7 +144,7 @@ export class SharedRateLimitStore implements Store {
     const redis = await this.resolveRedis();
     if (!redis) return this.fallback.resetKey(key);
     try {
-      await redis.eval(RESET_SCRIPT, { keys: [this.redisKey(key)], arguments: [] });
+      await this.runCommand(redis, RESET_SCRIPT, { keys: [this.redisKey(key)], arguments: [] });
     } catch {
       this.warnOnce();
       await this.fallback.resetKey(key);
@@ -154,7 +155,7 @@ export class SharedRateLimitStore implements Store {
     const redis = await this.resolveRedis();
     if (!redis) return this.fallback.resetAll();
     try {
-      await redis.eval(RESET_ALL_SCRIPT, {
+      await this.runCommand(redis, RESET_ALL_SCRIPT, {
         keys: [],
         arguments: [`${this.prefix}:*`],
       });
@@ -166,6 +167,22 @@ export class SharedRateLimitStore implements Store {
 
   async shutdown(): Promise<void> {
     await this.fallback.shutdown?.();
+  }
+
+  private async runCommand(
+    redis: RateLimitRedis,
+    script: string,
+    options: { keys: string[]; arguments: string[] },
+  ): Promise<unknown> {
+    try {
+      return await withTimeout(
+        redis.eval(script, options),
+        this.options.commandTimeoutMs ?? REDIS_COMMAND_TIMEOUT_MS,
+      );
+    } catch (error) {
+      markSharedRedisFailure();
+      throw error;
+    }
   }
 
   private redisKey(key: string): string {

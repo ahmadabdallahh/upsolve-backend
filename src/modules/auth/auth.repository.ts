@@ -5,6 +5,8 @@ import type {
   AuthRepository as AuthRepositoryContract,
   AuthAccount,
   CreateLocalAccountInput,
+  TwoFactorChallengeInput,
+  TwoFactorChallengeRef,
   UserAccount,
 } from './auth.types';
 import type {
@@ -52,14 +54,20 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
   async findByIdentifier(identifier: string): Promise<AuthAccount | null> {
     return withDatabaseError('auth_account_lookup', async () => {
       const result = await this.pool.query<UserRow>(
-        `SELECT ${USER_COLUMNS}, password_hash
+        `SELECT ${USER_COLUMNS}, password_hash, deactivated_by_admin
          FROM users
          WHERE username = $1 OR email = $1
          LIMIT 1`,
         [identifier],
       );
       const row = result.rows[0];
-      return row ? { ...toUserAccount(row), passwordHash: row.password_hash ?? null } : null;
+      return row
+        ? {
+            ...toUserAccount(row),
+            passwordHash: row.password_hash ?? null,
+            deactivatedByAdmin: Boolean(row.deactivated_by_admin),
+          }
+        : null;
     });
   }
 
@@ -97,6 +105,43 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
     return this.verifications.verifyTwoFactor(input);
   }
 
+  createTwoFactorChallenge(input: TwoFactorChallengeInput): Promise<void> {
+    return withDatabaseError('two_factor_challenge_create', async () => {
+      await this.pool.query(
+        `INSERT INTO two_factor_challenges (jti, user_id, email, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+        [input.jti, input.userId, input.email, input.expiresAt],
+      );
+    });
+  }
+
+  consumeTwoFactorChallenge(input: TwoFactorChallengeRef): Promise<boolean> {
+    return withDatabaseError('two_factor_challenge_consume', async () => {
+      const result = await this.pool.query(
+        `UPDATE two_factor_challenges
+         SET consumed_at = now()
+         WHERE jti = $1 AND user_id = $2 AND email = $3
+           AND consumed_at IS NULL AND expires_at > now()
+         RETURNING jti`,
+        [input.jti, input.userId, input.email],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  hasActiveTwoFactorChallenge(input: TwoFactorChallengeRef): Promise<boolean> {
+    return withDatabaseError('two_factor_challenge_lookup', async () => {
+      const result = await this.pool.query(
+        `SELECT 1 FROM two_factor_challenges
+         WHERE jti = $1 AND user_id = $2 AND email = $3
+           AND consumed_at IS NULL AND expires_at > now()
+         LIMIT 1`,
+        [input.jti, input.userId, input.email],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
   confirmEmail(input: ConfirmEmailInput): Promise<boolean> {
     return this.verifications.confirmEmail(input);
   }
@@ -110,7 +155,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
       const result = await this.pool.query(
         `UPDATE users
          SET deactivated_at = NULL, deactivated_by_admin = false, updated_at = now()
-         WHERE id = $1 AND deactivated_at IS NOT NULL`,
+         WHERE id = $1 AND deactivated_at IS NOT NULL AND deactivated_by_admin = false`,
         [userId],
       );
       return result.rowCount === 1;

@@ -68,7 +68,7 @@ export async function insertAdminAuditEvent(
       input.action,
       JSON.stringify({ ...input.metadata, ...attribution }),
       input.ip,
-      input.userAgent,
+      input.userAgent ? input.userAgent.slice(0, 512) : null,
     ],
   );
 }

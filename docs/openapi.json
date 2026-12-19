@@ -31,6 +31,9 @@
         },
         {
             "name": "coach"
+        },
+        {
+            "name": "ai"
         }
     ],
     "components": {
@@ -1135,6 +1138,298 @@
                         }
                     }
                 }
+            },
+            "AiProvider": {
+                "type": "string",
+                "enum": [
+                    "gemini",
+                    "xai",
+                    "deepseek",
+                    "opencode",
+                    "custom"
+                ],
+                "description": "User-selectable AI provider ID."
+            },
+            "AiReportProvider": {
+                "type": "string",
+                "enum": [
+                    "google-genai",
+                    "xai",
+                    "deepseek",
+                    "opencode",
+                    "custom"
+                ],
+                "description": "Provider name recorded in report metadata.ai.provider."
+            },
+            "AiModelTier": {
+                "type": "string",
+                "enum": [
+                    "free",
+                    "paid"
+                ]
+            },
+            "AiModelCapability": {
+                "type": "string",
+                "enum": [
+                    "fast",
+                    "reasoning",
+                    "coding"
+                ]
+            },
+            "AiCatalogModel": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "id",
+                    "label",
+                    "tier",
+                    "capabilities"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "tier": {
+                        "$ref": "#/components/schemas/AiModelTier"
+                    },
+                    "capabilities": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiModelCapability"
+                        }
+                    }
+                }
+            },
+            "AiCatalogProvider": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "id",
+                    "label",
+                    "kind",
+                    "baseUrl",
+                    "models"
+                ],
+                "properties": {
+                    "id": {
+                        "$ref": "#/components/schemas/AiProvider"
+                    },
+                    "label": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "gemini",
+                            "openai-compatible"
+                        ]
+                    },
+                    "baseUrl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "models": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiCatalogModel"
+                        }
+                    }
+                }
+            },
+            "AiCatalog": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "capabilities",
+                    "tiers",
+                    "providers"
+                ],
+                "properties": {
+                    "capabilities": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiModelCapability"
+                        }
+                    },
+                    "tiers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiModelTier"
+                        }
+                    },
+                    "providers": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiCatalogProvider"
+                        }
+                    }
+                }
+            },
+            "CustomAiModel": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "id"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Trimmed model ID."
+                    },
+                    "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "description": "Trimmed display label."
+                    },
+                    "tier": {
+                        "$ref": "#/components/schemas/AiModelTier"
+                    },
+                    "capabilities": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "uniqueItems": true,
+                        "items": {
+                            "$ref": "#/components/schemas/AiModelCapability"
+                        }
+                    }
+                }
+            },
+            "AiCredential": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "provider",
+                    "keyLast4",
+                    "status",
+                    "lastValidatedAt",
+                    "baseUrl",
+                    "customName",
+                    "customModels"
+                ],
+                "properties": {
+                    "provider": {
+                        "$ref": "#/components/schemas/AiProvider"
+                    },
+                    "keyLast4": {
+                        "type": "string",
+                        "minLength": 4,
+                        "maxLength": 4,
+                        "description": "Masked key suffix only; full key is write-only."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "valid",
+                            "invalid"
+                        ]
+                    },
+                    "lastValidatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "baseUrl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "customName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "customModels": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/CustomAiModel"
+                        }
+                    }
+                }
+            },
+            "AiPreference": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "provider",
+                    "model"
+                ],
+                "properties": {
+                    "provider": {
+                        "$ref": "#/components/schemas/AiProvider"
+                    },
+                    "model": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                    }
+                }
+            },
+            "AiSettingsResponse": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "catalog",
+                    "credentials",
+                    "preference"
+                ],
+                "properties": {
+                    "catalog": {
+                        "$ref": "#/components/schemas/AiCatalog"
+                    },
+                    "credentials": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/AiCredential"
+                        }
+                    },
+                    "preference": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AiPreference"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                }
+            },
+            "SaveAiKeyRequest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                    "apiKey"
+                ],
+                "properties": {
+                    "apiKey": {
+                        "type": "string",
+                        "minLength": 4,
+                        "maxLength": 512,
+                        "description": "Trimmed provider API key."
+                    },
+                    "baseUrl": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500,
+                        "description": "Required for custom provider; ignored for presets. Production requires HTTPS and public DNS resolution (DNS-rebinding residual risk documented)."
+                    },
+                    "customName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80,
+                        "description": "Custom provider display name; defaults to \"Custom provider\"."
+                    },
+                    "customModels": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "$ref": "#/components/schemas/CustomAiModel"
+                        },
+                        "description": "Custom provider models, deduped by trimmed id (last wins)."
+                    }
+                }
             }
         }
     },
@@ -1293,11 +1588,8 @@
                             }
                         }
                     },
-                    "401": {
-                        "description": "invalid credentials"
-                    },
                     "202": {
-                        "description": "Two-factor authentication required; no session cookie is created and a 6-digit code is emailed. challengeToken is required for verify and resend.",
+                        "description": "Two-factor authentication required; no session cookie is created and a 6-digit code is emailed. Returns {data:{twoFactorRequired:true,email,challengeToken}}. The signed time-limited challengeToken includes a random jti persisted in two_factor_challenges and is required for verify and resend.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1323,7 +1615,7 @@
                                                 },
                                                 "challengeToken": {
                                                     "type": "string",
-                                                    "description": "Signed, time-limited token binding the 2FA challenge to the password-verified login attempt."
+                                                    "description": "Signed, time-limited token binding the 2FA challenge (including persisted jti) to the password-verified login attempt; required for verify and resend."
                                                 }
                                             }
                                         }
@@ -1331,6 +1623,9 @@
                                 }
                             }
                         }
+                    },
+                    "401": {
+                        "description": "invalid credentials"
                     }
                 }
             }
@@ -1377,7 +1672,7 @@
                 },
                 "responses": {
                     "200": {
-                        "description": "Logged in; rotates session, sets HttpOnly cfai.sid cookie, records login audit, returns data.user publicUser with role and twoFactorEnabled."
+                        "description": "Logged in; verifies code then atomically consumes the single-use persisted two_factor_challenges row, rotates session, sets HttpOnly cfai.sid cookie, records login audit, and returns data.user publicUser with role and twoFactorEnabled. Replaying a consumed/expired challenge returns 422 INVALID_TWO_FACTOR_CHALLENGE without creating a session."
                     },
                     "400": {
                         "description": "BAD_REQUEST"
@@ -1386,7 +1681,7 @@
                         "description": "CSRF_INVALID, ACCOUNT_DEACTIVATED, or EMAIL_VERIFICATION_REQUIRED"
                     },
                     "422": {
-                        "description": "VALIDATION_ERROR, INVALID_TWO_FACTOR_CHALLENGE (missing/invalid/expired challenge token or user/email mismatch), or INVALID_VERIFICATION_CODE (invalid/expired code)"
+                        "description": "VALIDATION_ERROR, INVALID_TWO_FACTOR_CHALLENGE (invalid/expired/consumed/mismatched challenge token or user/email mismatch), or INVALID_VERIFICATION_CODE (invalid/expired/consumed code)."
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -1434,7 +1729,7 @@
                 },
                 "responses": {
                     "202": {
-                        "description": "Accepted with data.message; sends a new code only when two-factor is enabled and the challenge token is valid (60-second cooldown)."
+                        "description": "Accepted with data.message; sends a new code only when two-factor is enabled, the challenge token matches an active unconsumed unexpired two_factor_challenges row, and the 60-second cooldown allows."
                     },
                     "400": {
                         "description": "BAD_REQUEST"
@@ -1443,7 +1738,7 @@
                         "description": "CSRF_INVALID"
                     },
                     "422": {
-                        "description": "VALIDATION_ERROR or INVALID_TWO_FACTOR_CHALLENGE (missing/invalid/expired challenge token or user/email mismatch)"
+                        "description": "VALIDATION_ERROR or INVALID_TWO_FACTOR_CHALLENGE (missing/invalid/expired/consumed/replayed challenge token, user/email mismatch, or no active persisted challenge row)."
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -1977,17 +2272,17 @@
                     "200": {
                         "description": "text/event-stream"
                     },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
                     "403": {
                         "description": "EMAIL_VERIFICATION_REQUIRED or CSRF_INVALID"
                     },
                     "409": {
-                        "description": "idempotency conflict"
+                        "description": "IDEMPOTENCY_CONFLICT or ANALYSIS_STATE_CONFLICT (state changed before processing start)"
                     },
                     "422": {
-                        "description": "VALIDATION_ERROR (invalid body/selection) or ANALYSIS_SELECTION_EMPTY (selection matched zero submissions)"
-                    },
-                    "401": {
-                        "description": "AUTH_REQUIRED"
+                        "description": "VALIDATION_ERROR (invalid body/selection)"
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -2029,12 +2324,12 @@
                                         "maxLength": 128
                                     }
                                 },
-                                "description": "Strict. codeforcesUsername optional when saved handle exists; aiProvider+aiModel together optional; optional selection for scoped analysis (0 selected submissions -> 422 ANALYSIS_SELECTION_EMPTY)."
+                                "description": "Strict. codeforcesUsername optional when saved handle exists; aiProvider+aiModel together optional; optional selection for scoped analysis (zero selected submissions -> HTTP 200 SSE meta then terminal error event code ANALYSIS_SELECTION_EMPTY; persists failed row with that error_code)."
                             }
                         }
                     }
                 },
-                "description": "Creates an owned analysis and streams SSE. Optional strict selection filters full Codeforces history before deterministic/AI processing; normalized selection persisted and added as metadata.selection in scoped reports only. Idempotency replays original analysis regardless of changed payload; retry preserves selection."
+                "description": "Creates an owned analysis and streams SSE. Optional strict selection filters full Codeforces history before deterministic/AI processing; zero selected submissions streams meta then error event ANALYSIS_SELECTION_EMPTY and persists failed row. Normalized selection persisted and added as metadata.selection in scoped reports only. Processing uses 5-minute lease with stale recovery bounded to concurrency 4. Idempotency replays original analysis regardless of changed payload; retry preserves selection. Cancel/complete/fail races emit ANALYSIS_CANCELLED without duplicate notifications; provider fallback preserves completed sections/no duplicate section events/non-decreasing progress."
             },
             "get": {
                 "tags": [
@@ -2128,11 +2423,11 @@
                     "200": {
                         "description": "analysis; includes selection (normalized object or null)"
                     },
-                    "404": {
-                        "description": "NOT_FOUND"
-                    },
                     "401": {
                         "description": "AUTH_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -2255,22 +2550,22 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "text/event-stream; retry preserves original selection (retry body selection ignored)"
-                    },
-                    "409": {
-                        "description": "ANALYSIS_NOT_RETRYABLE or IDEMPOTENCY_CONFLICT"
+                        "description": "text/event-stream; retry preserves original selection (retry body selection ignored); enforces verified+active user; zero-submission scoped retry streams meta then error event ANALYSIS_SELECTION_EMPTY and persists failed row."
                     },
                     "401": {
                         "description": "AUTH_REQUIRED"
                     },
                     "403": {
-                        "description": "EMAIL_VERIFICATION_REQUIRED or CSRF_INVALID"
+                        "description": "EMAIL_VERIFICATION_REQUIRED (verified and active account required) or CSRF_INVALID"
                     },
                     "404": {
                         "description": "NOT_FOUND"
                     },
+                    "409": {
+                        "description": "ANALYSIS_NOT_RETRYABLE, IDEMPOTENCY_CONFLICT, or ANALYSIS_STATE_CONFLICT (state changed before processing start)"
+                    },
                     "422": {
-                        "description": "VALIDATION_ERROR"
+                        "description": "VALIDATION_ERROR (selection-empty is streamed after HTTP 200 as SSE error event ANALYSIS_SELECTION_EMPTY, not a pre-stream 422)"
                     },
                     "429": {
                         "description": "RATE_LIMITED"
@@ -2350,7 +2645,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -2517,11 +2812,23 @@
                     "401": {
                         "description": "invalid credentials"
                     },
+                    "403": {
+                        "description": "CSRF_INVALID, ACCOUNT_DEACTIVATED (admin-deactivated account cannot self-reactivate), or EMAIL_VERIFICATION_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND (state race)"
+                    },
                     "409": {
-                        "description": "account already active"
+                        "description": "ACCOUNT_NOT_DEACTIVATED (account already active)"
                     },
                     "422": {
-                        "description": "validation error"
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
                     }
                 }
             }
@@ -4086,7 +4393,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Admin read-only export of any completed analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Admin read-only export. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -4590,6 +4897,9 @@
                     "404": {
                         "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
                     "422": {
                         "description": "VALIDATION_ERROR"
                     },
@@ -4598,9 +4908,6 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR or stored report invalid"
-                    },
-                    "409": {
-                        "description": "ANALYSIS_NOT_COMPLETED"
                     }
                 }
             }
@@ -4645,7 +4952,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Coach read-only export for an eligible assigned student analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics, difficulty, strengths, growth areas, and AI interpretations (with metadata.selection when scoped). csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Coach read-only export for an eligible assigned student analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -4674,6 +4981,9 @@
                     "404": {
                         "description": "NOT_FOUND (unassigned/student-side-ineligible student or analysis not owned by student; hidden to eligible coach)"
                     },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
                     "422": {
                         "description": "VALIDATION_ERROR"
                     },
@@ -4682,9 +4992,6 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR or stored report invalid"
-                    },
-                    "409": {
-                        "description": "ANALYSIS_NOT_COMPLETED"
                     }
                 }
             }
@@ -4978,6 +5285,9 @@
                     "404": {
                         "description": "NOT_FOUND (account row missing before or after confirmation)"
                     },
+                    "409": {
+                        "description": "TWO_FACTOR_ALREADY_ENABLED"
+                    },
                     "422": {
                         "description": "VALIDATION_ERROR or INVALID_VERIFICATION_CODE"
                     },
@@ -4986,9 +5296,268 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/ai/settings": {
+            "get": {
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get AI provider catalog, masked credentials, and saved default preference",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "AI settings. Returns {data:{catalog:{capabilities,tiers,providers:[{id,label,kind,baseUrl,models:[{id,label,tier,capabilities}]}]},credentials:[{provider,keyLast4,status,lastValidatedAt,baseUrl,customName,customModels}],preference:{provider,model}|null}}.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/AiSettingsResponse"
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
-                    "409": {
-                        "description": "TWO_FACTOR_ALREADY_ENABLED"
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/ai/keys/{provider}": {
+            "put": {
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Validate and save encrypted AI provider API key",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "provider",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "gemini",
+                                "xai",
+                                "deepseek",
+                                "opencode",
+                                "custom"
+                            ]
+                        },
+                        "description": "AI provider ID."
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SaveAiKeyRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Masked saved credential {data:{provider,keyLast4,status:\"valid\",lastValidatedAt,baseUrl,customName,customModels}}. Before saving, calls the provider free GET /models endpoint with traceparent propagation and unread-body cancellation; invalid keys preserve the previous saved key.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/AiCredential"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, AI_BASE_URL_REQUIRED (custom provider missing baseUrl), AI_BASE_URL_INVALID (invalid URL, non-HTTPS in production, or resolves to a private/invalid IPv4/IPv6 address), or AI_KEY_INVALID (provider 400/401/403/404 or redirect)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    },
+                    "502": {
+                        "description": "AI_PROVIDER_UNAVAILABLE (network/timeout/5xx from provider)"
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Delete saved AI provider key",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "provider",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "gemini",
+                                "xai",
+                                "deepseek",
+                                "opencode",
+                                "custom"
+                            ]
+                        },
+                        "description": "AI provider ID."
+                    },
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Deleted (idempotent if absent); clears saved default preference when it used that provider. Returns {data:{provider}}.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "required": [
+                                                "provider"
+                                            ],
+                                            "properties": {
+                                                "provider": {
+                                                    "$ref": "#/components/schemas/AiProvider"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR (invalid provider)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/ai/preference": {
+            "put": {
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Save default AI provider and model preference",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AiPreference"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Saved default preference {data:{provider,model}}; requires a saved credential for the provider and a catalog/custom-model allowed model.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/AiPreference"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, AI_PROVIDER_NOT_CONFIGURED (no saved credential for provider), or AI_MODEL_INVALID (model not allowed for provider/custom models)"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
                     }
                 }
             }

@@ -32,6 +32,7 @@ export class BoundedTtlCache<T> {
   }
 
   getOrLoad(key: string, loader: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    this.purgeExpired();
     const cached = this.getFresh(key);
     if (cached !== undefined) return Promise.resolve(cached);
 
@@ -83,6 +84,13 @@ export class BoundedTtlCache<T> {
     return promise;
   }
 
+  private purgeExpired(): void {
+    const now = this.options.now();
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= now) this.deleteEntry(key);
+    }
+  }
+
   private getFresh(key: string): T | undefined {
     const entry = this.entries.get(key);
     if (!entry) return undefined;
@@ -104,6 +112,9 @@ export class BoundedTtlCache<T> {
       if (oldestKey === undefined) break;
       this.deleteEntry(oldestKey);
     }
+    // A single entry heavier than maxTotalWeight is still cached after evicting
+    // everything else; the next insert evicts it, so memory stays bounded by one
+    // oversized entry plus the budget.
     this.entries.set(key, {
       value,
       expiresAt: this.options.now() + this.options.ttlMs,

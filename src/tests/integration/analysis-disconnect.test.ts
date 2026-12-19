@@ -104,7 +104,7 @@ describe('analysis durable jobs', () => {
     const gate = new Promise<void>((resolve) => { releaseCodeforces = resolve; });
     const complete = jest.fn().mockResolvedValue('2026-01-03T10:16:00.000Z');
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete,
@@ -159,7 +159,7 @@ describe('analysis durable jobs', () => {
     const cancellationPersisted = new Promise<void>((resolve) => { resolveCancellationPersisted = resolve; });
     const markCancelled = jest.fn().mockImplementation(async () => resolveCancellationPersisted());
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       markCancelled,
       markFailed: jest.fn(),
       complete: jest.fn(),

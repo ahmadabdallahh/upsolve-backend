@@ -1,5 +1,6 @@
 import type { NormalizedSubmission } from '../../codeforces/normalizer';
 import type { EvidenceSignal, TopicStatistic, TopicStrengthEntry } from './analysis.types';
+import { compareCodePoints } from './compare';
 import { compareSubmissions } from './problem-index';
 
 const STRONG_ATTEMPT_MINIMUM = 5;
@@ -102,14 +103,4 @@ function bucketSubmissions(
 function acceptedRate(submissions: NormalizedSubmission[]): number | null {
   if (!submissions.length) return null;
   return submissions.filter(({ verdict }) => verdict === 'accepted').length / submissions.length;
-}
-
-function compareCodePoints(left: string, right: string): number {
-  const leftPoints = Array.from(left, (char) => char.codePointAt(0)!);
-  const rightPoints = Array.from(right, (char) => char.codePointAt(0)!);
-  const length = Math.min(leftPoints.length, rightPoints.length);
-  for (let index = 0; index < length; index += 1) {
-    if (leftPoints[index] !== rightPoints[index]) return leftPoints[index]! - rightPoints[index]!;
-  }
-  return leftPoints.length - rightPoints.length;
 }

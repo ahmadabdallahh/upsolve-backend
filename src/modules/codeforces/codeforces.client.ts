@@ -26,7 +26,7 @@ import type {
 
 const HANDLE_PATTERN = /^[A-Za-z0-9_-]{3,24}$/;
 const SUBMISSION_PAGE_SIZE = 5_000;
-const MAX_SUBMISSIONS = 500_000;
+const MAX_SUBMISSIONS = 250_000;
 
 export interface CodeforcesClient {
   getUserInfo(handle: string, signal: AbortSignal): Promise<NormalizedProfile>;
@@ -72,7 +72,7 @@ export class CodeforcesHttpClient implements CodeforcesClient {
     const submissions: NormalizedSubmission[] = [];
 
     for (let from = 1; from <= MAX_SUBMISSIONS; from += SUBMISSION_PAGE_SIZE) {
-      if (signal.aborted) throw signal.reason;
+      if (signal.aborted) throw abortReason(signal);
       const page = await this.fetchSubmissionPage(normalizedHandle, from, SUBMISSION_PAGE_SIZE, signal);
       submissions.push(...page.map(normalizeSubmission));
       if (page.length < SUBMISSION_PAGE_SIZE) return submissions;
@@ -122,4 +122,8 @@ export class CodeforcesHttpClient implements CodeforcesClient {
 function validateHandle(handle: string): string {
   if (!HANDLE_PATTERN.test(handle)) throw new CodeforcesError('CODEFORCES_INVALID_HANDLE', 422);
   return handle;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
 }

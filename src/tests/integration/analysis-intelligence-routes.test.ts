@@ -277,6 +277,7 @@ describe('analysis intelligence routes', () => {
     const csrf = await client.get('/csrf').set('Origin', FRONTEND_ORIGIN);
     const token = csrf.body.data.csrfToken as string;
     repository.createAndStart.mockResolvedValue({
+      outcome: 'created',
       record: {
         ...record,
         id: thirdId,

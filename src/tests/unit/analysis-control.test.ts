@@ -42,6 +42,7 @@ describe('AnalysisService control flows', () => {
     const repo = repository({
       findSavedHandle: jest.fn().mockResolvedValue('saved_user'),
       createAndStart: jest.fn().mockResolvedValue({
+        outcome: 'created',
         record: { ...record, codeforcesUsername: 'saved_user' },
         created: true,
       }),
@@ -63,7 +64,7 @@ describe('AnalysisService control flows', () => {
     const retried = { ...record, id: 'b1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c', status: 'processing' as const };
     const repo = repository({
       findOwned: jest.fn().mockResolvedValue(record),
-      createRetry: jest.fn().mockResolvedValue({ record: retried, created: true }),
+      createRetry: jest.fn().mockResolvedValue({ outcome: 'created', record: retried, created: true }),
     });
     const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
 

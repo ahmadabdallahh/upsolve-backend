@@ -4,6 +4,8 @@ import { createRateLimitStore } from './rate-limit-store';
 
 type RateLimitCategory =
   | 'auth'
+  | 'login'
+  | 'two-factor'
   | 'oauth'
   | 'verification'
   | 'recovery'
@@ -29,6 +31,18 @@ export interface RateLimitOverride {
 
 const policies: Record<RateLimitCategory, RateLimitPolicy> = {
   auth: { windowMs: 60_000, ipLimit: 10 },
+  login: {
+    windowMs: 60_000,
+    ipLimit: 10,
+    identityLimit: 5,
+    identityKey: accountKey,
+  },
+  'two-factor': {
+    windowMs: 15 * 60_000,
+    ipLimit: 10,
+    identityLimit: 5,
+    identityKey: accountKey,
+  },
   oauth: { windowMs: 15 * 60_000, ipLimit: 10 },
   verification: {
     windowMs: 15 * 60_000,
@@ -55,6 +69,8 @@ export function createEndpointRateLimiters(
 ): Record<RateLimitCategory, RequestHandler[]> {
   return {
     auth: createCategoryLimiters('auth', overrides),
+    login: createCategoryLimiters('login', overrides),
+    'two-factor': createCategoryLimiters('two-factor', overrides),
     oauth: createCategoryLimiters('oauth', overrides),
     verification: createCategoryLimiters('verification', overrides),
     recovery: createCategoryLimiters('recovery', overrides),

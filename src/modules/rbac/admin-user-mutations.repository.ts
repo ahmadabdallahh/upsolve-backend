@@ -55,7 +55,26 @@ export class PostgresAdminUserMutationsRepository {
       const row = await lockAdminUser(client, input.targetUserId);
       if (!row) return { status: 'not_found' };
       if (row.deactivated_at !== null) {
-        return { status: 'unchanged', user: mapAdminUser(row) };
+        if (row.deactivated_by_admin) {
+          return { status: 'unchanged', user: mapAdminUser(row) };
+        }
+        const elevated = await client.query<AdminUserRow>(
+          `UPDATE users SET deactivated_by_admin = true, updated_at = now()
+           WHERE id = $1
+           RETURNING ${ADMIN_USER_COLUMNS}`,
+          [input.targetUserId],
+        );
+        const elevatedRow = elevated.rows[0];
+        if (!elevatedRow) throw new Error('User deactivate did not return a row.');
+        await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [input.targetUserId]);
+        await insertAudit(client, {
+          actorUserId: input.actorUserId,
+          targetUserId: input.targetUserId,
+          action: 'user_deactivated',
+          metadata: { previousDeactivatedByAdmin: false },
+          context: input.context,
+        });
+        return { status: 'changed', user: mapAdminUser(elevatedRow) };
       }
       if (row.role === 'admin') {
         const activeAdmins = await countActiveAdmins(client);

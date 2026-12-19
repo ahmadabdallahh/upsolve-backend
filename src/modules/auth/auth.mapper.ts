@@ -24,6 +24,7 @@ export interface UserRow {
   links?: unknown;
   avatar_key?: string | null;
   deactivated_at?: Date | string | null;
+  deactivated_by_admin?: boolean | null;
   two_factor_enabled?: boolean;
   has_password?: boolean;
 }

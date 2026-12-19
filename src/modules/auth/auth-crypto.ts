@@ -34,6 +34,7 @@ interface TwoFactorChallengePayload {
   email: string;
   expiresAt: number;
   nonce: string;
+  jti: string;
 }
 
 export function createTwoFactorChallenge(
@@ -41,12 +42,14 @@ export function createTwoFactorChallenge(
   userId: string,
   email: string,
   expiresAt: Date,
+  jti: string,
 ): string {
   const payload = Buffer.from(JSON.stringify({
     userId,
     email,
     expiresAt: expiresAt.getTime(),
     nonce: randomBytes(24).toString('base64url'),
+    jti,
   } satisfies TwoFactorChallengePayload)).toString('base64url');
   const signature = signChallenge(secret, payload);
   return `${payload}.${signature}`;
@@ -56,7 +59,7 @@ export function verifyTwoFactorChallenge(
   secret: string,
   token: string | undefined,
   now: Date,
-): { userId: string; email: string } | null {
+): { userId: string; email: string; jti: string } | null {
   if (!token) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
@@ -69,7 +72,7 @@ export function verifyTwoFactorChallenge(
     return null;
   }
   if (!isChallengePayload(parsed) || parsed.expiresAt <= now.getTime()) return null;
-  return { userId: parsed.userId, email: parsed.email };
+  return { userId: parsed.userId, email: parsed.email, jti: parsed.jti };
 }
 
 function signChallenge(secret: string, payload: string): string {
@@ -84,5 +87,7 @@ function isChallengePayload(value: unknown): value is TwoFactorChallengePayload 
   return typeof payload.userId === 'string'
     && typeof payload.email === 'string'
     && typeof payload.expiresAt === 'number'
-    && typeof payload.nonce === 'string';
+    && typeof payload.nonce === 'string'
+    && typeof payload.jti === 'string'
+    && payload.jti.length > 0;
 }

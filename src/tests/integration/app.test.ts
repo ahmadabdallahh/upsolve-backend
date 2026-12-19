@@ -40,6 +40,34 @@ describe('application HTTP boundary', () => {
       .send({ value: 'x'.repeat(110_000) });
     expect(oversized.status).toBe(413);
     expect(oversized.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
+
+    const badCharset = await request(app)
+      .post('/')
+      .set('Content-Type', 'application/json; charset=latin1')
+      .send('{}');
+    expect(badCharset.status).toBe(415);
+    expect(badCharset.body).toMatchObject({ error: { code: 'UNSUPPORTED_MEDIA_TYPE' } });
+
+    const badEncoding = await request(app)
+      .post('/')
+      .set('Content-Type', 'application/json')
+      .set('Content-Encoding', 'compress')
+      .send('{}');
+    expect(badEncoding.status).toBe(415);
+    expect(badEncoding.body).toMatchObject({ error: { code: 'UNSUPPORTED_MEDIA_TYPE' } });
+  });
+
+  it('allows tracing headers in CORS preflight', async () => {
+    const response = await request(app)
+      .options('/api/v1/auth/csrf')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'traceparent, X-Request-Id');
+
+    expect(response.status).toBe(204);
+    expect(response.headers['access-control-allow-origin']).toBe(FRONTEND_ORIGIN);
+    expect(response.headers['access-control-allow-headers']?.toLowerCase()).toContain('traceparent');
+    expect(response.headers['access-control-allow-headers']?.toLowerCase()).toContain('x-request-id');
   });
 
   it('runs initial admin middleware before the CSRF token route', async () => {

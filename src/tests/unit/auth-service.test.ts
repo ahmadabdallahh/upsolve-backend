@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { AuthService } from '../../modules/auth/auth.service';
 import type { AuthRepository, PasswordHasher, UserAccount } from '../../modules/auth/auth.types';
 import type { MailDelivery } from '../../modules/mail/mail.types';
-import { createProtectedToken, createTwoFactorChallenge } from '../../modules/auth/auth-crypto';
+import { createProtectedToken, createTwoFactorChallenge, verifyTwoFactorChallenge } from '../../modules/auth/auth-crypto';
 const SECRET = 'a-test-hmac-secret-that-is-long-enough-123';
 const user: UserAccount = {
   id: 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac', username: 'coder_17', email: 'coder@example.com',
@@ -11,6 +12,7 @@ const user: UserAccount = {
 function createService(
   repositoryOverrides: Partial<AuthRepository> = {},
   mailerOverrides: Partial<MailDelivery> = {},
+  configOverrides: { unknownAccountDelayMs?: number } = {},
 ) {
   const repository: AuthRepository = {
     createLocalAccount: jest.fn().mockResolvedValue(user),
@@ -18,6 +20,9 @@ function createService(
     findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: user.isVerified }),
     issueVerification: jest.fn().mockResolvedValue(true),
     verifyTwoFactor: jest.fn().mockResolvedValue(true),
+    createTwoFactorChallenge: jest.fn().mockResolvedValue(undefined),
+    consumeTwoFactorChallenge: jest.fn().mockResolvedValue(true),
+    hasActiveTwoFactorChallenge: jest.fn().mockResolvedValue(true),
     confirmEmail: jest.fn().mockResolvedValue(true),
     resetPassword: jest.fn().mockResolvedValue(true),
     reactivateAccount: jest.fn().mockResolvedValue(true),
@@ -38,7 +43,11 @@ function createService(
     compare: jest.fn().mockResolvedValue(true),
   };
   return {
-    service: new AuthService(repository, mailer, passwords, { hmacSecret: SECRET, bcryptRounds: 12 }),
+    service: new AuthService(repository, mailer, passwords, {
+      hmacSecret: SECRET,
+      bcryptRounds: 12,
+      ...configOverrides,
+    }),
     repository,
     mailer,
     passwords,
@@ -65,18 +74,60 @@ describe('AuthService', () => {
     })).resolves.toBeUndefined();
     expect(mailer.sendVerification).not.toHaveBeenCalled();
   });
-  it('does not wait for SMTP delivery before acknowledging signup or recovery', async () => {
+  it('awaits mail delivery and keeps success when delivery fails', async () => {
     let finishDelivery!: () => void;
     const pendingDelivery = new Promise<void>((resolve) => { finishDelivery = resolve; });
     const { service, mailer } = createService({}, {
       sendVerification: jest.fn().mockReturnValue(pendingDelivery),
       sendPasswordReset: jest.fn().mockReturnValue(pendingDelivery),
     });
-    await service.signup({ username: 'coder_17', email: 'coder@example.com', password: 'a secure passphrase' });
-    await service.forgotPassword('coder@example.com');
+    const signup = service.signup({
+      username: 'coder_17',
+      email: 'coder@example.com',
+      password: 'a secure passphrase',
+    });
+    const forgot = service.forgotPassword('coder@example.com');
+    let signupSettled = false;
+    let forgotSettled = false;
+    void signup.then(() => { signupSettled = true; });
+    void forgot.then(() => { forgotSettled = true; });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
     expect(mailer.sendVerification).toHaveBeenCalled();
     expect(mailer.sendPasswordReset).toHaveBeenCalled();
+    expect(signupSettled).toBe(false);
+    expect(forgotSettled).toBe(false);
     finishDelivery();
+    await Promise.all([signup, forgot]);
+
+    const failing = createService({}, {
+      sendVerification: jest.fn().mockRejectedValue(new Error('smtp down')),
+    });
+    await expect(failing.service.signup({
+      username: 'coder_17',
+      email: 'coder@example.com',
+      password: 'a secure passphrase',
+    })).resolves.toBeUndefined();
+  });
+  it('performs a configurable timing delay for unknown accounts on recovery and resend', async () => {
+    jest.useFakeTimers();
+    try {
+      const { service } = createService(
+        { findByEmail: jest.fn().mockResolvedValue(null) },
+        {},
+        { unknownAccountDelayMs: 5 },
+      );
+      let settled = false;
+      const forgot = service.forgotPassword('missing@example.com');
+      const resend = service.resendVerification('missing@example.com');
+      void forgot.then(() => { settled = true; });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(5);
+      await expect(forgot).resolves.toBeUndefined();
+      await expect(resend).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
   it('requires valid credentials and verified email before returning the public user', async () => {
     const { service, passwords } = createService();
@@ -128,7 +179,7 @@ describe('AuthService', () => {
     await expect(service.login({ identifier: 'coder_17', password: 'correct password' }))
       .resolves.toMatchObject({ twoFactorRequired: false, user: { role: 'admin' } });
   });
-  it('challenges two-factor login with an HMAC code and bound challenge, without login audit yet', async () => {
+  it('challenges two-factor login with an HMAC code and persisted single-use jti challenge, without login audit yet', async () => {
     const enabled = { ...user, twoFactorEnabled: true };
     const { service, repository, mailer } = createService({
       findByIdentifier: jest.fn().mockResolvedValue({ ...enabled, passwordHash: 'stored-hash' }),
@@ -137,12 +188,18 @@ describe('AuthService', () => {
     expect(outcome).toMatchObject({ twoFactorRequired: true, email: enabled.email });
     if (!outcome.twoFactorRequired) throw new Error('Expected two-factor challenge');
     expect(outcome.challengeToken).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const stored = (repository.createTwoFactorChallenge as jest.Mock).mock.calls[0]![0];
+    expect(stored).toMatchObject({ userId: enabled.id, email: enabled.email });
+    expect(stored.jti).toMatch(/^[0-9a-f-]{36}$/);
+    expect(stored.expiresAt).toBeInstanceOf(Date);
+    expect(verifyTwoFactorChallenge(SECRET, outcome.challengeToken, new Date()))
+      .toMatchObject({ userId: enabled.id, email: enabled.email, jti: stored.jti });
     const issue = (repository.issueVerification as jest.Mock).mock.calls[0]![0];
     const code = (mailer.sendTwoFactorCode as jest.Mock).mock.calls[0]![1] as string;
     expect(issue.purpose).toBe('two_factor');
     expect(issue.codeHash).toBe(createProtectedToken(SECRET, 'two_factor', enabled.id, code));
   });
-  it('verifies a two-factor login code with a bound challenge and rejects bad challenges or codes', async () => {
+  it('verifies and atomically consumes a two-factor challenge, rejecting replay or bad input', async () => {
     const enabled = { ...user, twoFactorEnabled: true };
     const { service, repository } = createService({
       findByIdentifier: jest.fn().mockResolvedValue({ ...enabled, passwordHash: 'stored-hash' }),
@@ -150,23 +207,30 @@ describe('AuthService', () => {
     const outcome = await service.login({ identifier: 'coder_17', password: 'correct password' });
     if (!outcome.twoFactorRequired) throw new Error('Expected two-factor challenge');
     const { challengeToken } = outcome;
+    const stored = (repository.createTwoFactorChallenge as jest.Mock).mock.calls[0]![0];
     await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456', challengeToken }))
       .resolves.toEqual(enabled);
     expect(repository.verifyTwoFactor).toHaveBeenCalledWith({
       email: enabled.email, userId: enabled.id,
       codeHash: createProtectedToken(SECRET, 'two_factor', enabled.id, '123456'),
     });
+    expect(repository.consumeTwoFactorChallenge).toHaveBeenCalledWith({
+      jti: stored.jti, userId: enabled.id, email: enabled.email,
+    });
     for (const token of [`${challengeToken}x`, createTwoFactorChallenge(
-      SECRET, enabled.id, enabled.email, new Date(Date.now() - 1_000),
+      SECRET, enabled.id, enabled.email, new Date(Date.now() - 1_000), randomUUID(),
     )]) {
       await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456', challengeToken: token }))
         .rejects.toMatchObject({ status: 422, code: 'INVALID_TWO_FACTOR_CHALLENGE' });
     }
+    repository.consumeTwoFactorChallenge = jest.fn().mockResolvedValue(false);
+    await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456', challengeToken }))
+      .rejects.toMatchObject({ status: 422, code: 'INVALID_TWO_FACTOR_CHALLENGE' });
     repository.verifyTwoFactor = jest.fn().mockResolvedValue(false);
     await expect(service.verifyTwoFactorLogin({ email: enabled.email, code: '123456', challengeToken }))
       .rejects.toMatchObject({ status: 422, code: 'INVALID_VERIFICATION_CODE' });
   });
-  it('resends two-factor codes only with a valid challenge for active verified enabled accounts', async () => {
+  it('resends two-factor codes only with an active unconsumed challenge for active verified enabled accounts', async () => {
     const { service, repository, mailer } = createService({
       findByIdentifier: jest.fn().mockResolvedValue({ ...user, twoFactorEnabled: true, passwordHash: 'stored-hash' }),
       findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: true, twoFactorEnabled: true }),
@@ -177,12 +241,21 @@ describe('AuthService', () => {
     (mailer.sendTwoFactorCode as jest.Mock).mockClear();
     (repository.issueVerification as jest.Mock).mockClear();
     await service.resendTwoFactorCode({ email: user.email, challengeToken });
+    expect(repository.hasActiveTwoFactorChallenge).toHaveBeenCalledWith({
+      jti: expect.any(String), userId: user.id, email: user.email,
+    });
     expect(repository.issueVerification).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'two_factor' }));
     expect(mailer.sendTwoFactorCode).toHaveBeenCalledWith(user.email, expect.stringMatching(/^\d{6}$/));
-    for (const input of [{ email: user.email }, { email: user.email, challengeToken: 'tampered.token' }]) {
+    for (const input of [
+      { email: user.email, challengeToken: undefined as unknown as string },
+      { email: user.email, challengeToken: 'tampered.token' },
+    ]) {
       await expect(service.resendTwoFactorCode(input))
         .rejects.toMatchObject({ status: 422, code: 'INVALID_TWO_FACTOR_CHALLENGE' });
     }
+    repository.hasActiveTwoFactorChallenge = jest.fn().mockResolvedValue(false);
+    await expect(service.resendTwoFactorCode({ email: user.email, challengeToken }))
+      .rejects.toMatchObject({ status: 422, code: 'INVALID_TWO_FACTOR_CHALLENGE' });
     const disabled = createService({
       findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
       findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: true, twoFactorEnabled: false }),
@@ -191,7 +264,9 @@ describe('AuthService', () => {
       .toBe(false);
     await disabled.service.resendTwoFactorCode({
       email: user.email,
-      challengeToken: createTwoFactorChallenge(SECRET, user.id, user.email, new Date(Date.now() + 60_000)),
+      challengeToken: createTwoFactorChallenge(
+        SECRET, user.id, user.email, new Date(Date.now() + 60_000), randomUUID(),
+      ),
     });
     expect(disabled.mailer.sendTwoFactorCode).not.toHaveBeenCalled();
   });
