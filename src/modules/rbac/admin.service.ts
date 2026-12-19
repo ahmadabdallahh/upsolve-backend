@@ -24,7 +24,7 @@ import type {
   AdminUserStatusFilter,
   CoachLinkRecord,
 } from './admin.types';
-import { decodeIdCursor, decodeUsernameCursor, encodeIdCursor, encodeUsernameCursor } from './rbac.cursor';
+import { decodeIdCursor, decodeStudentCursor, encodeIdCursor, encodeStudentCursor } from './rbac.cursor';
 import type { AdminAuditAction, AdminAuditEvent, RequestAuditContext, UserRole } from './rbac.types';
 
 export interface AdminListUsersOptions {
@@ -68,8 +68,13 @@ export class AdminService {
     users: AdminUserSummary[];
     nextCursor: string | null;
   }> {
+    const cursorFilters = {
+      query: options.query?.trim() ?? null,
+      role: options.role ?? null,
+      status: options.status ?? null,
+    };
     const cursor = options.cursor
-      ? decodeIdCursor(options.cursor, 'The user cursor is invalid.')
+      ? decodeIdCursor(options.cursor, 'The user cursor is invalid.', cursorFilters)
       : undefined;
     const filter: AdminUserListFilter = {
       query: options.query,
@@ -82,7 +87,7 @@ export class AdminService {
     return {
       users: page.users,
       nextCursor: nextCursor(page.hasMore, page.users, (last) =>
-        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id }, cursorFilters)),
     };
   }
 
@@ -151,8 +156,9 @@ export class AdminService {
     coachId: string,
     options: AdminListCoachStudentsOptions,
   ): Promise<AdminCoachStudentsResult> {
+    const cursorFilters = { coachId };
     const cursor = options.cursor
-      ? decodeUsernameCursor(options.cursor, 'The student cursor is invalid.')
+      ? decodeStudentCursor(options.cursor, 'The student cursor is invalid.', cursorFilters)
       : undefined;
     const page = await this.repository.listCoachStudents({
       coachId,
@@ -164,10 +170,10 @@ export class AdminService {
       coachId,
       students: page.links,
       nextCursor: nextCursor(page.hasMore, page.links, (last) =>
-        encodeUsernameCursor({
-          username: last.student.username,
+        encodeStudentCursor({
+          createdAt: last.student.createdAt,
           studentId: last.student.id,
-        })),
+        }, cursorFilters)),
     };
   }
 
@@ -213,8 +219,12 @@ export class AdminService {
     analyses: AdminAnalysisSummary[];
     nextCursor: string | null;
   }> {
+    const cursorFilters = {
+      userId: options.userId ?? null,
+      status: options.status ?? null,
+    };
     const cursor = options.cursor
-      ? decodeIdCursor(options.cursor, 'The analysis cursor is invalid.')
+      ? decodeIdCursor(options.cursor, 'The analysis cursor is invalid.', cursorFilters)
       : undefined;
     const page = await this.repository.listAnalyses({
       userId: options.userId,
@@ -225,7 +235,7 @@ export class AdminService {
     return {
       analyses: page.analyses,
       nextCursor: nextCursor(page.hasMore, page.analyses, (last) =>
-        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id }, cursorFilters)),
     };
   }
 
@@ -265,8 +275,13 @@ export class AdminService {
     events: AdminAuditEvent[];
     nextCursor: string | null;
   }> {
+    const cursorFilters = {
+      actorUserId: options.actorUserId ?? null,
+      targetUserId: options.targetUserId ?? null,
+      action: options.action ?? null,
+    };
     const cursor = options.cursor
-      ? decodeIdCursor(options.cursor, 'The audit cursor is invalid.')
+      ? decodeIdCursor(options.cursor, 'The audit cursor is invalid.', cursorFilters)
       : undefined;
     const filter: AdminAuditListFilter = {
       actorUserId: options.actorUserId,
@@ -279,7 +294,7 @@ export class AdminService {
     return {
       events: page.events,
       nextCursor: nextCursor(page.hasMore, page.events, (last) =>
-        encodeIdCursor({ createdAt: last.createdAt, id: last.id })),
+        encodeIdCursor({ createdAt: last.createdAt, id: last.id }, cursorFilters)),
     };
   }
 

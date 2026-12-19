@@ -1,8 +1,9 @@
+import sharp from 'sharp';
 import { HttpError, NotFoundError } from '../../utils/application-error';
 import { AuthAuditService } from '../../modules/audit/audit.service';
 import type { AuthAuditRepository } from '../../modules/audit/audit.types';
 import { AvatarService } from '../../modules/users/avatar.service';
-import { detectAvatar, MAX_AVATAR_BYTES, type AvatarStorage } from '../../modules/users/avatar.storage';
+import { detectAvatar, MAX_AVATAR_BYTES, MAX_AVATAR_DIMENSION, type AvatarStorage } from '../../modules/users/avatar.storage';
 import { ExportService } from '../../modules/users/export.service';
 import { PreferencesService } from '../../modules/users/preferences.service';
 import { updatePreferencesSchema } from '../../modules/users/preferences.validation';
@@ -30,7 +31,13 @@ const user: UserAccount = {
   deactivatedAt: null,
 };
 
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+let png: Buffer;
+
+beforeAll(async () => {
+  png = await sharp({
+    create: { width: 4, height: 4, channels: 4, background: { r: 200, g: 20, b: 20, alpha: 1 } },
+  }).png().toBuffer();
+});
 
 describe('preferences', () => {
   function setup(stored: ReturnType<typeof defaultPreferences> | null = null) {
@@ -131,7 +138,34 @@ describe('avatar service', () => {
     repository.findAvatarKey.mockResolvedValue('avatar-1.png');
     const file = await service.get(userId);
     expect(file.contentType).toBe('image/png');
-    expect(file.buffer.equals(png)).toBe(true);
+    expect(file.buffer.subarray(0, 8).equals(png.subarray(0, 8))).toBe(true);
+  });
+
+  it('re-encodes avatars to strip metadata and cap dimensions while rejecting corrupt input', async () => {
+    const { service, repository } = setup();
+    const wide = await sharp({
+      create: { width: 1200, height: 600, channels: 3, background: { r: 10, g: 120, b: 200 } },
+    }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    repository.updateAvatarKey.mockResolvedValueOnce({
+      user: { ...user, avatarUrl: `/api/v1/avatars/${userId}?v=avatar-1.jpg` },
+      previousKey: null,
+    });
+
+    await service.upload(userId, wide);
+    const stored = (service as unknown as { storage: AvatarStorage }).storage;
+    const savedKey = (repository.updateAvatarKey as jest.Mock).mock.calls[0]?.[1] as string;
+    const savedBuffer = (await stored.read(savedKey))!;
+    const metadata = await sharp(savedBuffer).metadata();
+    expect(metadata.format).toBe('jpeg');
+    expect(metadata.width).toBeLessThanOrEqual(MAX_AVATAR_DIMENSION);
+    expect(metadata.height).toBeLessThanOrEqual(MAX_AVATAR_DIMENSION);
+    expect(metadata.exif).toBeUndefined();
+
+    const corrupt = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+    await expect(service.upload(userId, corrupt)).rejects.toMatchObject({
+      status: 422,
+      code: 'AVATAR_INVALID_TYPE',
+    });
   });
 
   it('rejects empty, oversized, and unsupported uploads', async () => {

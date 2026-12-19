@@ -124,8 +124,14 @@ describe('BYOK SSRF guard', () => {
       });
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-        headers: expect.objectContaining({ traceparent: TRACEPARENT }),
+        headers: expect.objectContaining({
+          traceparent: TRACEPARENT,
+          'x-goog-api-key': 'test-key',
+        }),
       }));
+      const [endpoint] = fetchMock.mock.calls[0] as [string];
+      expect(endpoint).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+      expect(endpoint).not.toContain('?key=');
     } finally {
       global.fetch = originalFetch;
     }

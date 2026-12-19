@@ -107,6 +107,18 @@ describe('DeterministicAnalysisEngine', () => {
     ]);
   });
 
+  it('chunks analysis work with cooperative yields and matches sync output', async () => {
+    const engine = new DeterministicAnalysisEngine();
+    const yieldFn = jest.fn().mockResolvedValue(undefined);
+    const asyncReport = await engine.analyzeAsync(
+      { profile, submissions, ratingChanges },
+      { chunkSize: 1, yieldFn },
+    );
+    expect(yieldFn).toHaveBeenCalled();
+    expect(asyncReport).toEqual(engine.analyze({ profile, submissions, ratingChanges }));
+  });
+
+
   it('deduplicates identical submission IDs and rejects conflicting duplicates', () => {
     const engine = new DeterministicAnalysisEngine();
     const duplicate = submissions[0]!;

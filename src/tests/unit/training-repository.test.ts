@@ -114,6 +114,7 @@ describe('PostgresTrainingRepository.findActivePlan', () => {
           rating: 1200,
           tags: ['dp', 'math'],
           reason: 'Weak topic',
+          origin: 'weak_tag',
           status: 'pending',
           completedAt: null,
           skippedAt: null,
@@ -129,6 +130,7 @@ describe('PostgresTrainingRepository.findActivePlan', () => {
           rating: 1500,
           tags: ['dp', 'math'],
           reason: 'Weak topic',
+          origin: 'weak_tag',
           status: 'done',
           completedAt: '2026-12-15T10:00:00.000Z',
           skippedAt: null,
@@ -213,11 +215,11 @@ describe('PostgresTrainingRepository.createActivePlan', () => {
     expect(itemInsertCalls).toHaveLength(2);
     expect(itemInsertCalls[0]?.values).toEqual([
       planId, 0, '10-A', 10, 'A', 'First Problem', 1200, ['dp', 'math'], 'Weak topic',
-      'pending', null, null,
+      'weak_tag', 'pending', null, null,
     ]);
     expect(itemInsertCalls[1]?.values).toEqual([
       planId, 1, '20-B', 20, 'B', 'Second Problem', null, [], 'Contest practice',
-      'pending', null, null,
+      'weak_tag', 'pending', null, null,
     ]);
     expect(calls.at(-1)?.sql).toBe('COMMIT');
     expect(result.items.map((item) => item.problemIdentity)).toEqual(['10-A', '20-B']);
@@ -497,9 +499,10 @@ describe('PostgresTrainingRepository.findSavedHandle and guarded create', () => 
           rows: [itemRow({
             id: values?.[1] === 0 ? itemId : itemId2,
             problem_identity: values?.[2],
-            status: values?.[9],
-            completed_at: values?.[10],
-            skipped_at: values?.[11],
+            origin: values?.[9],
+            status: values?.[10],
+            completed_at: values?.[11],
+            skipped_at: values?.[12],
           })],
         };
       }
@@ -536,11 +539,12 @@ describe('PostgresTrainingRepository.findSavedHandle and guarded create', () => 
     });
 
     expect(inserted[0]?.values?.slice(9)).toEqual([
+      'weak_tag',
       'done',
       '2026-12-15T10:00:00.000Z',
       null,
     ]);
-    expect(inserted[1]?.values?.slice(9)).toEqual(['pending', null, null]);
+    expect(inserted[1]?.values?.slice(9)).toEqual(['weak_tag', 'pending', null, null]);
     expect(result.items[0]).toMatchObject({
       problemIdentity: '10-A',
       status: 'done',
@@ -586,7 +590,7 @@ describe('training validation schemas', () => {
   it('accepts done/skipped and rejects other statuses or extra keys', () => {
     expect(updateTrainingItemSchema.parse({ status: 'done' })).toEqual({ status: 'done' });
     expect(updateTrainingItemSchema.parse({ status: 'skipped' })).toEqual({ status: 'skipped' });
-    expect(updateTrainingItemSchema.safeParse({ status: 'pending' }).success).toBe(false);
+    expect(updateTrainingItemSchema.parse({ status: 'pending' })).toEqual({ status: 'pending' });
     expect(updateTrainingItemSchema.safeParse({ status: 'done', extra: 1 }).success).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { UserAccount } from '../auth/auth.types';
-import { avatarContentType, detectAvatar, MAX_AVATAR_BYTES, type AvatarStorage } from './avatar.storage';
+import { avatarContentType, detectAvatar, MAX_AVATAR_BYTES, normalizeAvatar, type AvatarStorage } from './avatar.storage';
 import type { AvatarKeyUpdate, AvatarRepository } from './users.types';
 
 export interface AvatarFile {
@@ -20,7 +20,16 @@ export class AvatarService {
     if (buffer.length > MAX_AVATAR_BYTES) throw new HttpError(413, 'AVATAR_TOO_LARGE', 'Avatar must be 2 MB or smaller.');
     const detected = detectAvatar(buffer);
     if (!detected) throw new HttpError(422, 'AVATAR_INVALID_TYPE', 'Avatar must be a JPEG, PNG, or WebP image.');
-    const key = await this.storage.save(buffer, detected.extension);
+    let processed: Buffer;
+    try {
+      processed = await normalizeAvatar(buffer, detected);
+    } catch {
+      throw new HttpError(422, 'AVATAR_INVALID_TYPE', 'Avatar must be a valid JPEG, PNG, or WebP image.');
+    }
+    if (processed.length > MAX_AVATAR_BYTES) {
+      throw new HttpError(413, 'AVATAR_TOO_LARGE', 'Avatar must be 2 MB or smaller.');
+    }
+    const key = await this.storage.save(processed, detected.extension);
     let updated: AvatarKeyUpdate;
     try {
       updated = await this.repository.updateAvatarKey(userId, key);

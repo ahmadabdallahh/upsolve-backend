@@ -53,6 +53,7 @@ import { PostgresTrainingRepository } from './modules/training/training.reposito
 import { TrainingService } from './modules/training/training.service';
 import type { TrainingPlanGenerator } from './modules/training/training.types';
 import { createTrainingRouter } from './modules/training/training.routes';
+import { enqueueWeeklyTrainingDigests } from './modules/training/training.digest';
 import { waitUntil } from '@vercel/functions';
 import { createContestsRouter } from './modules/contests/contests.routes';
 import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
@@ -69,12 +70,15 @@ import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
 import { PostgresGeminiBudget } from './modules/ai/gemini-budget';
+import { PostgresUserAiQuota, resolvePerUserDailyBudget } from './modules/ai/ai-user-quota';
+import { createAiUsageRouter } from './modules/ai/ai-usage.routes';
 import { AiRuntimeResolver } from './modules/ai/ai-interpreter-factory';
 import { AiSettingsService } from './modules/ai/ai-settings.service';
 import { PostgresAiSettingsRepository } from './modules/ai/ai-settings.repository';
 import { createAiSettingsRouter } from './modules/ai/ai-settings.routes';
 import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail.service';
 import { cleanupIfDue } from './modules/ops/cleanup';
+import { collectBackendHealth } from './modules/ops/health';
 import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
 import { runPendingMigrations } from './database/auto-migrate';
@@ -111,8 +115,9 @@ const exportService = new ExportService(
   preferencesService,
   new PostgresUserExportRepository(pool),
 );
+const accountRepository = new PostgresAccountRepository(pool);
 const accountService = new AccountService(
-  new PostgresAccountRepository(pool),
+  accountRepository,
   outboxMailer,
   bcryptPasswordHasher,
   new EmailChangeVerificationRepository(pool),
@@ -129,8 +134,21 @@ const accountService = new AccountService(
 const runtimeId = randomUUID();
 const analysisRepository = new PostgresAnalysisRepository(pool, runtimeId);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
-const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
-const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
+const userAiQuota = new PostgresUserAiQuota(
+  pool,
+  resolvePerUserDailyBudget(env.GEMINI_DAILY_REQUEST_BUDGET),
+);
+const aiSettingsService = new AiSettingsService(
+  new PostgresAiSettingsRepository(pool),
+  {
+    reauth: {
+      findAccount: (userId) => accountRepository.findAccount(userId),
+      passwords: bcryptPasswordHasher,
+    },
+    audit: auditService,
+  },
+);
+const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget, userAiQuota);
 const codeforcesHttpClient = new CodeforcesHttpClient();
 const codeforcesClient = new CachedCodeforcesClient(codeforcesHttpClient);
 const problemsetCache = new ProblemsetCache();
@@ -217,6 +235,7 @@ export function createRuntimeApp() {
       token: env.METRICS_TOKEN,
     },
     readinessCheck: async () => { await pool.query('SELECT 1'); },
+    healthCheck: () => collectBackendHealth(pool),
     authRouter: createAuthRouter(
       authService,
       {
@@ -238,6 +257,7 @@ export function createRuntimeApp() {
     avatarRouter: createAvatarRouter(avatarService),
     sessionTracker: sessionsService,
     aiSettingsRouter: createAiSettingsRouter(aiSettingsService),
+    aiUsageRouter: createAiUsageRouter(userAiQuota),
     analysisRouter: createAnalysisRouter(analysisService, analysisHistoryService, analysisShareService),
     sharedAnalysisRouter: createSharedAnalysisRouter(analysisShareService),
     contestsRouter: createContestsRouter(contestService),
@@ -277,6 +297,32 @@ function registerBackgroundJobs(): void {
     });
   }, 60 * 60_000);
   cleanup.unref();
+  const generations = setInterval(() => {
+    void drainPendingTrainingGenerations().catch((error: unknown) => {
+      logger.error('training.generation_drain_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }, 60_000);
+  generations.unref();
+  const digests = setInterval(() => {
+    void enqueueWeeklyTrainingDigests(pool).catch((error: unknown) => {
+      logger.error('training.weekly_digest_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }, 60 * 60_000);
+  digests.unref();
+  void drainPendingTrainingGenerations().catch((error: unknown) => {
+    logger.error('training.generation_drain_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  });
+  void enqueueWeeklyTrainingDigests(pool).catch((error: unknown) => {
+    logger.error('training.weekly_digest_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  });
   void cleanupIfDue(pool).then((counts) => {
     if (!counts) return;
     const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -313,9 +359,25 @@ export async function recoverStaleAnalyses(): Promise<void> {
   }
 }
 
+export async function drainPendingTrainingGenerations(): Promise<number> {
+  try {
+    return await trainingService.drainPendingGenerations(5);
+  } catch (error) {
+    logger.error('training.generation_drain_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    return 0;
+  }
+}
+
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
   await runPendingMigrations(pool);
+  await aiSettingsService.reencryptStoredKeys().catch((error: unknown) => {
+    logger.error('ai_credentials.reencrypt_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  });
   await roleBootstrapService.ensureInitialAdmin();
   const server = await listen();
   registerBackgroundJobs();

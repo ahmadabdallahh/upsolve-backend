@@ -54,7 +54,7 @@ Unknown keys are rejected (`z.strictObject` / strict objects). Dates are RFC 333
 }
 ```
 
-The exact per-section constraints and output schemas are in [AI_PROMPTS_AND_OUTPUTS.md](AI_PROMPTS_AND_OUTPUTS.md). AI text is bounded, non-empty, and has no authority to alter deterministic values.
+The exact per-section constraints and output schemas are in [AI_PROMPTS_AND_OUTPUTS.md](AI_PROMPTS_AND_OUTPUTS.md). AI free text follows a plain-text contract: single-line strings with no `<`, C0/C1 control characters, bidi control characters, or Markdown/HTML; legacy stored reports are stripped on read and Markdown/PDF exports escape Markdown/HTML/pipes/newlines. Topic and difficulty insights must be unique per tag/bucket; recommendation `evidenceMetricPaths` are 1–5 unique allowlisted paths. AI text is bounded, non-empty, and has no authority to alter deterministic values. `metadata.ai` records one provider/model for the whole report: when a primary provider fails mid-run, fallback discards earlier primary sections (and checkpoint) and re-runs all sections so provenance matches the fallback provider/model.
 
 ## Metric definitions
 

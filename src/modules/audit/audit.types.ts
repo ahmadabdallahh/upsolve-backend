@@ -14,6 +14,9 @@ export const AUTH_EVENT_TYPES = [
   'account_deleted',
   'two_factor_enabled',
   'two_factor_disabled',
+  'ai_key_saved',
+  'ai_key_deleted',
+  'ai_preference_updated',
 ] as const;
 
 export type AuthEventType = (typeof AUTH_EVENT_TYPES)[number];

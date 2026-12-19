@@ -6,6 +6,7 @@ import type {
 } from '../codeforces/normalizer';
 import { DeterministicAnalysisEngine } from './engine/analysis-engine';
 import type { DeterministicAnalysis } from './engine/analysis.types';
+import type { AnalysisEngineInput } from './engine/analysis.types';
 import { HttpError } from '../../utils/application-error';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisRecord } from './analysis.types';
@@ -18,6 +19,13 @@ import type { ProblemRecommender, RecommendProblemsInput } from '../recommendati
 import type { RecommendedProblem } from '../recommendations/recommendation.selector';
 import { logger } from '../../utils/logger';
 import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
+
+export const ANALYSIS_ENGINE_MAX_CONCURRENCY = 4;
+
+interface EngineWaiter {
+  resolve: () => void;
+  cleanup: () => void;
+}
 
 const BASE_MESSAGES = {
   fetching: 'Fetching Codeforces activity',
@@ -44,6 +52,9 @@ export interface AnalysisPipelinePort {
 
 export class AnalysisPipeline implements AnalysisPipelinePort {
   private readonly now: () => Date;
+  private activeEngines = 0;
+  private readonly engineWaiters: EngineWaiter[] = [];
+  private readonly maxConcurrentEngines: number;
 
   constructor(
     private readonly codeforces: CodeforcesClient,
@@ -51,8 +62,10 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     private readonly sections: AnalysisSectionRunner,
     now: () => Date = () => new Date(),
     private readonly recommender?: ProblemRecommender,
+    maxConcurrentEngines: number = ANALYSIS_ENGINE_MAX_CONCURRENCY,
   ) {
     this.now = now;
+    this.maxConcurrentEngines = Math.max(1, maxConcurrentEngines);
   }
 
   async run(
@@ -120,7 +133,10 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
     }
     events.progress({ stage: 'normalizing', progress: 15, message: BASE_MESSAGES.normalizing });
     events.progress({ stage: 'calculating_metrics', progress: 25, message: BASE_MESSAGES.calculating });
-    const deterministic = this.engine.analyze({ profile, ratingChanges, submissions });
+    const deterministic = await this.runEngine(
+      { profile, ratingChanges, submissions },
+      signal,
+    );
     const recommendations = this.startRecommendations(
       { profile, deterministic, submissions, solvedProblemIdentities },
       signal,
@@ -131,6 +147,56 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
       ratingChangesFetched: ratingChanges.length,
       recommendations,
     };
+  }
+
+  private async runEngine(input: AnalysisEngineInput, signal: AbortSignal): Promise<DeterministicAnalysis> {
+    await this.acquireEngine(signal);
+    try {
+      signal.throwIfAborted();
+      if (typeof this.engine.analyzeAsync === 'function') {
+        return await this.engine.analyzeAsync(input, { signal });
+      }
+      return this.engine.analyze(input);
+    } finally {
+      this.releaseEngine();
+    }
+  }
+
+  private acquireEngine(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (this.activeEngines < this.maxConcurrentEngines) {
+      this.activeEngines += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        const index = this.engineWaiters.indexOf(waiter);
+        if (index >= 0) this.engineWaiters.splice(index, 1);
+        cleanup();
+        reject(signal.reason);
+      };
+      const cleanup = (): void => {
+        signal.removeEventListener('abort', onAbort);
+      };
+      const waiter: EngineWaiter = {
+        resolve: () => {
+          cleanup();
+          resolve();
+        },
+        cleanup,
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.engineWaiters.push(waiter);
+    });
+  }
+
+  private releaseEngine(): void {
+    const waiter = this.engineWaiters.shift();
+    if (waiter) {
+      waiter.resolve();
+    } else {
+      this.activeEngines = Math.max(0, this.activeEngines - 1);
+    }
   }
 
   private startRecommendations(

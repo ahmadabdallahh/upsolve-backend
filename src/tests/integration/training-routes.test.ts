@@ -152,7 +152,7 @@ describe('training routes', () => {
       .set('X-CSRF-Token', csrfToken);
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ data: planResult });
-    expect(service.syncPlan).toHaveBeenCalledWith(userId);
+    expect(service.syncPlan).toHaveBeenCalledWith(userId, expect.any(AbortSignal));
 
     service.syncPlan.mockRejectedValueOnce(
       new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.'),
@@ -202,7 +202,7 @@ describe('training routes', () => {
       .patch(`/api/v1/training/items/${itemId}`)
       .set('Origin', FRONTEND_ORIGIN)
       .set('X-CSRF-Token', csrfToken)
-      .send({ status: 'pending' });
+      .send({ status: 'later' });
 
     expect(response.status).toBe(422);
     expect(response.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });

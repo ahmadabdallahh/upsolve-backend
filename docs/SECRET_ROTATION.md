@@ -11,19 +11,19 @@ The following credentials must be replaced in Google Cloud / Gemini, Google OAut
 | `GOOGLE_GENAI_API_KEY` | Create a new API key in Google AI Studio, restrict it to the Gemini API, delete the old key after deploy | Required at startup by environment validation; there is no absent-key runtime fallback. Keep a valid value set during rotation. |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Add a new client secret in Google Cloud Console, update Vercel, then delete the old secret | Client ID and redirect URL stay unchanged |
 | `SMTP_PASS` | Reset the SMTP/Gmail app password and update Vercel | Keep `SMTP_USER` and `SMTP_FROM` unchanged unless the mailbox changes |
-| `BYOK_ENCRYPTION_KEY` | Optional rotation: decrypt and re-encrypt existing `user_ai_credentials` rows with the old key before switching, or add multi-key support | `key_version` is stored per row, but decryption currently uses only the current `BYOK_ENCRYPTION_KEY` environment value; setting a new key without re-encryption breaks existing saved provider keys |
+| `BYOK_ENCRYPTION_KEY` | Staged rotation supported: set new `BYOK_ENCRYPTION_KEY` + old `BYOK_ENCRYPTION_KEY_PREVIOUS`; rows decrypt by stored `key_version` and re-encrypt on startup/settings read | Ciphertext AAD binds to `${userId}:${provider}`; keep previous key until re-encryption finishes, then remove it |
 | `SESSION_SECRET` | Generate a new 32+ char random value and update Vercel | Rotating invalidates all existing sessions and CSRF tokens |
 | `TOKEN_HMAC_SECRET` | Generate a new 32+ char random value (must differ from `SESSION_SECRET`) and update Vercel | Rotating invalidates pending verification, reset, email-change, and two-factor codes; resend after deploy |
 
 1. Create the new credential in the provider console; keep the old one active.
 2. Update the variable in the deployment secret manager (Vercel) for Production and Preview. Do not commit it or print it.
-3. Deploy. The next deploy build runs pending database migrations automatically (`npm run db:migrate` via `vercel.json` `buildCommand`), and the Vercel handler also runs lazy once-per-runtime migration in `api/index.ts` (non-Vercel startup runs them too).
+3. Deploy. Migrations are no longer run by the Vercel build (`buildCommand` is `npm run build`); run `DATABASE_URL='...?sslmode=require' npm run db:migrate` explicitly before deploying production, keeping the Vercel production handler's lazy once-per-runtime migration as fallback (preview deployments skip migrations/background maintenance).
 4. Smoke-test the affected path: sign in, link Google, send a verification email, run a small Gemini analysis.
 5. Revoke/delete the old credential in the provider console.
 
 ## Rotating `BYOK_ENCRYPTION_KEY`
 
-`BYOK_ENCRYPTION_KEY` is required at startup (base64 32 bytes). Because `decryptApiKey` currently reads only the current environment key, rotation is two-phase:
+`BYOK_ENCRYPTION_KEY` is required at startup (base64 32 bytes). Rotation can be staged by setting the new `BYOK_ENCRYPTION_KEY` and `BYOK_ENCRYPTION_KEY_PREVIOUS` to the old key (or `BYOK_ENCRYPTION_KEYS` JSON map / explicit `BYOK_ENCRYPTION_KEY_VERSION`); rows are decrypted by stored `key_version` and re-encrypted with the current key on server startup and settings reads. Previous two-phase flow remains valid:
 
 1. With the old key still configured, decrypt every `user_ai_credentials.encrypted_key` row and re-encrypt it with the new key (updating `key_version` if the version changes).
 2. Switch `BYOK_ENCRYPTION_KEY` in Vercel and deploy only after all rows are re-encrypted. If a staged rollout is needed, add multi-key decrypt support before setting the new key.

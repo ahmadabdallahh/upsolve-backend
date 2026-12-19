@@ -5,9 +5,18 @@ function percent(value: number | null): string {
   return value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`;
 }
 
+// Escape untrusted/free text for inline Markdown: HTML entities, table pipes,
+// newlines, backslashes, and common Markdown metacharacters.
+export function escapeMarkdown(value: string): string {
+  let result = value.replace(/\r\n?|\n|\t/g, ' ');
+  result = result.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  result = result.replace(/([\\`*_{}\[\]()#!|~])/g, '\\$1');
+  return result;
+}
+
 export function formatReportMarkdown(report: AnalysisReportV1): string {
   const lines = [
-    `# Codeforces Analysis - ${report.profile.handle}`,
+    `# Codeforces Analysis - ${escapeMarkdown(report.profile.handle)}`,
     '',
     `Generated: ${report.metadata.generatedAt}`,
   ];
@@ -67,7 +76,9 @@ function appendTable(
     `| ${headers.join(' | ')} |`,
     `|${headers.map(() => '---').join('|')}|`,
   );
-  for (const row of rows) lines.push(`| ${row.join(' | ')} |`);
+  for (const row of rows) {
+    lines.push(`| ${row.map((cell) => escapeMarkdown(String(cell))).join(' | ')} |`);
+  }
   lines.push('');
 }
 
@@ -96,9 +107,11 @@ function appendRecommendedProblems(lines: string[], report: AnalysisReportV1): v
   if (recommended.length === 0) return;
   lines.push('## Recommended problems', '');
   for (const item of recommended) {
-    const tags = item.tags.length > 0 ? ` Tags: ${item.tags.join(', ')}.` : '';
+    const tags = item.tags.length > 0
+      ? ` Tags: ${item.tags.map(escapeMarkdown).join(', ')}.`
+      : '';
     lines.push(
-      `- [${item.title}](${item.url}) (${item.contestId}/${item.problemIndex}, rating ${item.rating ?? 'n/a'}): ${item.reason}${tags}`,
+      `- [${escapeMarkdown(item.title)}](${escapeMarkdown(item.url)}) (${item.contestId}/${escapeMarkdown(item.problemIndex)}, rating ${item.rating ?? 'n/a'}): ${escapeMarkdown(item.reason)}${tags}`,
     );
   }
   lines.push('');
@@ -106,31 +119,33 @@ function appendRecommendedProblems(lines: string[], report: AnalysisReportV1): v
 
 function appendSignals(lines: string[], report: AnalysisReportV1): void {
   lines.push('## Strengths', '');
-  for (const item of report.strengths) lines.push(`- ${item.tag}`);
+  for (const item of report.strengths) lines.push(`- ${escapeMarkdown(item.tag)}`);
   lines.push('', '## Growth areas', '');
-  for (const item of report.weaknesses) lines.push(`- ${item.tag}`);
+  for (const item of report.weaknesses) lines.push(`- ${escapeMarkdown(item.tag)}`);
   lines.push('');
 }
 
 function appendInterpretations(lines: string[], report: AnalysisReportV1): void {
   const { interpretations } = report;
-  lines.push('## Performance', '', interpretations.performance.summary);
+  lines.push('## Performance', '', escapeMarkdown(interpretations.performance.summary));
   for (const item of interpretations.performance.observations) {
-    lines.push(`- ${item.metricPath}: ${item.observation}`);
+    lines.push(`- ${escapeMarkdown(item.metricPath)}: ${escapeMarkdown(item.observation)}`);
   }
-  lines.push('', '## Topics interpretation', '', interpretations.topics.summary);
-  for (const item of interpretations.topics.insights) lines.push(`- ${item.tag} (${item.classification}): ${item.explanation}`);
-  lines.push('', '## Difficulty interpretation', '', interpretations.difficulty.summary);
+  lines.push('', '## Topics interpretation', '', escapeMarkdown(interpretations.topics.summary));
+  for (const item of interpretations.topics.insights) {
+    lines.push(`- ${escapeMarkdown(item.tag)} (${escapeMarkdown(item.classification)}): ${escapeMarkdown(item.explanation)}`);
+  }
+  lines.push('', '## Difficulty interpretation', '', escapeMarkdown(interpretations.difficulty.summary));
   for (const item of interpretations.difficulty.insights) {
-    lines.push(`- ${item.bucket} (${item.classification}): ${item.explanation}`);
+    lines.push(`- ${escapeMarkdown(item.bucket)} (${escapeMarkdown(item.classification)}): ${escapeMarkdown(item.explanation)}`);
   }
-  lines.push('', '## Consistency', '', interpretations.consistency.summary);
+  lines.push('', '## Consistency', '', escapeMarkdown(interpretations.consistency.summary));
   for (const item of interpretations.consistency.observations) {
-    lines.push(`- ${item.metricPath}: ${item.observation}`);
+    lines.push(`- ${escapeMarkdown(item.metricPath)}: ${escapeMarkdown(item.observation)}`);
   }
   lines.push('', '## Recommendations', '');
   for (const item of interpretations.recommendations.items) {
-    lines.push(`- [${item.priority}] ${item.title}: ${item.action} (${item.rationale})`);
+    lines.push(`- [${escapeMarkdown(item.priority)}] ${escapeMarkdown(item.title)}: ${escapeMarkdown(item.action)} (${escapeMarkdown(item.rationale)})`);
   }
 }
 

@@ -37,6 +37,8 @@ interface SectionRunState {
   outputs: Partial<Record<AnalysisSectionName, unknown>>;
   completed: Set<AnalysisSectionName>;
   started: Set<AnalysisSectionName>;
+  completedProgress: Set<AnalysisSectionName>;
+  emitted: Set<AnalysisSectionName>;
   maxProgress: number;
   model?: string;
   provider?: AiReportProvider;
@@ -63,6 +65,8 @@ export class AnalysisSectionRunner {
           .filter((section) => initialOutputs[section] !== undefined),
       ),
       started: new Set(),
+      completedProgress: new Set(),
+      emitted: new Set(),
       maxProgress: 0,
       ...(checkpoint?.initial?.model ? { model: checkpoint.initial.model } : {}),
       ...(checkpoint?.initial?.provider ? { provider: checkpoint.initial.provider } : {}),
@@ -74,6 +78,11 @@ export class AnalysisSectionRunner {
       const fallback = interpreters?.fallback;
       if (!fallback || signal.aborted || !(error instanceof AIProviderError)) throw error;
       await onSection(undefined);
+      // Discard primary outputs/checkpoints so report metadata.ai applies to every section.
+      state.outputs = {};
+      state.completed.clear();
+      state.model = undefined;
+      state.provider = undefined;
       return this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
     }
   }
@@ -114,13 +123,19 @@ export class AnalysisSectionRunner {
       state.completed.add(section);
       state.model = generated.model;
       state.provider = generated.provider;
-      events.progress({
-        stage: 'ai_section_completed',
-        progress: completed,
-        message: 'AI interpretation ready',
-        section,
-      });
-      events.section(section, generated.content);
+      if (!state.completedProgress.has(section)) {
+        state.completedProgress.add(section);
+        events.progress({
+          stage: 'ai_section_completed',
+          progress: completed,
+          message: 'AI interpretation ready',
+          section,
+        });
+      }
+      if (!state.emitted.has(section)) {
+        state.emitted.add(section);
+        events.section(section, generated.content);
+      }
       await checkpoint?.onCheckpoint?.({
         outputs: { ...state.outputs },
         ...(state.model ? { model: state.model } : {}),

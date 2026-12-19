@@ -1,14 +1,17 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
+import { HttpError, NotFoundError } from '../../utils/application-error';
 import { toIsoString } from '../analysis/analysis.mapper';
 import type {
   CreateTrainingPlanInput,
   CreateTrainingPlanOptions,
   SyncedTrainingItem,
   TrainingHistoryEntry,
+  TrainingGenerationJob,
   TrainingPlan,
   TrainingPlanItem,
+  TrainingItemOrigin,
   TrainingPlanStatus,
   TrainingRepository,
   TrainingSourceAnalysis,
@@ -37,6 +40,7 @@ interface ItemRow {
   rating: number | string | null;
   tags: string[];
   reason: string;
+  origin: TrainingItemOrigin;
   status: TrainingPlanItem['status'];
   completed_at: Date | string | null;
   skipped_at: Date | string | null;
@@ -48,7 +52,7 @@ type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 const PLAN_COLUMNS = `id, user_id, analysis_id, handle, status, week_start::text AS week_start,
   summary, created_at, archived_at, last_synced_at`;
 const ITEM_COLUMNS = `id, plan_id, problem_identity, contest_id, problem_index, title, rating,
-  tags, reason, status, completed_at, skipped_at, created_at`;
+  tags, reason, origin, status, completed_at, skipped_at, created_at`;
 
 function toPlanItem(row: ItemRow): TrainingPlanItem {
   return {
@@ -61,6 +65,7 @@ function toPlanItem(row: ItemRow): TrainingPlanItem {
     rating: row.rating === null ? null : Number(row.rating),
     tags: row.tags,
     reason: row.reason,
+    origin: row.origin ?? 'weak_tag',
     status: row.status,
     completedAt: toIsoString(row.completed_at),
     skippedAt: toIsoString(row.skipped_at),
@@ -115,102 +120,121 @@ export class PostgresTrainingRepository implements TrainingRepository {
     input: CreateTrainingPlanInput,
     options: CreateTrainingPlanOptions = {},
   ): Promise<TrainingPlan> {
-    return withDatabaseError('training_plan_create', () => inTransaction(
-      this.pool,
-      async (client) => {
-        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [input.userId]);
-        if (options.onlyIfNewer && input.analysisId) {
-          const recency = await client.query<{
-            id: string;
-            analysis_id: string | null;
-            skip: boolean;
-          }>(
-            `SELECT tp.id, tp.analysis_id,
-               (tp.analysis_id = $2::uuid OR (
-                 active_a.completed_at IS NOT NULL
-                 AND incoming_a.completed_at IS NOT NULL
-                 AND active_a.completed_at >= incoming_a.completed_at
-               )) AS skip
-             FROM training_plans tp
-             LEFT JOIN analyses active_a ON active_a.id = tp.analysis_id
-             JOIN analyses incoming_a ON incoming_a.id = $2::uuid
-             WHERE tp.user_id = $1 AND tp.status = 'active'
-             FOR UPDATE OF tp`,
-            [input.userId, input.analysisId],
+    return withDatabaseError('training_plan_create', async () => {
+      try {
+        return await inTransaction(this.pool, async (client) => {
+          const lockedUser = await client.query<{ id: string }>(
+            'SELECT id FROM users WHERE id = $1 FOR UPDATE',
+            [input.userId],
           );
-          if (recency.rows[0]?.skip) {
-            const current = await selectActivePlan(client, input.userId);
-            if (current) return current;
+          if (lockedUser.rowCount === 0) throw new NotFoundError();
+          if (options.onlyIfNewer && input.analysisId) {
+            const recency = await client.query<{
+              id: string;
+              analysis_id: string | null;
+              skip: boolean;
+            }>(
+              `SELECT tp.id, tp.analysis_id,
+                 (CASE
+                   WHEN $3::boolean AND tp.analysis_id = $2::uuid THEN false
+                   ELSE (tp.analysis_id = $2::uuid OR (
+                     active_a.completed_at IS NOT NULL
+                     AND incoming_a.completed_at IS NOT NULL
+                     AND active_a.completed_at >= incoming_a.completed_at
+                   ))
+                 END) AS skip
+               FROM training_plans tp
+               LEFT JOIN analyses active_a ON active_a.id = tp.analysis_id
+               JOIN analyses incoming_a ON incoming_a.id = $2::uuid
+               WHERE tp.user_id = $1 AND tp.status = 'active'
+               FOR UPDATE OF tp`,
+              [input.userId, input.analysisId, options.allowSameAnalysis === true],
+            );
+            if (recency.rows[0]?.skip) {
+              const current = await selectActivePlan(client, input.userId);
+              if (current) return current;
+            }
           }
-        }
-        const previousItems = await client.query<{
-          problem_identity: string;
-          status: 'done' | 'skipped';
-          completed_at: Date | string | null;
-          skipped_at: Date | string | null;
-        }>(
-          `SELECT tpi.problem_identity, tpi.status, tpi.completed_at, tpi.skipped_at
-           FROM training_plan_items tpi
-           JOIN training_plans tp ON tp.id = tpi.plan_id
-           WHERE tp.user_id = $1 AND tp.status = 'active' AND tpi.status IN ('done', 'skipped')`,
-          [input.userId],
-        );
-        const carried = new Map(previousItems.rows.map((row) => [row.problem_identity, row]));
-        await client.query(
-          `UPDATE training_plans
-           SET status = 'archived', archived_at = NOW()
-           WHERE user_id = $1 AND status = 'active'`,
-          [input.userId],
-        );
-        const insertedPlan = await client.query<PlanRow>(
-          `INSERT INTO training_plans (user_id, analysis_id, handle, status, week_start, summary)
-           VALUES ($1, $2, $3, 'active', $4::date, $5)
-           RETURNING ${PLAN_COLUMNS}`,
-          [
-            input.userId,
-            input.analysisId,
-            input.handle,
-            input.weekStart,
-            input.summary,
-          ],
-        );
-        const planRow = insertedPlan.rows[0];
-        if (!planRow) throw new Error('training_plan_insert_returned_no_row');
-        const items: TrainingPlanItem[] = [];
-        for (const [position, item] of input.items.entries()) {
-          const previous = carried.get(item.problemIdentity);
-          const insertedItem = await client.query<ItemRow>(
-            `INSERT INTO training_plan_items
-              (plan_id, position, problem_identity, contest_id, problem_index, title, rating, tags, reason,
-               status, completed_at, skipped_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-             RETURNING ${ITEM_COLUMNS}`,
+          const previousItems = await client.query<{
+            problem_identity: string;
+            status: 'done' | 'skipped' | 'pending';
+            completed_at: Date | string | null;
+            skipped_at: Date | string | null;
+          }>(
+            `SELECT tpi.problem_identity, tpi.status, tpi.completed_at, tpi.skipped_at
+             FROM training_plan_items tpi
+             JOIN training_plans tp ON tp.id = tpi.plan_id
+             WHERE tp.user_id = $1 AND tp.status = 'active'
+               AND tpi.status IN ('done', 'skipped', 'pending')`,
+            [input.userId],
+          );
+          const carried = new Map(previousItems.rows.map((row) => [row.problem_identity, row]));
+          await client.query(
+            `UPDATE training_plans
+             SET status = 'archived', archived_at = NOW()
+             WHERE user_id = $1 AND status = 'active'`,
+            [input.userId],
+          );
+          const insertedPlan = await client.query<PlanRow>(
+            `INSERT INTO training_plans (user_id, analysis_id, handle, status, week_start, summary)
+             VALUES ($1, $2, $3, 'active', $4::date, $5)
+             RETURNING ${PLAN_COLUMNS}`,
             [
-              planRow.id,
-              position,
-              item.problemIdentity,
-              item.contestId,
-              item.problemIndex,
-              item.title,
-              item.rating,
-              item.tags,
-              item.reason,
-              previous?.status ?? 'pending',
-              previous?.completed_at ?? null,
-              previous?.skipped_at ?? null,
+              input.userId,
+              input.analysisId,
+              input.handle,
+              input.weekStart,
+              input.summary,
             ],
           );
-          if (insertedItem.rows[0]) items.push(toPlanItem(insertedItem.rows[0]));
+          const planRow = insertedPlan.rows[0];
+          if (!planRow) throw new Error('training_plan_insert_returned_no_row');
+          const items: TrainingPlanItem[] = [];
+          for (const [position, item] of input.items.entries()) {
+            const previous = carried.get(item.problemIdentity);
+            const insertedItem = await client.query<ItemRow>(
+              `INSERT INTO training_plan_items
+                (plan_id, position, problem_identity, contest_id, problem_index, title, rating, tags, reason,
+                 origin, status, completed_at, skipped_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+               RETURNING ${ITEM_COLUMNS}`,
+              [
+                planRow.id,
+                position,
+                item.problemIdentity,
+                item.contestId,
+                item.problemIndex,
+                item.title,
+                item.rating,
+                item.tags,
+                item.reason,
+                item.origin ?? 'weak_tag',
+                previous?.status ?? 'pending',
+                previous?.completed_at ?? null,
+                previous?.skipped_at ?? null,
+              ],
+            );
+            if (insertedItem.rows[0]) items.push(toPlanItem(insertedItem.rows[0]));
+          }
+          return toPlan(planRow, items);
+        });
+      } catch (error) {
+        if (isForeignKeyViolation(error)) {
+          throw new HttpError(
+            422,
+            'TRAINING_ANALYSIS_REQUIRED',
+            'Complete an analysis before generating a training plan.',
+          );
         }
-        return toPlan(planRow, items);
-      },
-    ));
+        throw error;
+      }
+    });
   }
 
   updateItemStatus(
     userId: string,
     itemId: string,
-    status: 'done' | 'skipped',
+    status: 'done' | 'skipped' | 'pending',
   ): Promise<TrainingPlan | null> {
     return withDatabaseError('training_plan_update_item', () => inTransaction(
       this.pool,
@@ -220,8 +244,8 @@ export class PostgresTrainingRepository implements TrainingRepository {
           `UPDATE training_plan_items AS t
            SET status = $3,
              completed_at = CASE
-               WHEN $3 = 'done' THEN COALESCE(CASE WHEN t.status = 'done' THEN t.completed_at END, NOW())
-               ELSE NULL
+               WHEN $3 = 'done' THEN COALESCE(t.completed_at, NOW())
+               ELSE t.completed_at
              END,
              skipped_at = CASE
                WHEN $3 = 'skipped' THEN COALESCE(CASE WHEN t.status = 'skipped' THEN t.skipped_at END, NOW())
@@ -260,7 +284,7 @@ export class PostgresTrainingRepository implements TrainingRepository {
           await client.query(
             `UPDATE training_plan_items AS t
              SET status = 'done',
-               completed_at = to_timestamp(c.completed_at_seconds),
+               completed_at = COALESCE(t.completed_at, to_timestamp(c.completed_at_seconds)),
                skipped_at = NULL
              FROM unnest($2::text[], $3::double precision[]) AS c(problem_identity, completed_at_seconds)
              WHERE t.plan_id = $1
@@ -326,6 +350,7 @@ export class PostgresTrainingRepository implements TrainingRepository {
          FROM training_plans tp
          JOIN training_plan_items tpi ON tpi.plan_id = tp.id AND tpi.status = 'done'
          WHERE tp.user_id = $1 AND tpi.completed_at IS NOT NULL
+           AND tpi.completed_at >= date_trunc('week', NOW() AT TIME ZONE 'UTC') - interval '104 weeks'
          ORDER BY week_start DESC`,
         [userId],
       );
@@ -373,4 +398,118 @@ export class PostgresTrainingRepository implements TrainingRepository {
       return result.rows[0]?.codeforces_handle ?? null;
     });
   }
+
+  archiveStalePlan(userId: string, currentWeekStart: string): Promise<boolean> {
+    return withDatabaseError('training_plan_archive_stale', async () => {
+      const result = await this.pool.query(
+        `UPDATE training_plans
+         SET status = 'archived', archived_at = NOW()
+         WHERE user_id = $1 AND status = 'active' AND week_start < $2::date`,
+        [userId, currentWeekStart],
+      );
+      return (result.rowCount ?? 0) > 0;
+    });
+  }
+
+  acquireGenerationLease(userId: string, token: string, ttlMs: number): Promise<boolean> {
+    return withDatabaseError('training_generation_lease_acquire', async () => {
+      const result = await this.pool.query(
+        `INSERT INTO training_generation_leases (user_id, token, expires_at, updated_at)
+         VALUES ($1, $2::uuid, NOW() + ($3::double precision * interval '1 millisecond'), NOW())
+         ON CONFLICT (user_id) DO UPDATE
+         SET token = EXCLUDED.token, expires_at = EXCLUDED.expires_at, updated_at = NOW()
+         WHERE training_generation_leases.expires_at <= NOW()
+         RETURNING user_id`,
+        [userId, token, ttlMs],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  releaseGenerationLease(userId: string, token: string): Promise<void> {
+    return withDatabaseError('training_generation_lease_release', async () => {
+      await this.pool.query(
+        'DELETE FROM training_generation_leases WHERE user_id = $1 AND token = $2::uuid',
+        [userId, token],
+      );
+    });
+  }
+
+  enqueueGenerationJob(userId: string, analysisId: string): Promise<void> {
+    return withDatabaseError('training_generation_job_enqueue', async () => {
+      await this.pool.query(
+        `INSERT INTO training_generation_jobs (user_id, analysis_id)
+         VALUES ($1, $2)
+         ON CONFLICT (user_id, analysis_id) DO UPDATE
+         SET next_attempt_at = LEAST(training_generation_jobs.next_attempt_at, NOW())`,
+        [userId, analysisId],
+      );
+    });
+  }
+
+  claimDueGenerationJobs(
+    limit: number,
+    claimToken: string,
+    now: Date,
+  ): Promise<TrainingGenerationJob[]> {
+    return withDatabaseError('training_generation_job_claim', async () => {
+      const result = await this.pool.query<{
+        user_id: string;
+        analysis_id: string;
+        attempts: number;
+      }>(
+        `UPDATE training_generation_jobs
+         SET claimed_at = NOW(), claim_token = $3::uuid, attempts = attempts + 1
+         WHERE id IN (
+           SELECT id
+           FROM training_generation_jobs
+           WHERE next_attempt_at <= $1
+             AND (
+               claimed_at IS NULL
+               OR claimed_at < NOW() - interval '10 minutes'
+             )
+           ORDER BY next_attempt_at, created_at
+           LIMIT $2
+           FOR UPDATE SKIP LOCKED
+         )
+         RETURNING user_id, analysis_id, attempts`,
+        [now, limit, claimToken],
+      );
+      return result.rows.map((row) => ({
+        userId: row.user_id,
+        analysisId: row.analysis_id,
+        attempts: Number(row.attempts),
+      }));
+    });
+  }
+
+  completeGenerationJob(userId: string, analysisId: string): Promise<void> {
+    return withDatabaseError('training_generation_job_complete', async () => {
+      await this.pool.query(
+        'DELETE FROM training_generation_jobs WHERE user_id = $1 AND analysis_id = $2',
+        [userId, analysisId],
+      );
+    });
+  }
+
+  rescheduleGenerationJob(
+    userId: string,
+    analysisId: string,
+    attempts: number,
+    nextAttemptAt: Date,
+  ): Promise<void> {
+    return withDatabaseError('training_generation_job_reschedule', async () => {
+      await this.pool.query(
+        `UPDATE training_generation_jobs
+         SET attempts = $3, next_attempt_at = $4, claimed_at = NULL, claim_token = NULL
+         WHERE user_id = $1 AND analysis_id = $2`,
+        [userId, analysisId, attempts, nextAttemptAt],
+      );
+    });
+  }
+}
+
+function isForeignKeyViolation(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  return (error as { code?: unknown }).code === '23503';
 }

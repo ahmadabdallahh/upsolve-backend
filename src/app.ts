@@ -11,6 +11,7 @@ import { notFoundMiddleware } from './middlewares/not-found.middleware';
 import { requestIdMiddleware } from './middlewares/request-id.middleware';
 import { tracingMiddleware } from './middlewares/tracing.middleware';
 import { metricsMiddleware, renderMetrics } from './modules/ops/metrics';
+import type { BackendHealth } from './modules/ops/health';
 import { safeEqual } from './utils/safe-equal';
 import { DEFAULT_SESSION_COOKIE } from './middlewares/authenticate.middleware';
 import { createSessionTrackingMiddleware } from './middlewares/session-tracking.middleware';
@@ -24,10 +25,12 @@ interface AppDependencies {
   sessionMiddleware: RequestHandler;
   sessionCookie?: SessionCookieConfig;
   readinessCheck?: () => Promise<void>;
+  healthCheck?: () => Promise<BackendHealth>;
   authRouter?: Router;
   usersRouter?: Router;
   avatarRouter?: Router;
   aiSettingsRouter?: Router;
+  aiUsageRouter?: Router;
   sessionTracker?: SessionTracker;
   analysisRouter?: Router;
   sharedAnalysisRouter?: Router;
@@ -83,12 +86,14 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.get('/readyz', async (_request, response) => {
     try {
       await dependencies.readinessCheck?.();
-      response.status(200).json({ status: 'ready' });
+      const health = await dependencies.healthCheck?.().catch(() => undefined);
+      response.status(200).json({ status: 'ready', ...(health ? { checks: health } : {}) });
     } catch {
-      response.status(503).json({ status: 'not_ready' });
+      const health = await dependencies.healthCheck?.().catch(() => undefined);
+      response.status(503).json({ status: 'not_ready', ...(health ? { checks: health } : {}) });
     }
   });
-  app.get('/metrics', (request, response) => {
+  app.get('/metrics', async (request, response) => {
     const metrics = dependencies.metrics;
     if (metrics?.production && !metrics.token) {
       response.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found.' } });
@@ -101,7 +106,8 @@ export function createApp(dependencies: AppDependencies): express.Express {
         return;
       }
     }
-    response.status(200).set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(renderMetrics());
+    const health = await dependencies.healthCheck?.().catch(() => undefined);
+    response.status(200).set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(renderMetrics(health));
   });
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
@@ -119,6 +125,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
   if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);
   if (dependencies.aiSettingsRouter) app.use('/api/v1/ai', dependencies.aiSettingsRouter);
+  if (dependencies.aiUsageRouter) app.use('/api/v1/ai', dependencies.aiUsageRouter);
   if (dependencies.analysisRouter) app.use('/api/v1/analyses', dependencies.analysisRouter);
   if (dependencies.sharedAnalysisRouter) app.use('/api/v1/shared', dependencies.sharedAnalysisRouter);
   if (dependencies.contestsRouter) app.use('/api/v1/contests', dependencies.contestsRouter);

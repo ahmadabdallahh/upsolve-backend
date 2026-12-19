@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import type { Schema } from '@google/genai';
 import type { AnalysisSectionName } from './section-schemas';
+import { MAX_RECOMMENDATION_EVIDENCE_PATHS } from './schemas/recommendations.schema';
 
 const string = { type: Type.STRING } satisfies Schema;
 const boundedString = (minLength: number, maxLength: number): Schema => ({
@@ -56,6 +57,7 @@ export const googleOutputSchemas = {
               type: Type.ARRAY,
               items: boundedString(1, 128),
               minItems: '1',
+              maxItems: String(MAX_RECOMMENDATION_EVIDENCE_PATHS),
             },
           },
           required: ['title', 'action', 'rationale', 'priority', 'evidenceMetricPaths'],

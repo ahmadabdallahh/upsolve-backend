@@ -1,5 +1,5 @@
 import { ConflictError, HttpError, NotFoundError } from '../../utils/application-error';
-import { decodeJsonCursor, encodeJsonCursor } from '../../utils/json-cursor';
+import { decodeBoundCursor, encodeBoundCursor } from '../../utils/json-cursor';
 import { z } from 'zod';
 import type {
   AnalysisCursor,
@@ -44,6 +44,7 @@ export interface AnalysisCompareResult extends ReportComparison {
 const cursorSchema = z.strictObject({
   createdAt: z.string().datetime({ offset: true }),
   id: z.string().uuid(),
+  f: z.string().min(1),
 });
 
 export class AnalysisHistoryService {
@@ -53,8 +54,12 @@ export class AnalysisHistoryService {
     analyses: AnalysisHistoryItem[];
     nextCursor: string | null;
   }> {
-    const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
     const handle = options.handle?.trim();
+    const boundFilters = {
+      status: options.status ?? null,
+      handle: handle && handle.length > 0 ? handle.toLowerCase() : null,
+    };
+    const cursor = options.cursor ? decodeCursor(options.cursor, boundFilters) : undefined;
     const filters = options.status !== undefined || (handle !== undefined && handle.length > 0)
       ? { status: options.status, handle: handle || undefined }
       : undefined;
@@ -64,7 +69,7 @@ export class AnalysisHistoryService {
     const next = page.hasMore ? page.entries.at(-1) : undefined;
     return {
       analyses: page.entries.map(toHistoryItem),
-      nextCursor: next ? encodeCursor({ createdAt: next.createdAt, id: next.id }) : null,
+      nextCursor: next ? encodeCursor({ createdAt: next.createdAt, id: next.id }, boundFilters) : null,
     };
   }
 
@@ -203,13 +208,13 @@ function extractStoredVersion(
   return { schemaVersion, metricVersion };
 }
 
-function decodeCursor(cursor: string): AnalysisCursor {
-  return decodeJsonCursor(cursor, cursorSchema, 'The analysis cursor is invalid.', (value) => ({
+function decodeCursor(cursor: string, filters: unknown): AnalysisCursor {
+  return decodeBoundCursor<AnalysisCursor>(cursor, cursorSchema, 'The analysis cursor is invalid.', (value) => ({
     createdAt: value.createdAt,
     id: value.id,
-  }));
+  }), filters);
 }
 
-function encodeCursor(cursor: AnalysisCursor): string {
-  return encodeJsonCursor({ createdAt: cursor.createdAt, id: cursor.id });
+function encodeCursor(cursor: AnalysisCursor, filters: unknown): string {
+  return encodeBoundCursor({ createdAt: cursor.createdAt, id: cursor.id }, filters);
 }

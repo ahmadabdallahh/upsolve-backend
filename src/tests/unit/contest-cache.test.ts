@@ -152,3 +152,84 @@ describe('ContestCache', () => {
     expect(cache.getStaleMetadata()).toBe(metadata);
   });
 });
+
+describe('ContestCache resilience and fairness', () => {
+  it('caches load failures during backoff and retries after cooldown', async () => {
+    let now = 1_000;
+    const cache = new ContestCache({ now: () => now, failureBackoffMs: 5_000 });
+    const loader = jest.fn()
+      .mockRejectedValueOnce(new Error('upstream down'))
+      .mockResolvedValueOnce(handleData('tourist'));
+
+    await expect(cache.loadHandle('tourist', loader)).rejects.toThrow('upstream down');
+    now += 4_999;
+    await expect(cache.loadHandle('tourist', loader)).rejects.toThrow('upstream down');
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    await expect(cache.loadHandle('tourist', loader)).resolves.toEqual(handleData('tourist'));
+    expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects with a deadline timeout even when the loader ignores abort', async () => {
+    const cache = new ContestCache({ timeoutMs: 5, failureBackoffMs: 0 });
+    const hung = jest.fn(() => new Promise<HandleContestData>(() => undefined));
+
+    await expect(cache.loadHandle('hung', hung)).rejects.toMatchObject({
+      status: 504,
+      code: 'CODEFORCES_TIMEOUT',
+    });
+    expect(hung).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces a per-user pending quota and drains queued users fairly', async () => {
+    const cache = new ContestCache({
+      maxPendingLoads: 1,
+      maxPendingPerUser: 2,
+      failureBackoffMs: 0,
+    });
+    let resolveA!: (value: HandleContestData) => void;
+    let resolveB!: (value: HandleContestData) => void;
+    let resolveC!: (value: HandleContestData) => void;
+    const loaderB = jest.fn(() => new Promise<HandleContestData>((resolve) => { resolveB = resolve; }));
+    const loaderC = jest.fn(() => new Promise<HandleContestData>((resolve) => { resolveC = resolve; }));
+
+    const a = cache.loadHandle('a', () => new Promise<HandleContestData>((resolve) => {
+      resolveA = resolve;
+    }), 'user-a');
+    const c = cache.loadHandle('c', loaderC, 'user-a');
+    const b = cache.loadHandle('b', loaderB, 'user-b');
+
+    await expect(cache.loadHandle('d', () => Promise.resolve(handleData('d')), 'user-a'))
+      .rejects.toMatchObject({ status: 503, code: 'CODEFORCES_BUSY' });
+    expect(loaderB).not.toHaveBeenCalled();
+
+    resolveA(handleData('a'));
+    await a;
+    expect(loaderB).toHaveBeenCalledTimes(1);
+    expect(loaderC).not.toHaveBeenCalled();
+
+    resolveB(handleData('b'));
+    await b;
+    expect(loaderC).toHaveBeenCalledTimes(1);
+    resolveC(handleData('c'));
+    await c;
+  });
+
+  it('bounds cached submissions by estimated bytes as well as count', async () => {
+    const { estimateSubmissionBytes } = await import('../../modules/codeforces/codeforces-cache');
+    const perHandleBytes = estimateSubmissionBytes(submissions(1));
+    const cache = new ContestCache({
+      maxEntries: 10,
+      maxSubmissions: 100,
+      maxBytes: perHandleBytes * 2,
+    });
+    const loader = jest.fn((handle: string) => Promise.resolve(handleData(handle, 1)));
+
+    await cache.loadHandle('one', () => loader('one'));
+    await cache.loadHandle('two', () => loader('two'));
+    await cache.loadHandle('three', () => loader('three'));
+    await cache.loadHandle('one', () => loader('one'));
+    expect(loader).toHaveBeenCalledTimes(4);
+  });
+});

@@ -95,7 +95,7 @@ export class PostgresUserRepository implements UserRepository, AvatarRepository 
   findAvatarKey(userId: string): Promise<string | null> {
     return withDatabaseError('user_avatar_lookup', async () => {
       const result = await this.pool.query<{ avatar_key: string | null }>(
-        'SELECT avatar_key FROM users WHERE id = $1',
+        'SELECT avatar_key FROM users WHERE id = $1 AND deactivated_at IS NULL',
         [userId],
       );
       return result.rows[0]?.avatar_key ?? null;

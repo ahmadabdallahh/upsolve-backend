@@ -46,14 +46,19 @@ describe('CoachService', () => {
     expect(repository.listEligibleStudents).toHaveBeenCalledWith(coachId, 1, undefined);
     expect(result.students).toEqual([student]);
     const decoded = JSON.parse(Buffer.from(result.nextCursor!, 'base64url').toString('utf8'));
-    expect(decoded).toEqual({ username: student.username, studentId });
+    expect(decoded).toMatchObject({ createdAt: student.createdAt, studentId });
+    expect(decoded).toHaveProperty('f', expect.any(String));
 
     await service.listStudents(coachId, { limit: 1, cursor: result.nextCursor! });
     expect(repository.listEligibleStudents).toHaveBeenLastCalledWith(
       coachId,
       1,
-      { username: student.username, studentId },
+      { createdAt: student.createdAt, studentId },
     );
+    await expect(service.listStudents(coachId, {
+      limit: 1,
+      cursor: result.nextCursor!,
+    })).resolves.toMatchObject({ students: [student] });
 
     repository.findEligibleStudent.mockResolvedValueOnce(null);
     await expect(service.getStudent(coachId, studentId))

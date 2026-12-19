@@ -125,6 +125,23 @@ export class AnalysisService {
     }
   }
 
+  async failSetup(
+    record: AnalysisRecord,
+    userId: string,
+    requestId: string,
+    error: unknown,
+  ): Promise<void> {
+    const signal = new AbortController().signal;
+    await this.handleFailure(
+      record,
+      userId,
+      { workSignal: signal, externalSignal: signal, deadlineExceeded: false },
+      NOOP_ANALYSIS_EVENTS,
+      requestId,
+      error,
+    );
+  }
+
   replay(record: AnalysisRecord, userId: string, signal: AbortSignal, events: AnalysisEvents): Promise<void> {
     return replayAnalysis(record, userId, signal, events, this.repository);
   }

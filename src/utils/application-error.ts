@@ -45,8 +45,9 @@ export class AIProviderError extends HttpError {
     code = 'AI_PROVIDER_UNAVAILABLE',
     status = 502,
     readonly retryable = true,
+    details?: unknown,
   ) {
-    super(status, code, 'The analysis provider could not complete the request.');
+    super(status, code, 'The analysis provider could not complete the request.', details);
   }
 }
 

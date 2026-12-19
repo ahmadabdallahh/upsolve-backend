@@ -51,7 +51,8 @@ describe('AnalysisHistoryService', () => {
       createdAt: record.createdAt,
     }]);
     expect(result.analyses[0]).not.toHaveProperty('userId');
-    expect(decoded).toEqual({ id: analysisId, createdAt: record.createdAt });
+    expect(decoded).toMatchObject({ id: analysisId, createdAt: record.createdAt });
+    expect(decoded).toHaveProperty('f', expect.any(String));
     expect(repository.listOwned).toHaveBeenCalledWith(userId, 1, undefined);
   });
 
@@ -76,5 +77,24 @@ describe('AnalysisHistoryService', () => {
     await expect(service.get(userId, analysisId)).rejects.toMatchObject({ status: 404 });
     await expect(service.list(userId, { limit: 20, cursor: 'bad-cursor' }))
       .rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  it('binds cursors to the active filter set', async () => {
+    const repository = {
+      listOwned: jest.fn().mockResolvedValue({ entries: [record], hasMore: true }),
+    } as unknown as AnalysisRepository;
+    const service = new AnalysisHistoryService(repository);
+    const page = await service.list(userId, { limit: 1, status: 'completed' });
+
+    await expect(service.list(userId, {
+      limit: 1,
+      status: 'failed',
+      cursor: page.nextCursor ?? undefined,
+    })).rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+    await expect(service.list(userId, {
+      limit: 1,
+      status: 'completed',
+      cursor: page.nextCursor ?? undefined,
+    })).resolves.toMatchObject({ analyses: [expect.any(Object)] });
   });
 });

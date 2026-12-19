@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HttpError, NotFoundError } from '../../utils/application-error';
 import { logger } from '../../utils/logger';
 import type { AnalysisReportV1 } from '../analysis/engine/schemas/analysis-report.schema';
@@ -17,6 +18,11 @@ import type {
 } from './training.types';
 
 const GENERATION_TIMEOUT_MS = 120_000;
+const GENERATION_LEASE_TTL_MS = 150_000;
+const MAX_GENERATION_ATTEMPTS = 3;
+const GENERATION_RETRY_BASE_MS = 60_000;
+const GENERATION_RETRY_MAX_MS = 5 * 60_000;
+const SYNC_COOLDOWN_MS = 30_000;
 const SUMMARY_MAX_LENGTH = 1000;
 const HISTORY_LIMIT = 12;
 const WEEK_MS = 7 * 24 * 60 * 60_000;
@@ -31,11 +37,13 @@ interface GenerateOptions {
   forceRefresh?: boolean;
   signal?: AbortSignal;
   onlyIfNewer?: boolean;
+  allowSameAnalysis?: boolean;
   mode?: 'manual' | 'auto';
 }
 
 export class TrainingService implements TrainingPlanGenerator {
   private readonly generationInFlight = new Set<string>();
+  private readonly syncInFlight = new Map<string, Promise<TrainingPlanResult>>();
 
   constructor(
     private readonly repository: TrainingRepository,
@@ -47,11 +55,17 @@ export class TrainingService implements TrainingPlanGenerator {
   ) {}
 
   async getPlan(userId: string): Promise<TrainingPlanResult> {
-    const [plan, completedWeeks, history] = await Promise.all([
+    const currentWeek = weekStartUtc(this.now());
+    let [plan, completedWeeks, history] = await Promise.all([
       this.repository.findActivePlan(userId),
       this.repository.listCompletedWeeks(userId),
       this.repository.listHistory(userId, HISTORY_LIMIT),
     ]);
+    if (plan && plan.weekStart < currentWeek && this.repository.archiveStalePlan) {
+      await this.repository.archiveStalePlan(userId, currentWeek);
+      plan = null;
+      history = await this.repository.listHistory(userId, HISTORY_LIMIT);
+    }
     return {
       plan,
       stats: computeTrainingStats(plan, completedWeeks, this.now()),
@@ -68,7 +82,17 @@ export class TrainingService implements TrainingPlanGenerator {
       );
     }
     this.generationInFlight.add(userId);
+    const leaseToken = randomUUID();
+    let leaseAcquired = false;
     try {
+      leaseAcquired = await this.acquireGenerationLease(userId, leaseToken);
+      if (!leaseAcquired) {
+        throw new HttpError(
+          409,
+          'TRAINING_GENERATION_IN_PROGRESS',
+          'A training plan is already being generated.',
+        );
+      }
       const savedHandle = await this.repository.findSavedHandle(userId);
       const analysis = await this.repository.findCompletedAnalysis(
         userId,
@@ -85,11 +109,13 @@ export class TrainingService implements TrainingPlanGenerator {
       await this.generateAndStore(userId, analysis, {
         forceRefresh: true,
         signal,
-        onlyIfNewer: false,
+        onlyIfNewer: true,
+        allowSameAnalysis: true,
         mode: 'manual',
       });
       return await this.getPlan(userId);
     } finally {
+      if (leaseAcquired) await this.releaseGenerationLease(userId, leaseToken);
       this.generationInFlight.delete(userId);
     }
   }
@@ -97,22 +123,46 @@ export class TrainingService implements TrainingPlanGenerator {
   async updateItem(
     userId: string,
     itemId: string,
-    status: 'done' | 'skipped',
+    status: 'done' | 'skipped' | 'pending',
   ): Promise<TrainingPlanResult> {
     const plan = await this.repository.updateItemStatus(userId, itemId, status);
     if (!plan) throw new NotFoundError();
     return this.getPlan(userId);
   }
 
-  async syncPlan(userId: string): Promise<TrainingPlanResult> {
+  syncPlan(userId: string, signal?: AbortSignal): Promise<TrainingPlanResult> {
+    const existing = this.syncInFlight.get(userId);
+    if (existing) return existing;
+    const tracked = this.performSync(userId, signal).finally(() => {
+      if (this.syncInFlight.get(userId) === tracked) this.syncInFlight.delete(userId);
+    });
+    this.syncInFlight.set(userId, tracked);
+    return tracked;
+  }
+
+  private async performSync(
+    userId: string,
+    signal?: AbortSignal,
+  ): Promise<TrainingPlanResult> {
     const plan = await this.repository.findActivePlan(userId);
     if (!plan) return this.getPlan(userId);
-    const signal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
+    if (plan.lastSyncedAt) {
+      const lastSyncedMs = Date.parse(plan.lastSyncedAt);
+      const age = this.now().getTime() - lastSyncedMs;
+      if (Number.isFinite(age) && age >= 0 && age < SYNC_COOLDOWN_MS) {
+        return this.getPlan(userId);
+      }
+    }
+    const timeoutSignal = AbortSignal.timeout(GENERATION_TIMEOUT_MS);
+    const combinedSignal = signal
+      ? AbortSignal.any([timeoutSignal, signal])
+      : timeoutSignal;
     let submissions;
     try {
-      submissions = await this.codeforces.getUserStatus(plan.handle, signal);
+      submissions = await this.codeforces.getUserStatus(plan.handle, combinedSignal);
     } catch (error) {
-      const timedOut = signal.aborted
+      const timedOut = timeoutSignal.aborted
+        || combinedSignal.aborted
         || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'));
       if (timedOut && !(error instanceof HttpError)) {
         throw new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces data could not be loaded in time.');
@@ -147,12 +197,109 @@ export class TrainingService implements TrainingPlanGenerator {
   }
 
   async generateForAnalysis(userId: string, analysisId: string): Promise<void> {
+    if (this.repository.enqueueGenerationJob) {
+      await this.repository.enqueueGenerationJob(userId, analysisId);
+    }
+    try {
+      const outcome = await this.attemptAnalysisGeneration(userId, analysisId, 1);
+      if (outcome === 'busy' && this.repository.rescheduleGenerationJob) {
+        await this.repository.rescheduleGenerationJob(
+          userId,
+          analysisId,
+          1,
+          retryAt(this.now(), 1),
+        );
+      }
+    } catch (error) {
+      if (this.repository.completeGenerationJob || this.repository.rescheduleGenerationJob) {
+        try {
+          if (this.repository.completeGenerationJob && error instanceof NotFoundError) {
+            await this.repository.completeGenerationJob(userId, analysisId);
+          } else if (this.repository.rescheduleGenerationJob) {
+            await this.repository.rescheduleGenerationJob(
+              userId,
+              analysisId,
+              1,
+              retryAt(this.now(), 1),
+            );
+          }
+        } catch (scheduleError) {
+          logger.warn('training.generation_retry_schedule_failed', {
+            analysisId,
+            errorName: scheduleError instanceof Error ? scheduleError.name : 'UnknownError',
+          });
+        }
+      }
+      throw error;
+    }
+  }
+
+  async drainPendingGenerations(limit = 5): Promise<number> {
+    if (!this.repository.claimDueGenerationJobs) return 0;
+    const jobs = await this.repository.claimDueGenerationJobs(
+      limit,
+      randomUUID(),
+      this.now(),
+    );
+    let processed = 0;
+    for (const job of jobs) {
+      processed += 1;
+      try {
+        const outcome = await this.attemptAnalysisGeneration(
+          job.userId,
+          job.analysisId,
+          job.attempts,
+        );
+        if (outcome === 'busy') {
+          if (job.attempts >= MAX_GENERATION_ATTEMPTS) {
+            await this.completeGenerationJob(job.userId, job.analysisId);
+          } else if (this.repository.rescheduleGenerationJob) {
+            await this.repository.rescheduleGenerationJob(
+              job.userId,
+              job.analysisId,
+              job.attempts,
+              new Date(this.now().getTime() + 30_000),
+            );
+          }
+        }
+      } catch (error) {
+        logger.warn('training.generation_job_failed', {
+          analysisId: job.analysisId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        if (this.repository.completeGenerationJob && job.attempts >= MAX_GENERATION_ATTEMPTS) {
+          await this.completeGenerationJob(job.userId, job.analysisId);
+        } else if (this.repository.rescheduleGenerationJob) {
+          await this.repository.rescheduleGenerationJob(
+            job.userId,
+            job.analysisId,
+            job.attempts,
+            retryAt(this.now(), job.attempts),
+          );
+        }
+      }
+    }
+    return processed;
+  }
+
+  private async attemptAnalysisGeneration(
+    userId: string,
+    analysisId: string,
+    attempts: number,
+  ): Promise<'done' | 'busy'> {
     if (this.generationInFlight.has(userId)) {
       logger.warn('training.generation_in_progress', { analysisId });
-      return;
+      return 'busy';
     }
     this.generationInFlight.add(userId);
+    const leaseToken = randomUUID();
+    let leaseAcquired = false;
     try {
+      leaseAcquired = await this.acquireGenerationLease(userId, leaseToken);
+      if (!leaseAcquired) {
+        logger.warn('training.generation_in_progress', { analysisId });
+        return 'busy';
+      }
       const analysis = await this.repository.findCompletedAnalysis(userId, analysisId);
       if (!analysis) throw new NotFoundError();
       const savedHandle = await this.repository.findSavedHandle(userId);
@@ -161,14 +308,50 @@ export class TrainingService implements TrainingPlanGenerator {
         || analysis.codeforcesUsername.toLowerCase() !== savedHandle.toLowerCase()
       ) {
         logger.warn('training.plan_skipped_handle_mismatch', { analysisId });
-        return;
+        await this.completeGenerationJob(userId, analysisId);
+        return 'done';
       }
       await this.generateAndStore(userId, analysis, {
         onlyIfNewer: true,
         mode: 'auto',
       });
+      await this.completeGenerationJob(userId, analysisId);
+      return 'done';
+    } catch (error) {
+      if (error instanceof NotFoundError) await this.completeGenerationJob(userId, analysisId);
+      throw error;
     } finally {
+      if (leaseAcquired) await this.releaseGenerationLease(userId, leaseToken);
       this.generationInFlight.delete(userId);
+      void attempts;
+    }
+  }
+
+  private async completeGenerationJob(userId: string, analysisId: string): Promise<void> {
+    if (!this.repository.completeGenerationJob) return;
+    try {
+      await this.repository.completeGenerationJob(userId, analysisId);
+    } catch (error) {
+      logger.warn('training.generation_job_complete_failed', {
+        analysisId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
+  }
+
+  private async acquireGenerationLease(userId: string, token: string): Promise<boolean> {
+    if (!this.repository.acquireGenerationLease) return true;
+    return this.repository.acquireGenerationLease(userId, token, GENERATION_LEASE_TTL_MS);
+  }
+
+  private async releaseGenerationLease(userId: string, token: string): Promise<void> {
+    if (!this.repository.releaseGenerationLease) return;
+    try {
+      await this.repository.releaseGenerationLease(userId, token);
+    } catch (error) {
+      logger.warn('training.generation_lease_release_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
     }
   }
 
@@ -236,10 +419,17 @@ export class TrainingService implements TrainingPlanGenerator {
         rating: item.rating,
         tags: item.tags,
         reason: item.reason,
+        origin: item.origin,
       })),
     };
-    if (options.onlyIfNewer) await this.repository.createActivePlan(input, { onlyIfNewer: true });
-    else await this.repository.createActivePlan(input);
+    if (options.onlyIfNewer) {
+      await this.repository.createActivePlan(input, {
+        onlyIfNewer: true,
+        ...(options.allowSameAnalysis ? { allowSameAnalysis: true } : {}),
+      });
+    } else {
+      await this.repository.createActivePlan(input);
+    }
   }
 }
 
@@ -253,13 +443,22 @@ export function buildTrainingSummary(report: AnalysisReportV1): string {
         || left.index - right.index)
       .slice(0, 2)
       .map(({ item }) => `${item.title}: ${item.rationale || item.action}`);
-    return top.join(' ').trim().slice(0, SUMMARY_MAX_LENGTH);
+    return plainText(top.join(' ')).slice(0, SUMMARY_MAX_LENGTH);
   }
   const weakTags = selectWeakTags(report);
   if (weakTags.length > 0) {
-    return `Weekly focus: ${weakTags.join(', ')}.`.slice(0, SUMMARY_MAX_LENGTH);
+    return plainText(`Weekly focus: ${weakTags.join(', ')}.`).slice(0, SUMMARY_MAX_LENGTH);
   }
   return 'Weekly training plan.';
+}
+
+function plainText(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function weekStartUtc(date: Date): string {
@@ -303,6 +502,14 @@ function computeWeeklyStreak(completedWeeks: string[], now: Date): number {
     cursor -= WEEK_MS;
   }
   return streak;
+}
+
+function retryAt(now: Date, attempts: number): Date {
+  const delay = Math.min(
+    GENERATION_RETRY_MAX_MS,
+    GENERATION_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1),
+  );
+  return new Date(now.getTime() + delay);
 }
 
 function weekStartMs(weekStart: string): number {

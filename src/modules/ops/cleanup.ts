@@ -1,5 +1,4 @@
 import type { Pool, PoolClient } from 'pg';
-import { inTransaction } from '../../database/transaction';
 
 export interface CleanupCounts {
   verifications: number;
@@ -9,11 +8,16 @@ export interface CleanupCounts {
   mailOutbox: number;
   authEvents: number;
   twoFactorChallenges: number;
+  trainingPlans: number;
+  trainingDigests: number;
+  unverifiedUsers: number;
 }
 
 const CLEANUP_BATCH_SIZE = 1_000;
 const CLEANUP_MAX_BATCHES = 10;
 const AUTH_EVENTS_RETENTION_DAYS = 90;
+const TRAINING_HISTORY_RETENTION_DAYS = 180;
+const UNVERIFIED_ACCOUNT_TTL_HOURS = 48;
 export const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 let lastCleanupRunAt: number | undefined;
 
@@ -39,25 +43,67 @@ export async function runCleanup(
 ): Promise<CleanupCounts> {
   const current = now();
   const analysisCutoff = new Date(current.getTime() - retentionDays * 24 * 60 * 60 * 1_000);
+  const trainingCutoff = new Date(
+    current.getTime() - TRAINING_HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
+  );
+  const unverifiedCutoff = new Date(
+    current.getTime() - UNVERIFIED_ACCOUNT_TTL_HOURS * 60 * 60 * 1_000,
+  );
   const mailOutboxCutoff = analysisCutoff;
   const authEventsCutoff = new Date(
     current.getTime() - AUTH_EVENTS_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
   );
-  return inTransaction(pool, async (client) => {
-    const verifications = await client.query(
-      'DELETE FROM email_verifications WHERE expires_at < $1',
-      [current],
+  const client = await pool.connect();
+  try {
+    // Each DELETE is its own auto-committed statement so large cleanups release locks per chunk.
+    const verifications = await deleteInBatches(
+      client,
+      `DELETE FROM email_verifications
+       WHERE id IN (
+         SELECT id
+         FROM email_verifications
+         WHERE expires_at < $1
+         ORDER BY expires_at
+         LIMIT $2
+       )`,
+      [current, CLEANUP_BATCH_SIZE],
     );
-    const sessions = await client.query('DELETE FROM session WHERE expire < $1', [current]);
-    const analyses = await client.query(
+    const sessions = await deleteInBatches(
+      client,
+      `DELETE FROM session
+       WHERE sid IN (
+         SELECT sid
+         FROM session
+         WHERE expire < $1
+         ORDER BY expire
+         LIMIT $2
+       )`,
+      [current, CLEANUP_BATCH_SIZE],
+    );
+    const analyses = await deleteInBatches(
+      client,
       `DELETE FROM analyses
-       WHERE status IN ('completed', 'failed', 'cancelled')
-         AND COALESCE(completed_at, created_at) < $1`,
-      [analysisCutoff],
+       WHERE id IN (
+         SELECT id
+         FROM analyses
+         WHERE status IN ('completed', 'failed', 'cancelled')
+           AND COALESCE(completed_at, created_at) < $1
+         ORDER BY created_at
+         LIMIT $2
+       )`,
+      [analysisCutoff, CLEANUP_BATCH_SIZE],
     );
-    const geminiUsage = await client.query(
-      'DELETE FROM gemini_daily_usage WHERE updated_at < $1',
-      [analysisCutoff],
+    const geminiUsage = await deleteInBatches(
+      client,
+      `DELETE FROM gemini_daily_usage
+       WHERE day IN (
+         SELECT day
+         FROM gemini_daily_usage
+         WHERE updated_at < $1
+         ORDER BY updated_at
+         LIMIT $2
+       )`,
+      [analysisCutoff, CLEANUP_BATCH_SIZE],
     );
     const mailOutbox = await deleteInBatches(
       client,
@@ -97,16 +143,59 @@ export async function runCleanup(
        )`,
       [current, analysisCutoff, CLEANUP_BATCH_SIZE],
     );
+    const trainingPlans = await deleteInBatches(
+      client,
+      `DELETE FROM training_plans
+       WHERE id IN (
+         SELECT id
+         FROM training_plans
+         WHERE status = 'archived'
+           AND COALESCE(archived_at, created_at) < $1
+         ORDER BY archived_at
+         LIMIT $2
+       )`,
+      [trainingCutoff, CLEANUP_BATCH_SIZE],
+    );
+    const trainingDigests = await deleteInBatches(
+      client,
+      `DELETE FROM training_weekly_digests
+       WHERE ctid IN (
+         SELECT ctid
+         FROM training_weekly_digests
+         WHERE sent_at < $1
+         ORDER BY sent_at
+         LIMIT $2
+       )`,
+      [analysisCutoff, CLEANUP_BATCH_SIZE],
+    );
+    const unverifiedUsers = await deleteInBatches(
+      client,
+      `DELETE FROM users
+       WHERE id IN (
+         SELECT id
+         FROM users
+         WHERE is_verified = false
+           AND created_at < $1
+         ORDER BY created_at
+         LIMIT $2
+       )`,
+      [unverifiedCutoff, CLEANUP_BATCH_SIZE],
+    );
     return {
-      verifications: verifications.rowCount ?? 0,
-      sessions: sessions.rowCount ?? 0,
-      analyses: analyses.rowCount ?? 0,
-      geminiUsage: geminiUsage.rowCount ?? 0,
+      verifications,
+      sessions,
+      analyses,
+      geminiUsage,
       mailOutbox,
       authEvents,
       twoFactorChallenges,
+      trainingPlans,
+      trainingDigests,
+      unverifiedUsers,
     };
-  });
+  } finally {
+    client.release();
+  }
 }
 
 export async function cleanupIfDue(

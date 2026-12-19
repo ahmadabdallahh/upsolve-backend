@@ -15,6 +15,7 @@ export interface AnalysisFailurePayload {
   retryable: boolean;
   stage: 'analysis_failed' | 'ai_section_failed';
   section?: AnalysisSectionName;
+  details?: unknown;
 }
 
 export type AnalysisSSEEvent =

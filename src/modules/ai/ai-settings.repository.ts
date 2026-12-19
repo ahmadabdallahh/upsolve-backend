@@ -25,6 +25,13 @@ export interface AiPreference {
   model: string;
 }
 
+export interface StoredAiCredentialForRotation {
+  userId: string;
+  provider: AiProviderId;
+  encryptedKey: string;
+  keyVersion: number;
+}
+
 export interface UpsertAiCredentialInput {
   provider: AiProviderId;
   encryptedKey: string;
@@ -80,6 +87,17 @@ const MASKED_COLUMNS = `provider, key_last4, status, last_validated_at, base_url
 
 export class PostgresAiSettingsRepository {
   constructor(private readonly pool: Pool) {}
+
+  findAccount(userId: string): Promise<{ passwordHash: string | null } | null> {
+    return withDatabaseError('ai_settings_account_lookup', async () => {
+      const result = await this.pool.query<{ password_hash: string | null }>(
+        'SELECT password_hash FROM users WHERE id = $1',
+        [userId],
+      );
+      const row = result.rows[0];
+      return row ? { passwordHash: row.password_hash } : null;
+    });
+  }
 
   listCredentials(userId: string): Promise<MaskedAiCredential[]> {
     return withDatabaseError('ai_credentials_list', async () => {
@@ -143,6 +161,43 @@ export class PostgresAiSettingsRepository {
         ],
       );
       return toMasked(result.rows[0]!);
+    });
+  }
+
+  listCredentialsForRotation(): Promise<StoredAiCredentialForRotation[]> {
+    return withDatabaseError('ai_credentials_rotation_list', async () => {
+      const result = await this.pool.query<{
+        user_id: string;
+        provider: AiProviderId;
+        encrypted_key: string;
+        key_version: number;
+      }>(
+        `SELECT user_id, provider, encrypted_key, key_version
+         FROM user_ai_credentials
+         ORDER BY user_id, provider`,
+      );
+      return result.rows.map((row) => ({
+        userId: row.user_id,
+        provider: row.provider,
+        encryptedKey: row.encrypted_key,
+        keyVersion: row.key_version,
+      }));
+    });
+  }
+
+  updateCredentialEncryption(
+    userId: string,
+    provider: AiProviderId,
+    encryptedKey: string,
+    keyVersion: number,
+  ): Promise<void> {
+    return withDatabaseError('ai_credential_reencrypt', async () => {
+      await this.pool.query(
+        `UPDATE user_ai_credentials
+         SET encrypted_key = $3, key_version = $4, updated_at = now()
+         WHERE user_id = $1 AND provider = $2`,
+        [userId, provider, encryptedKey, keyVersion],
+      );
     });
   }
 

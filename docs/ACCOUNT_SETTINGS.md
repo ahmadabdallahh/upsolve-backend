@@ -17,7 +17,7 @@ Scope: backend only. No frontend source files changed for this feature.
 - [x] Login/security audit log with IP + user-agent and cursor pagination.
 - [x] Server-side preferences: theme, language, timezone, date format, app defaults, notification toggles, reset.
 - [x] Notification toggle enforcement for analysis emails; deactivated users pause analysis emails.
-- [x] JSON + CSV account data export.
+- [x] JSON + CSV account data export (includes training plans/history/items; see API_ENDPOINTS export shape).
 - [x] Soft account deactivation + local re-activation + Google sign-in reactivation.
 - [x] Migration `007_account_settings_security.sql`.
 - [x] Unit + HTTP integration tests + live PostgreSQL smoke verification.
@@ -25,7 +25,7 @@ Scope: backend only. No frontend source files changed for this feature.
 ### Deferred (Phase 2)
 
 - [x] Two-factor authentication (email OTP) — added in migration 014 with signed challenge binding and Google redirect enforcement; migration 015 persists single-use challenge `jti` rows consumed atomically on verify.
-- [ ] Weekly summary / product updates / mentions email jobs (toggles stored now).
+- [x] Weekly training summary/digest email job (opt-in via `notifications.weeklySummary`, deduped per user/week, enqueued to `mail_outbox` by cron); product updates / mentions toggles still stored only.
 - [ ] External IP geolocation (audit log stores IP + user-agent only).
 - [ ] Frontend Settings UI for these endpoints.
 - [ ] Binary image cropping/resizing (server validates and stores original bytes up to 2 MB).
@@ -50,7 +50,7 @@ All routes use the standard `{data}` / `{error:{code,message}}` envelope unless 
 | DELETE | `/api/v1/users/me/sessions` | A | yes | `profile-write` | Revoke all sessions except current. `200 {revoked}`. |
 | DELETE | `/api/v1/users/me/sessions/:sessionId` | A | yes | `profile-write` | Revoke one owned session. `204`; if current session, destroys it and clears cookie; missing/not owned `404`. |
 | GET | `/api/v1/users/me/activity?limit=&cursor=` | A | – | `profile-read` | Paginated security events: `{events:[{id,event,ip,userAgent,createdAt}],nextCursor}`. `limit` 1–100 default 20; cursor compares millisecond-truncated timestamps + UUID. |
-| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile (including `role`), preferences, analyses with `fullContent` and persisted `selection` (nullable); CSV has `role` column on profile/analysis rows plus formula-leading cells prefixed by `'`. |
+| GET | `/api/v1/users/me/export?format=json\|csv` | A | – | `profile-read` | Attachment export; default `json`; `Cache-Control: no-store, private`; CORS exposes `Content-Disposition`. JSON includes profile (including `role`), preferences, analyses with `fullContent` and persisted `selection` (nullable), and `training: {plans}` (all plans + items including `origin`); CSV has `role` column on profile/analysis rows, training plan/item columns (including `training_item_origin`), and formula-leading cells prefixed by `'`. Unverified accounts older than 48h are purged by cleanup. |
 
 ### Existing routes reused / extended
 
@@ -100,7 +100,7 @@ Notification enforcement:
 
 - `analysisEmails: false` suppresses analysis completion/failure emails (checked in `findOwnerEmail`).
 - `securityAlerts` is stored; security emails remain transactional/always sent in Phase 1.
-- `weeklySummary`, `productUpdates`, `mentions` are stored only until corresponding email jobs exist.
+- `weeklySummary` gates the weekly training digest outbox job (verified active users with at least one training plan; missing preference defaults enabled). `productUpdates`, `mentions` are stored only until corresponding email jobs exist.
 
 ## Profile fields
 
@@ -133,7 +133,7 @@ Events include IP and user-agent (truncated to 512 chars). Failed login is recor
 
 - Avatar replacement removes the previous file after DB update and only cleans up the newly written file if the DB update fails; old/removed file unlink failures are logged, not fatal. Public avatar responses set `Cross-Origin-Resource-Policy: cross-origin`; avatarUrl is relative to the API origin and frontend must prefix its API base URL. Multipart upload limits: 1 file, 2 fields, 3 parts, 1 KB field size, 2 MB file.
 - Account deletion removes the avatar file after DB deletion; audit event `account_deleted` is inserted after successful deletion with `user_id = null`.
-- Session metadata is awaited/touched on authenticated requests through `session-tracking` middleware and after local/Google login; `GET /users/me/sessions` also upserts the current session before listing. Current session identity comes from `request.sessionID`.
+- Session metadata is touched fire-and-forget on authenticated requests through `session-tracking` middleware (never blocks route handling) and after local/Google login; writes are conditional on `last_seen_at` older than 5 minutes, and `GET /users/me/sessions` upserts the current session before listing. Current session identity comes from `request.sessionID`.
 - Deactivation updates `users.deactivated_at` and deletes all serialized session rows in one transaction; controller destroys current session and clears cookie. Local accounts (including local accounts linked to Google) reactivate with `POST /auth/reactivate` email+password only for self-deactivation (`deactivated_by_admin = false`); admin-deactivated accounts return `403 ACCOUNT_DEACTIVATED`. Only Google-only accounts auto-reactivate on Google sign-in when not admin-deactivated (and record `account_reactivated`). Admin deactivation of an already self-deactivated account sets `deactivated_by_admin = true` and revokes sessions.
 - Export JSON/CSV sets `Cache-Control: no-store, private`; JSON analysis records include persisted `selection` (null for full history); CSV cells starting with `= + - @` tab or CR are prefixed with `'` to prevent spreadsheet formula injection. Export excludes `password_hash`, provider API keys, session secrets, and raw cookies; export is unbounded in Phase 1 (all owned analyses loaded in memory).
 - Preferences `analysisEmails` and deactivation suppression is evaluated when analysis notification email is enqueued; already queued outbox rows may still deliver after a later preference change or deactivation.

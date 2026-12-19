@@ -92,6 +92,22 @@ function accepted(identity: string): NormalizedSubmission {
   };
 }
 
+function failed(identity: string, participantType: string | null): NormalizedSubmission {
+  const [contestId, index] = identity.split(':');
+  return {
+    id: 2,
+    creationTimeSeconds: 2,
+    contestId: Number(contestId),
+    problemIndex: index ?? 'A',
+    problemIdentity: identity,
+    rating: 1500,
+    tags: ['dp'],
+    verdict: 'failed',
+    language: null,
+    participantType,
+  };
+}
+
 function select(
   catalog: NormalizedProblem[],
   options: {
@@ -154,6 +170,7 @@ describe('selectTrainingProblems', () => {
       rating: 1500,
       tags: ['dp'],
       reason: 'Weak tag "dp" (33% solve rate over 6 problems); rating 1500 fits your current rating (1500).',
+      origin: 'weak_tag',
     });
   });
 
@@ -310,6 +327,92 @@ describe('selectTrainingProblems', () => {
 
     expect(result[0]?.reason).toBe(
       'Unsolved problem rated 2600 added to fill your weekly plan (target 1500).',
+    );
+  });
+  it('seeds missed contest and attempted-unsolved problems before weak-tag fillers with origins', () => {
+    const catalog = [
+      problem({ identity: '1:A', tags: ['math'], rating: 1500 }),
+      problem({ identity: '1:B', tags: ['math'], rating: 1500 }),
+      problem({ identity: '2:A', tags: ['dp'], rating: 1500 }),
+      problem({ identity: '2:B', tags: ['dp'], rating: 1500 }),
+      problem({ identity: '2:C', tags: ['dp'], rating: 1500 }),
+    ];
+    const result = select(catalog, {
+      weaknesses: [weakDp],
+      submissions: [
+        failed('1:A', 'CONTESTANT'),
+        failed('1:B', 'PRACTICE'),
+        accepted('99:A'),
+      ],
+    });
+
+    expect(result[0]).toMatchObject({
+      problemIdentity: '1:A',
+      origin: 'missed_contest',
+    });
+    expect(result[0]?.reason.startsWith('Missed contest problem:')).toBe(true);
+    expect(result[1]).toMatchObject({
+      problemIdentity: '1:B',
+      origin: 'attempted_unsolved',
+    });
+    expect(result[1]?.reason.startsWith('Attempted but unsolved:')).toBe(true);
+    expect(result.slice(2).every((item) => item.origin === 'weak_tag')).toBe(true);
+  });
+
+  it('ignores single-attempt difficulty buckets and caps fallback target by solved history', () => {
+    const unrated = { ...profile, rating: null, maxRating: null };
+    const result = select([
+      problem({ identity: '1:A', rating: 1100, tags: ['math'] }),
+      problem({ identity: '1:B', rating: 900, tags: ['math'] }),
+    ], {
+      profile: unrated,
+      submissions: [{
+        ...accepted('99:A'),
+        rating: 900,
+      }],
+      difficultyStatistics: [
+        {
+          label: '1600-1799',
+          minRating: 1600,
+          maxRatingExclusive: 1800,
+          isUnrated: false,
+          attemptedProblems: 1,
+          solvedProblems: 0,
+          solveRate: 0,
+        },
+        {
+          label: '1000-1199',
+          minRating: 1000,
+          maxRatingExclusive: 1200,
+          isUnrated: false,
+          attemptedProblems: 3,
+          solvedProblems: 1,
+          solveRate: 0.33,
+        },
+      ],
+    });
+
+    expect(result[0]?.reason).toBe(
+      'Unsolved problem rated 900 near a starting rating (900).',
+    );
+  });
+
+  it('uses weighted higher-attempt buckets and falls back to default target without eligible buckets', () => {
+    const unrated = { ...profile, rating: null, maxRating: null };
+    const result = select([problem({ identity: '1:A', rating: 1500, tags: ['math'] })], {
+      profile: unrated,
+      difficultyStatistics: [{
+        label: '1400-1599',
+        minRating: 1400,
+        maxRatingExclusive: 1600,
+        isUnrated: false,
+        attemptedProblems: 2,
+        solvedProblems: 0,
+        solveRate: 0,
+      }],
+    });
+    expect(result[0]?.reason).toBe(
+      'Unsolved problem rated 1500 near a starting rating (1200).',
     );
   });
 });

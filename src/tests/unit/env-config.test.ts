@@ -2,7 +2,7 @@ import { parseEnv } from '../../config/env';
 
 const productionEnv: Record<string, string> = {
   NODE_ENV: 'production',
-  DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/upsolve',
+  DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/upsolve?sslmode=require',
   SESSION_SECRET: 'a'.repeat(32),
   TOKEN_HMAC_SECRET: 'b'.repeat(32),
   FRONTEND_URL: 'https://upsolve.xyz',
@@ -20,6 +20,7 @@ const productionEnv: Record<string, string> = {
   GOOGLE_OAUTH_REDIRECT_URL: 'https://upsolve.xyz/api/v1/auth/google/callback',
   BYOK_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
   REDIS_URL: 'rediss://redis.example.com:6379',
+  CRON_SECRET: 'cron-secret-at-least-32-characters-long',
 };
 
 function issuePaths(input: Record<string, string | undefined>): string[] {
@@ -59,6 +60,44 @@ describe('environment parsing', () => {
     })).not.toContain('CORS_ORIGINS');
     expect(issuePaths({ ...productionEnv, NODE_ENV: 'development', SESSION_COOKIE_SAME_SITE: 'none' }))
       .toContain('SESSION_COOKIE_SAME_SITE');
+  });
+
+  it('rejects placeholder secrets in production', () => {
+    const fields = [
+      'SESSION_SECRET',
+      'TOKEN_HMAC_SECRET',
+      'SMTP_PASS',
+      'GOOGLE_GENAI_API_KEY',
+      'GOOGLE_OAUTH_CLIENT_SECRET',
+      'BYOK_ENCRYPTION_KEY',
+      'CRON_SECRET',
+    ] as const;
+    for (const field of fields) {
+      expect(issuePaths({ ...productionEnv, [field]: 'replace-with-secret' })).toContain(field);
+      expect(issuePaths({ ...productionEnv, [field]: 'change-me-example' })).toContain(field);
+    }
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEY_PREVIOUS: 'replace-with-secret' }))
+      .toContain('BYOK_ENCRYPTION_KEY_PREVIOUS');
+    expect(parseEnv({
+      ...productionEnv,
+      NODE_ENV: 'development',
+      SESSION_COOKIE_SAME_SITE: 'lax',
+      SESSION_SECRET: 'replace-with-secret-0123456789abcdef',
+    }).success).toBe(true);
+  });
+
+  it('requires database TLS, a non-localhost SMTP host, and CRON_SECRET in production', () => {
+    expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app' }))
+      .toContain('DATABASE_URL');
+    expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app?sslmode=disable' }))
+      .toContain('DATABASE_URL');
+    expect(parseEnv({
+      ...productionEnv,
+      DATABASE_URL: 'postgresql://u:p@db.example.com/app?sslmode=verify-full',
+    }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, SMTP_HOST: 'localhost' })).toContain('SMTP_HOST');
+    expect(issuePaths({ ...productionEnv, SMTP_HOST: '127.0.0.1' })).toContain('SMTP_HOST');
+    expect(issuePaths({ ...productionEnv, CRON_SECRET: '' })).toContain('CRON_SECRET');
   });
 
   it('defaults to production when NODE_ENV is omitted on Vercel', () => {

@@ -235,3 +235,25 @@ describe('SharedRateLimitStore', () => {
     expect(logWarning).not.toHaveBeenCalled();
   });
 });
+
+describe('SharedRateLimitStore fail-closed mode', () => {
+  it('blocks increments when Redis is unavailable or errors for fail-closed stores', async () => {
+    const unavailable = new SharedRateLimitStore('auth:ip', {
+      windowMs: 1_000,
+      getRedis: async () => undefined,
+      failClosed: true,
+    });
+    unavailable.init?.({ windowMs: 1_000 } as Options);
+    expect((await unavailable.increment('client-a')).totalHits).toBe(Number.MAX_SAFE_INTEGER);
+
+    const redis = new FakeRedis();
+    redis.fail = true;
+    const failing = new SharedRateLimitStore('login:ip', {
+      windowMs: 1_000,
+      getRedis: async () => redis,
+      failClosed: true,
+    });
+    failing.init?.({ windowMs: 1_000 } as Options);
+    expect((await failing.increment('client-a')).totalHits).toBe(Number.MAX_SAFE_INTEGER);
+  });
+});

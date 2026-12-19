@@ -1,5 +1,7 @@
 import type { SectionInputs } from './ai.types';
 import { isRecord } from './section-reference.utils';
+import { isPlainAiText } from './schemas/plain-text.schema';
+import { MAX_RECOMMENDATION_EVIDENCE_PATHS } from './schemas/recommendations.schema';
 
 type RecommendationContext = {
   allowed: Set<string>;
@@ -45,8 +47,11 @@ function buildRecommendationContext(input: SectionInputs['recommendations']): Re
 
 function isRecommendationValid(item: unknown, context: RecommendationContext): boolean {
   if (!isRecord(item) || !Array.isArray(item.evidenceMetricPaths)) return false;
+  if (!isPlainAiText(item.title) || !isPlainAiText(item.action) || !isPlainAiText(item.rationale)) return false;
   const paths = item.evidenceMetricPaths;
-  if (!paths.every((path) => typeof path === 'string' && context.allowed.has(path))) return false;
+  if (paths.length < 1 || paths.length > MAX_RECOMMENDATION_EVIDENCE_PATHS) return false;
+  if (new Set(paths).size !== paths.length) return false;
+  if (!paths.every((path) => typeof path === 'string' && isPlainAiText(path) && context.allowed.has(path))) return false;
   if (item.priority === 'high') return hasHighPrioritySupport(paths, context.topicPath);
   if (item.priority === 'medium') return hasMediumPrioritySupport(paths, context);
   return item.priority === 'low';

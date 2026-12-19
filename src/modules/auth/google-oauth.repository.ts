@@ -74,7 +74,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
         const result = await this.pool.query(
           `INSERT INTO oauth_accounts (user_id, provider, provider_subject)
            SELECT id, 'google', $3 FROM users
-           WHERE id = $1 AND email = $2 AND is_verified = true`,
+           WHERE id = $1 AND lower(email) = lower($2) AND is_verified = true`,
           [userId, verifiedEmail, subject],
         );
         return result.rowCount === 1 ? 'linked' : 'conflict';
@@ -84,6 +84,46 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
       }
     });
     if (outcome !== 'linked') throw new ConflictError('OAUTH_ACCOUNT_ALREADY_LINKED');
+  }
+
+  async claimUnverifiedAccount(
+    userId: string,
+    subject: string,
+    verifiedEmail: string,
+  ): Promise<UserAccount | null> {
+    return withDatabaseError('google_account_claim_unverified', async () => {
+      try {
+        return await inTransaction(this.pool, async (client) => {
+          const locked = await client.query<UserRow>(
+            `SELECT ${USER_COLUMNS}
+             FROM users
+             WHERE id = $1 AND email = $2 AND is_verified = false
+             FOR UPDATE`,
+            [userId, verifiedEmail],
+          );
+          const row = locked.rows[0];
+          if (!row) return null;
+          await client.query(
+            `INSERT INTO oauth_accounts (user_id, provider, provider_subject)
+             VALUES ($1, 'google', $2)`,
+            [userId, subject],
+          );
+          const updated = await client.query<UserRow>(
+            `UPDATE users
+             SET is_verified = true, password_hash = NULL, updated_at = now()
+             WHERE id = $1
+             RETURNING ${USER_COLUMNS}`,
+            [userId],
+          );
+          const updatedRow = updated.rows[0];
+          if (!updatedRow) return null;
+          return toUserAccount({ ...updatedRow, has_password: false });
+        });
+      } catch (error) {
+        if (isUniqueViolation(error)) return null;
+        throw error;
+      }
+    });
   }
 
   reactivateGoogleUser(userId: string): Promise<boolean> {
@@ -99,7 +139,9 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
   }
 
   private findUser(column: 'id' | 'email', value: string): Promise<UserAccount | null> {
-    const query = `SELECT ${USER_COLUMNS} FROM users WHERE ${column} = $1 LIMIT 1`;
+    const query = column === 'email'
+      ? `SELECT ${USER_COLUMNS} FROM users WHERE lower(email) = lower($1) LIMIT 1`
+      : `SELECT ${USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`;
     return withDatabaseError(`google_user_${column}_lookup`, async () => {
       const result = await this.pool.query<UserRow>(query, [value]);
       return result.rows[0] ? toUserAccount(result.rows[0]) : null;

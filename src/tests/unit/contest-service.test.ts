@@ -229,7 +229,8 @@ describe('ContestService', () => {
   });
 
   it('rethrows malformed metadata responses and non-Codeforces errors', async () => {
-    const { service, codeforces } = setup();
+    const cache = new ContestCache({ failureBackoffMs: 0 });
+    const { service, codeforces } = setup(cache);
     codeforces.getContestList.mockRejectedValueOnce(new CodeforcesError('CODEFORCES_INVALID_RESPONSE'));
 
     await expect(service.list(userId, { limit: 20 })).rejects.toMatchObject({

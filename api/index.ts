@@ -5,13 +5,19 @@ import {
   CORS_EXPOSED_HEADERS,
   CORS_METHODS,
 } from '../src/app';
-import { createRuntimeApp, recoverStaleAnalyses } from '../src/server';
+import {
+  createRuntimeApp,
+  drainPendingTrainingGenerations,
+  recoverStaleAnalyses,
+} from '../src/server';
 import { pool } from '../src/config/database';
 import { mailer, mailFrom } from '../src/config/mailer';
 import { runPendingMigrations } from '../src/database/auto-migrate';
 import { processMailOutbox } from '../src/modules/mail/outbox-mail.service';
 import { cleanupIfDue } from '../src/modules/ops/cleanup';
+import { enqueueWeeklyTrainingDigests } from '../src/modules/training/training.digest';
 import { logger } from '../src/utils/logger';
+import { safeEqual } from '../src/utils/safe-equal';
 
 const app = createRuntimeApp();
 let migrationsPromise: Promise<void> | undefined;
@@ -21,7 +27,19 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'UnknownError';
 }
 
+export function shouldRunRuntimeMigrations(input: Record<string, string | undefined> = process.env): boolean {
+  const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
+  return !vercelEnv || vercelEnv === 'production';
+}
+
+function isProductionRuntimeEnv(): boolean {
+  const nodeEnv = process.env.NODE_ENV?.trim();
+  if (nodeEnv) return nodeEnv === 'production';
+  return process.env.VERCEL_ENV?.trim() === 'production' || process.env.VERCEL?.trim() === '1';
+}
+
 function ensureMigrations(): Promise<void> {
+  if (!shouldRunRuntimeMigrations()) return Promise.resolve();
   if (!migrationsPromise) {
     migrationsPromise = runPendingMigrations(pool)
       .then(() => undefined)
@@ -63,6 +81,24 @@ function processCleanup(): void {
   ));
 }
 
+function processPendingTraining(): void {
+  scheduleBackground(drainPendingTrainingGenerations().then(
+    () => undefined,
+    (error: unknown) => {
+      logger.error('training.generation_drain_failed', { errorName: errorName(error) });
+    },
+  ));
+}
+
+function processWeeklyDigests(): void {
+  scheduleBackground(enqueueWeeklyTrainingDigests(pool).then(
+    () => undefined,
+    (error: unknown) => {
+      logger.error('training.weekly_digest_failed', { errorName: errorName(error) });
+    },
+  ));
+}
+
 function processStaleAnalyses(): void {
   if (staleRecoveryStarted) return;
   staleRecoveryStarted = true;
@@ -82,9 +118,33 @@ function isRecoveryCron(request: IncomingMessage): boolean {
   return path === '/api/cron/recover';
 }
 
+function isCronAuthorized(request: IncomingMessage): boolean {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) return !isProductionRuntimeEnv();
+  const header = request.headers?.authorization;
+  const value = Array.isArray(header) ? header[0] : header;
+  const supplied = typeof value === 'string'
+    ? value.match(/^Bearer\s+(.+)$/i)?.[1]?.trim()
+    : undefined;
+  return safeEqual(supplied, secret);
+}
+
+function sendCronUnauthorized(response: ServerResponse): void {
+  response.statusCode = 401;
+  response.setHeader('Content-Type', 'application/json; charset=utf-8');
+  response.end(JSON.stringify({
+    error: {
+      code: 'AUTH_REQUIRED',
+      message: 'Authentication is required.',
+    },
+  }));
+}
+
 function handleRecoveryCron(response: ServerResponse): void {
   processOutbox();
   processCleanup();
+  processPendingTraining();
+  processWeeklyDigests();
   scheduleBackground(recoverStaleAnalyses().then(
     () => undefined,
     (error: unknown) => {
@@ -121,6 +181,11 @@ function sendMigrationFailure(response: ServerResponse): void {
 }
 
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
+  const recoveryCron = isRecoveryCron(request);
+  if (recoveryCron && !isCronAuthorized(request)) {
+    sendCronUnauthorized(response);
+    return;
+  }
   try {
     await ensureMigrations();
   } catch (error) {
@@ -132,13 +197,23 @@ export default async function handler(request: IncomingMessage, response: Server
     }
     return;
   }
-  if (isRecoveryCron(request)) {
-    handleRecoveryCron(response);
+  const runMaintenance = shouldRunRuntimeMigrations();
+  if (recoveryCron) {
+    if (runMaintenance) {
+      handleRecoveryCron(response);
+    } else {
+      response.statusCode = 200;
+      response.setHeader('Content-Type', 'application/json; charset=utf-8');
+      response.end(JSON.stringify({ data: { status: 'ok' } }));
+    }
     return;
   }
-  processOutbox();
-  processCleanup();
-  processStaleAnalyses();
-  response.once('finish', processOutbox);
+  if (runMaintenance) {
+    processOutbox();
+    processCleanup();
+    processPendingTraining();
+    processStaleAnalyses();
+    response.once('finish', processOutbox);
+  }
   return app(request as never, response as never);
 }

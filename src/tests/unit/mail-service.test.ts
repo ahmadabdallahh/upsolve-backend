@@ -1,6 +1,6 @@
 import { MailService } from '../../modules/mail/mail.service';
 import type { MailTransport } from '../../modules/mail/mail.types';
-import { MAIL_TIMEOUTS, resolveMailFrom } from '../../config/mailer';
+import { MAIL_TIMEOUTS, createMailTransportOptions, resolveMailFrom, shouldRequireStartTls } from '../../config/mailer';
 
 describe('MailService', () => {
   it('sends verification codes in plain text without echoing them in a URL', async () => {
@@ -61,5 +61,18 @@ describe('mail sender resolution and SMTP timeouts', () => {
     expect(MAIL_TIMEOUTS.connectionTimeout).toBeGreaterThan(0);
     expect(MAIL_TIMEOUTS.greetingTimeout).toBeGreaterThan(0);
     expect(MAIL_TIMEOUTS.socketTimeout).toBeGreaterThan(MAIL_TIMEOUTS.connectionTimeout);
+  });
+
+  it('requires STARTTLS for non-localhost SMTP hosts', () => {
+    expect(shouldRequireStartTls('smtp.gmail.com', 587)).toBe(true);
+    expect(shouldRequireStartTls('smtp.gmail.com', 465)).toBe(false);
+    expect(shouldRequireStartTls('localhost', 587)).toBe(false);
+    expect(shouldRequireStartTls('127.0.0.1', 587)).toBe(false);
+    expect(createMailTransportOptions({
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: 587,
+      SMTP_USER: 'u',
+      SMTP_PASS: 'p',
+    })).toMatchObject({ secure: false, requireTLS: true });
   });
 });

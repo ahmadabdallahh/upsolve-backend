@@ -23,7 +23,8 @@ export class PostgresSessionRepository implements SessionRepository {
            user_id = EXCLUDED.user_id,
            ip = COALESCE(EXCLUDED.ip, user_sessions.ip),
            user_agent = COALESCE(EXCLUDED.user_agent, user_sessions.user_agent),
-           last_seen_at = now()`,
+           last_seen_at = now()
+         WHERE user_sessions.last_seen_at <= now() - interval '5 minutes'`,
         [sessionId, userId, context.ip, context.userAgent],
       );
     });

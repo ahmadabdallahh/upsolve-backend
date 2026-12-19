@@ -52,6 +52,7 @@ export class AnalysisHistoryController {
       .set({
         'Content-Type': result.contentType,
         'Content-Disposition': `attachment; filename="${result.filename}"`,
+        ...(result.warnings?.length ? { 'X-Export-Warning': result.warnings.join('; ') } : {}),
       })
       .send(result.body);
   };

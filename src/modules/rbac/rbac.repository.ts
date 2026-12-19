@@ -50,7 +50,7 @@ export class PostgresRbacRepository implements RoleLookup, RoleBootstrapReposito
         const candidate = await client.query<{ id: string }>(
           `SELECT id
            FROM users
-           WHERE lower(email) = $1 AND is_verified = true AND deactivated_at IS NULL
+           WHERE lower(email) = lower($1) AND is_verified = true AND deactivated_at IS NULL
            FOR UPDATE`,
           [normalizedEmail],
         );

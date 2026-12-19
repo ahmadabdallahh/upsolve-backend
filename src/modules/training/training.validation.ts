@@ -5,5 +5,8 @@ export const trainingItemParamsSchema = z.strictObject({
 });
 
 export const updateTrainingItemSchema = z.strictObject({
-  status: z.enum(['done', 'skipped']),
+  status: z.enum(['done', 'skipped', 'pending']),
 });
+
+export const trainingEmptyQuerySchema = z.strictObject({});
+export const trainingEmptyBodySchema = z.strictObject({});

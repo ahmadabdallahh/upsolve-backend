@@ -56,7 +56,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
       const result = await this.pool.query<UserRow>(
         `SELECT ${USER_COLUMNS}, password_hash, deactivated_by_admin
          FROM users
-         WHERE username = $1 OR email = $1
+         WHERE username = lower($1) OR lower(email) = lower($1)
          LIMIT 1`,
         [identifier],
       );
@@ -84,7 +84,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
         two_factor_enabled: boolean;
         deactivated_at: Date | string | null;
       }>(
-        'SELECT id, is_verified, two_factor_enabled, deactivated_at FROM users WHERE email = $1 LIMIT 1',
+        'SELECT id, is_verified, two_factor_enabled, deactivated_at FROM users WHERE lower(email) = lower($1) LIMIT 1',
         [email],
       );
       const row = result.rows[0];

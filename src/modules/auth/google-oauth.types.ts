@@ -46,6 +46,7 @@ export interface GoogleOAuthRepository {
   hasGoogleAccount(userId: string): Promise<boolean>;
   createGoogleAccount(input: CreateGoogleAccountInput): Promise<UserAccount | null>;
   linkGoogleAccount(userId: string, subject: string, verifiedEmail: string): Promise<void>;
+  claimUnverifiedAccount?(userId: string, subject: string, verifiedEmail: string): Promise<UserAccount | null>;
   reactivateGoogleUser?(userId: string): Promise<boolean>;
 }
 

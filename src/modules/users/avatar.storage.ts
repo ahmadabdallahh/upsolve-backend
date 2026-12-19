@@ -2,8 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import type { Pool } from 'pg';
+import sharp from 'sharp';
 
 export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+export const MAX_AVATAR_DIMENSION = 512;
+export const MAX_AVATAR_PIXELS = 16_777_216;
+
+export class AvatarDecodeError extends Error {
+  constructor() {
+    super('Avatar could not be decoded.');
+    this.name = 'AvatarDecodeError';
+  }
+}
 
 export type AvatarExtension = 'jpg' | 'png' | 'webp';
 
@@ -31,6 +41,32 @@ export function detectAvatar(buffer: Buffer): DetectedAvatar | null {
     return { extension: 'webp', contentType: 'image/webp' };
   }
   return null;
+}
+
+
+export async function normalizeAvatar(buffer: Buffer, detected: DetectedAvatar): Promise<Buffer> {
+  try {
+    const pipeline = sharp(buffer, {
+      limitInputPixels: MAX_AVATAR_PIXELS,
+      failOn: 'error',
+    })
+      .rotate()
+      .resize({
+        width: MAX_AVATAR_DIMENSION,
+        height: MAX_AVATAR_DIMENSION,
+        fit: 'inside',
+        withoutEnlargement: true,
+      });
+    if (detected.extension === 'jpg') {
+      return await pipeline.jpeg({ quality: 85 }).toBuffer();
+    }
+    if (detected.extension === 'png') {
+      return await pipeline.png({ compressionLevel: 9 }).toBuffer();
+    }
+    return await pipeline.webp({ quality: 85 }).toBuffer();
+  } catch {
+    throw new AvatarDecodeError();
+  }
 }
 
 export function avatarContentType(key: string): string {

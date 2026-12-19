@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler } from 'express';
 import { HttpError } from '../utils/http-error';
-import { logger } from '../utils/logger';
+import { errorLogFields, logger } from '../utils/logger';
 
 interface ParserErrorShape {
   type?: unknown;
@@ -75,8 +75,11 @@ export const errorMiddleware: ErrorRequestHandler = (error, req, res, next) => {
   const message = status < 500 ? knownError?.message ?? 'Request failed.' : 'An unexpected error occurred.';
 
   if (status >= 500) {
-    const errorName = error instanceof Error ? error.name : 'UnknownError';
-    logger.error('http.request_failed', { requestId: req.requestId, errorName, statusCode: status });
+    logger.error('http.request_failed', {
+      requestId: req.requestId,
+      statusCode: status,
+      ...errorLogFields(error),
+    });
   }
 
   const body = knownError?.details === undefined

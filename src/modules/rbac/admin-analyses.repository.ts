@@ -35,9 +35,9 @@ export class PostgresAdminAnalysesRepository {
          JOIN users u ON u.id = a.user_id
          WHERE ($1::uuid IS NULL OR a.user_id = $1::uuid)
            AND ($2::text IS NULL OR a.status = $2::text)
-           AND ($3::timestamptz IS NULL OR (date_trunc('milliseconds', a.created_at), a.id)
-             < (date_trunc('milliseconds', $3::timestamptz), $4::uuid))
-         ORDER BY date_trunc('milliseconds', a.created_at) DESC, a.id DESC
+           AND ($3::timestamptz IS NULL OR (a.created_at, a.id)
+             < ($3::timestamptz, $4::uuid))
+         ORDER BY a.created_at DESC, a.id DESC
          LIMIT $5`,
         [
           filter.userId ?? null,

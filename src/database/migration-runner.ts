@@ -26,8 +26,15 @@ export function orderMigrations(migrations: SqlMigration[]): SqlMigration[] {
   return ordered;
 }
 
-export function applyMigrations(pool: Pool, migrations: SqlMigration[]): Promise<string[]> {
+export function requiresOutsideTransaction(sql: string): boolean {
+  return /\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX|REINDEX)\s+CONCURRENTLY\b/i.test(sql);
+}
+
+export async function applyMigrations(pool: Pool, migrations: SqlMigration[]): Promise<string[]> {
   const ordered = orderMigrations(migrations);
+  if (ordered.some((migration) => requiresOutsideTransaction(migration.sql))) {
+    return applyMigrationsWithConcurrent(pool, ordered);
+  }
   return inTransaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK_ID]);
     await client.query(`
@@ -50,4 +57,48 @@ export function applyMigrations(pool: Pool, migrations: SqlMigration[]): Promise
     }
     return newlyApplied;
   });
+}
+
+async function applyMigrationsWithConcurrent(
+  pool: Pool,
+  ordered: SqlMigration[],
+): Promise<string[]> {
+  const client = await pool.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        filename text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    const result = await client.query<AppliedMigrationRow>(
+      'SELECT filename FROM schema_migrations',
+    );
+    const appliedNames = new Set(result.rows.map(({ filename }) => filename));
+    const newlyApplied: string[] = [];
+
+    for (const migration of ordered) {
+      if (appliedNames.has(migration.name)) continue;
+      if (requiresOutsideTransaction(migration.sql)) {
+        await client.query(migration.sql);
+        await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [migration.name]);
+      } else {
+        await client.query('BEGIN');
+        try {
+          await client.query(migration.sql);
+          await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [migration.name]);
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+      }
+      newlyApplied.push(migration.name);
+    }
+    return newlyApplied;
+  } finally {
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => undefined);
+    client.release(false);
+  }
 }

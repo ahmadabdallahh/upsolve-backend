@@ -1,4 +1,3 @@
-import { createClient } from 'redis';
 import { logger } from '../utils/logger';
 
 /** Minimal Redis surface used by the rate-limit store (atomic via Lua). */
@@ -17,6 +16,8 @@ export const REDIS_CONNECT_TIMEOUT_MS = 2_000;
 export const REDIS_COMMAND_TIMEOUT_MS = 500;
 export const REDIS_FAILURE_BACKOFF_MS = 30_000;
 
+export type SharedRedisHealth = 'ok' | 'unavailable' | 'disabled';
+
 let clientPromise: Promise<RateLimitRedis | undefined> | undefined;
 let client: SharedRedisClient | undefined;
 let failureUntil = 0;
@@ -34,6 +35,11 @@ function destroyClient(target: SharedRedisClient): void {
   } catch {
     // Already destroyed or never opened.
   }
+}
+
+export function sharedRedisHealth(): SharedRedisHealth {
+  if (!process.env.REDIS_URL?.trim()) return 'disabled';
+  return failureUntil > Date.now() ? 'unavailable' : 'ok';
 }
 
 export function markSharedRedisFailure(): void {
@@ -60,6 +66,8 @@ export async function getSharedRedis(): Promise<RateLimitRedis | undefined> {
   if (!url) return undefined;
   if (failureUntil > Date.now()) return undefined;
   if (!clientPromise) {
+    // Why: load lazily so importing middleware without REDIS_URL avoids redis client timers.
+    const { createClient } = require('redis') as typeof import('redis');
     const redis = createClient({
       url,
       disableOfflineQueue: true,

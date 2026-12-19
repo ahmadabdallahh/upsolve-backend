@@ -179,3 +179,37 @@ describe('ProblemsetCache', () => {
     expect(Object.isFrozen(internals.entry.value[0]!.tags)).toBe(true);
   });
 });
+
+describe('ProblemsetCache empty catalog handling', () => {
+  it('does not cache an empty or all-malformed catalog for 24h and retries after backoff', async () => {
+    let now = 1_000;
+    const cache = new ProblemsetCache({ now: () => now, failureBackoffMs: 5_000 });
+    const loader = jest.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ bad: true }] as unknown as NormalizedProblem[])
+      .mockResolvedValueOnce([problem('1:A')]);
+    const signal = new AbortController().signal;
+
+    await expect(cache.load(loader, signal)).rejects.toMatchObject({
+      status: 502,
+      code: 'CODEFORCES_INVALID_RESPONSE',
+    });
+    now += 4_999;
+    await expect(cache.load(loader, signal)).rejects.toMatchObject({
+      status: 502,
+      code: 'CODEFORCES_INVALID_RESPONSE',
+    });
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    now += 1;
+    await expect(cache.load(loader, signal)).rejects.toMatchObject({
+      status: 502,
+      code: 'CODEFORCES_INVALID_RESPONSE',
+    });
+    expect(loader).toHaveBeenCalledTimes(2);
+
+    now += 5_000;
+    await expect(cache.load(loader, signal)).resolves.toEqual([problem('1:A')]);
+    expect(loader).toHaveBeenCalledTimes(3);
+  });
+});

@@ -44,3 +44,73 @@ describe('VerificationRepository.issue', () => {
     expect(accountQuery?.values).toEqual([baseInput.userId, baseInput.email, false]);
   });
 });
+
+describe('VerificationRepository lock ordering and deadlock retry', () => {
+  it('locks the user before the verification row when confirming email', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const codeHash = 'a'.repeat(64);
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: baseInput.userId }] };
+        if (text.includes('FROM email_verifications ev')) {
+          return {
+            rows: [{
+              id: 'verification-id',
+              user_id: baseInput.userId,
+              code_hash: codeHash,
+              expires_at: new Date(Date.now() + 60_000),
+              attempts: 0,
+            }],
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+
+    await expect(new VerificationRepository(pool).confirmEmail({
+      email: baseInput.email,
+      userId: baseInput.userId,
+      codeHash,
+    })).resolves.toBe(true);
+
+    const userLock = queries.findIndex((query) => query.text.startsWith('SELECT id FROM users'));
+    const verificationLock = queries.findIndex((query) => query.text.includes('FROM email_verifications ev'));
+    expect(userLock).toBeGreaterThanOrEqual(0);
+    expect(userLock).toBeLessThan(verificationLock);
+    expect(queries[userLock]?.text).toContain('FOR UPDATE');
+  });
+
+  it('retries a transaction once when PostgreSQL reports 40P01', async () => {
+    const deadlock = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    const failedQueries: string[] = [];
+    const failedClient = {
+      query: jest.fn(async (text: string) => {
+        failedQueries.push(text);
+        if (text.startsWith('SELECT id FROM users')) throw deadlock;
+        return { rows: [] };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const retryClient = {
+      query: jest.fn(async (text: string) => {
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: baseInput.userId }] };
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = {
+      connect: jest.fn()
+        .mockResolvedValueOnce(failedClient)
+        .mockResolvedValueOnce(retryClient),
+    } as unknown as Pool;
+
+    await expect(new VerificationRepository(pool).issue({ ...baseInput, purpose: 'email_verification' }))
+      .resolves.toBe(true);
+    expect(pool.connect).toHaveBeenCalledTimes(2);
+    expect(failedQueries).toContain('ROLLBACK');
+    expect(retryClient.release).toHaveBeenCalledWith(false);
+  });
+});

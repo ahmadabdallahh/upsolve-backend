@@ -1,6 +1,12 @@
 import { env } from '../../config/env';
-import { HttpError } from '../../utils/application-error';
+import { HttpError, NotFoundError } from '../../utils/application-error';
+import { logger } from '../../utils/logger';
 import { getTraceHeaders } from '../../utils/tracing';
+import type { PasswordHasher } from '../auth/auth.types';
+import { bcryptPasswordHasher } from '../auth/bcrypt-password-hasher';
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
+import { assertAccountReauth } from '../users/account.helpers';
+import type { ReauthProof } from '../users/account.types';
 import {
   isPrivateIp,
   isProduction,
@@ -8,9 +14,16 @@ import {
   safeFetch,
   SafeFetchValidationError,
 } from '../../utils/safe-fetch';
-import { maskKeyLast4, encryptApiKey, decryptApiKey } from './byok-crypto';
+import { maskKeyLast4, encryptApiKey, decryptApiKey, getCurrentKeyVersion } from './byok-crypto';
 import type { SaveAiKeyInput } from './ai-settings.validation';
-import type { AiPreference, MaskedAiCredential, PostgresAiSettingsRepository, UpsertAiCredentialInput } from './ai-settings.repository';
+import type {
+  AiPreference,
+  MaskedAiCredential,
+  PostgresAiSettingsRepository,
+  StoredAiCredentialForRotation,
+  StoredAiCredential,
+  UpsertAiCredentialInput,
+} from './ai-settings.repository';
 import {
   AI_CATALOG,
   findCatalogModel,
@@ -71,11 +84,13 @@ export async function normalizeBaseUrl(input: string): Promise<string> {
 
 async function validateProviderKey(provider: AiProviderId, apiKey: string, baseUrl?: string): Promise<void> {
   const endpoint = provider === 'gemini'
-    ? `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    ? 'https://generativelanguage.googleapis.com/v1beta/models'
     : `${presetBaseUrl(provider) ?? baseUrl ?? ''}/models`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(provider === 'gemini' ? {} : { Authorization: `Bearer ${apiKey}` }),
+    ...(provider === 'gemini'
+      ? { 'x-goog-api-key': apiKey }
+      : { Authorization: `Bearer ${apiKey}` }),
     ...getTraceHeaders(),
   };
 
@@ -133,10 +148,55 @@ function assertModelAllowed(provider: AiProviderId, model: string, customModels:
   }
 }
 
+export interface AiSettingsReauth {
+  findAccount(userId: string): Promise<{ passwordHash: string | null } | null>;
+  passwords: PasswordHasher;
+}
+
+export interface AiSettingsServiceDeps {
+  reauth?: AiSettingsReauth;
+  audit?: AuthAuditRecorder;
+}
+
 export class AiSettingsService {
-  constructor(private readonly repository: PostgresAiSettingsRepository) {}
+  constructor(
+    private readonly repository: PostgresAiSettingsRepository,
+    private readonly deps: AiSettingsServiceDeps = {},
+  ) {}
+
+  private reauthConfig(): AiSettingsReauth | undefined {
+    if (this.deps.reauth) return this.deps.reauth;
+    const repository = this.repository as unknown as {
+      findAccount?: (userId: string) => Promise<{ passwordHash: string | null } | null>;
+    };
+    if (typeof repository.findAccount === 'function') {
+      return {
+        findAccount: (userId) => repository.findAccount!(userId),
+        passwords: bcryptPasswordHasher,
+      };
+    }
+    return undefined;
+  }
+
+  private async assertReauth(userId: string, proof?: ReauthProof): Promise<void> {
+    const reauth = this.reauthConfig();
+    if (!reauth) return;
+    const account = await reauth.findAccount(userId);
+    if (!account) throw new NotFoundError();
+    await assertAccountReauth(
+      reauth.passwords,
+      account.passwordHash,
+      proof ?? { recentReauth: false },
+      'Re-enter your password or sign in with Google again before changing AI settings.',
+    );
+  }
 
   async getSettings(userId: string): Promise<AiSettingsResponse> {
+    await this.reencryptUserCredentials(userId).catch((error: unknown) => {
+      logger.error('ai_credentials.reencrypt_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
     const [credentials, preference] = await Promise.all([
       this.repository.listCredentials(userId),
       this.repository.getPreference(userId),
@@ -144,7 +204,51 @@ export class AiSettingsService {
     return { catalog: AI_CATALOG, credentials, preference };
   }
 
-  async saveKey(userId: string, provider: AiProviderId, input: SaveAiKeyInput): Promise<MaskedAiCredential> {
+  async reencryptStoredKeys(): Promise<number> {
+    if (typeof this.repository.listCredentialsForRotation !== 'function') return 0;
+    const rows = await this.repository.listCredentialsForRotation();
+    return this.reencryptRows(rows);
+  }
+
+  private async reencryptUserCredentials(userId: string): Promise<number> {
+    if (typeof this.repository.listCredentialsForRotation !== 'function') return 0;
+    const rows = (await this.repository.listCredentialsForRotation()).filter((row) => row.userId === userId);
+    return this.reencryptRows(rows);
+  }
+
+  private async reencryptRows(rows: StoredAiCredentialForRotation[]): Promise<number> {
+    const currentVersion = getCurrentKeyVersion();
+    let reencrypted = 0;
+    for (const row of rows) {
+      if (row.keyVersion === currentVersion) continue;
+      const plaintext = decryptApiKey(row.encryptedKey, {
+        keyVersion: row.keyVersion,
+        userId: row.userId,
+        provider: row.provider,
+      });
+      const encrypted = encryptApiKey(plaintext, {
+        userId: row.userId,
+        provider: row.provider,
+      });
+      await this.repository.updateCredentialEncryption(
+        row.userId,
+        row.provider,
+        encrypted.encryptedKey,
+        encrypted.keyVersion,
+      );
+      reencrypted += 1;
+    }
+    return reencrypted;
+  }
+
+  async saveKey(
+    userId: string,
+    provider: AiProviderId,
+    input: SaveAiKeyInput,
+    proof?: ReauthProof,
+    context?: AuditContext,
+  ): Promise<MaskedAiCredential> {
+    await this.assertReauth(userId, proof);
     const apiKey = input.apiKey.trim();
     let baseUrl: string | null = null;
     let customName: string | null = null;
@@ -158,7 +262,7 @@ export class AiSettingsService {
       customModels = dedupeCustomModels(input.customModels ?? []);
     }
     await validateProviderKey(provider, apiKey, baseUrl ?? undefined);
-    const { encryptedKey, keyVersion } = encryptApiKey(apiKey);
+    const { encryptedKey, keyVersion } = encryptApiKey(apiKey, { userId, provider });
     const payload: UpsertAiCredentialInput = {
       provider,
       encryptedKey,
@@ -168,21 +272,38 @@ export class AiSettingsService {
       customName,
       customModels,
     };
-    return this.repository.upsertCredential(userId, payload);
+    const saved = await this.repository.upsertCredential(userId, payload);
+    await this.deps.audit?.record(userId, 'ai_key_saved', context);
+    return saved;
   }
 
-  async deleteKey(userId: string, provider: AiProviderId): Promise<{ provider: AiProviderId }> {
+  async deleteKey(
+    userId: string,
+    provider: AiProviderId,
+    proof?: ReauthProof,
+    context?: AuditContext,
+  ): Promise<{ provider: AiProviderId }> {
+    await this.assertReauth(userId, proof);
     await this.repository.deleteCredential(userId, provider);
+    await this.deps.audit?.record(userId, 'ai_key_deleted', context);
     return { provider };
   }
 
-  async setPreference(userId: string, provider: AiProviderId, model: string): Promise<AiPreference> {
+  async setPreference(
+    userId: string,
+    provider: AiProviderId,
+    model: string,
+    proof?: ReauthProof,
+    context?: AuditContext,
+  ): Promise<AiPreference> {
+    await this.assertReauth(userId, proof);
     const credential = await this.repository.findCredential(userId, provider);
     if (!credential) {
       throw new HttpError(422, 'AI_PROVIDER_NOT_CONFIGURED', 'Save an API key for that provider first.');
     }
     assertModelAllowed(provider, model, credential.customModels);
     await this.repository.setPreference(userId, provider, model);
+    await this.deps.audit?.record(userId, 'ai_preference_updated', context);
     return { provider, model };
   }
 
@@ -204,7 +325,8 @@ export class AiSettingsService {
         throw new HttpError(422, 'AI_PROVIDER_NOT_CONFIGURED', 'Save an API key for the selected provider first.');
       }
       assertModelAllowed(selection.provider, selection.model, credential.customModels);
-      return this.toUserRun(selection.provider, selection.model, credential);
+      await this.reencryptCredential(userId, selection.provider, credential).catch(() => undefined);
+      return this.toUserRun(userId, selection.provider, selection.model, credential);
     }
 
     const preference = await this.repository.getPreference(userId);
@@ -213,7 +335,8 @@ export class AiSettingsService {
       if (credential) {
         try {
           assertModelAllowed(preference.provider, preference.model, credential.customModels);
-          return this.toUserRun(preference.provider, preference.model, credential);
+          await this.reencryptCredential(userId, preference.provider, credential).catch(() => undefined);
+          return this.toUserRun(userId, preference.provider, preference.model, credential);
         } catch {
           // Preference is stale; fall through to the server key.
         }
@@ -222,16 +345,50 @@ export class AiSettingsService {
     return this.serverGeminiRun();
   }
 
+  private async reencryptCredential(
+    userId: string,
+    provider: AiProviderId,
+    credential: StoredAiCredential,
+  ): Promise<void> {
+    if (credential.keyVersion === getCurrentKeyVersion()) return;
+    const repository = this.repository as unknown as {
+      updateCredentialEncryption?: (
+        userId: string,
+        provider: AiProviderId,
+        encryptedKey: string,
+        keyVersion: number,
+      ) => Promise<void>;
+    };
+    if (typeof repository.updateCredentialEncryption !== 'function') return;
+    const plaintext = decryptApiKey(credential.encryptedKey, {
+      keyVersion: credential.keyVersion,
+      userId,
+      provider,
+    });
+    const encrypted = encryptApiKey(plaintext, { userId, provider });
+    await repository.updateCredentialEncryption(
+      userId,
+      provider,
+      encrypted.encryptedKey,
+      encrypted.keyVersion,
+    );
+  }
+
   private toUserRun(
+    userId: string,
     provider: AiProviderId,
     model: string,
-    credential: { encryptedKey: string; baseUrl: string | null },
+    credential: StoredAiCredential,
   ): ResolvedAiRun {
     return {
       provider,
       reportProvider: providerReportName(provider),
       model,
-      apiKey: decryptApiKey(credential.encryptedKey),
+      apiKey: decryptApiKey(credential.encryptedKey, {
+        keyVersion: credential.keyVersion,
+        userId,
+        provider,
+      }),
       baseUrl: provider === 'custom' ? credential.baseUrl : presetBaseUrl(provider),
       usesServerKey: false,
     };

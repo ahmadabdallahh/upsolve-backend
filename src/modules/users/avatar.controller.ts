@@ -24,7 +24,7 @@ export class AvatarController {
     const file = await this.service.get(userId);
     response.setHeader('Content-Type', file.contentType);
     response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    response.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=60');
+    response.setHeader('Cache-Control', 'private, no-store');
     response.status(200).send(file.buffer);
   };
 }

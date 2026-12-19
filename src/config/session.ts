@@ -20,7 +20,9 @@ export function createSessionMiddleware(pool: Pool, config: Environment) {
     store,
     resave: false,
     saveUninitialized: false,
-    rolling: true,
+    // Why: rolling cookies force a session-store write on every response; the
+    // 7-day absolute lifetime bounds reuse and user_sessions touch is throttled.
+    rolling: false,
     cookie: {
       httpOnly: true,
       secure: config.NODE_ENV === 'production',

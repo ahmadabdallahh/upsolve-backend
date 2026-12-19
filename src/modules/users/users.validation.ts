@@ -1,19 +1,34 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { usernameSchema } from '../../utils/username.schema';
 import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
+import { isPrivateIp } from '../../utils/safe-fetch';
 
 const emptyToNull = (value: unknown) => (typeof value === 'string' && value.trim() === '' ? null : value);
 
+const FORBIDDEN_TEXT_CHAR = /[\p{Cc}\p{Cf}]/u;
+const FORBIDDEN_TEXT_MESSAGE = 'Must not contain control or bidirectional characters.';
+
+function normalizeHttpLink(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    if (url.username || url.password) return null;
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (hostname === 'localhost' || hostname.endsWith('.localhost')) return null;
+    if (isIP(hostname) !== 0 && isPrivateIp(hostname)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 const optionalLinkSchema = z.preprocess(
   emptyToNull,
-  z.string().trim().max(300).url().refine((value) => {
-    try {
-      const url = new URL(value);
-      return ['http:', 'https:'].includes(url.protocol);
-    } catch {
-      return false;
-    }
-  }, 'Link must be an http(s) URL.').nullable(),
+  z.string().trim().max(300).refine(
+    (value) => normalizeHttpLink(value) !== null,
+    'Link must be an http(s) URL without credentials or private hosts.',
+  ).transform((value) => normalizeHttpLink(value) as string).nullable(),
 ).optional();
 
 const linksSchema = z.strictObject({
@@ -26,12 +41,18 @@ const linksSchema = z.strictObject({
 
 const displayNameSchema = z.preprocess(
   emptyToNull,
-  z.string().trim().min(1).max(80).nullable(),
+  z.string().trim().min(1).max(80).refine(
+    (value) => !FORBIDDEN_TEXT_CHAR.test(value),
+    FORBIDDEN_TEXT_MESSAGE,
+  ).nullable(),
 ).optional();
 
 const bioSchema = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.string().trim().max(500).nullable(),
+  z.string().trim().max(500).refine(
+    (value) => !FORBIDDEN_TEXT_CHAR.test(value),
+    FORBIDDEN_TEXT_MESSAGE,
+  ).nullable(),
 ).optional();
 
 export const updateProfileSchema = z.strictObject({

@@ -48,22 +48,31 @@ export class AnalysisController {
     selection?: AiRunSelection,
   ): Promise<void> {
     const record = result.record;
-    const { writer, cancellation } = openSseStream(response);
     const ownsController = result.created;
-    const closeReplay = () => {
-      if (!ownsController && !response.writableEnded) cancellation.abort(new Error('Client disconnected.'));
-    };
-    if (ownsController) this.service.registerController(record.id, cancellation);
-    else response.once('close', closeReplay);
-
-    writer.send({
-      event: 'meta',
-      data: { analysisId: record.id, status: 'processing', createdAt: record.createdAt },
-    });
-
-    const heartbeat = setInterval(() => writer.heartbeat(), 15_000);
-    heartbeat.unref();
+    const writer = new SSEWriter(response);
+    const cancellation = new AbortController();
+    let closeReplay: (() => void) | undefined;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let metaSent = false;
+    let setupComplete = false;
     try {
+      if (ownsController) {
+        this.service.registerController(record.id, cancellation);
+      } else {
+        closeReplay = () => {
+          if (!response.writableEnded) cancellation.abort(new Error('Client disconnected.'));
+        };
+        response.once('close', closeReplay);
+      }
+      writer.start();
+      writer.send({
+        event: 'meta',
+        data: { analysisId: record.id, status: 'processing', createdAt: record.createdAt },
+      });
+      metaSent = true;
+      setupComplete = true;
+      heartbeat = setInterval(() => writer.heartbeat(), 15_000);
+      heartbeat.unref();
       const events = createEventHandlers(writer);
       if (result.created) {
         await this.service.process(record, userId, cancellation.signal, events, request.requestId, selection);
@@ -71,13 +80,31 @@ export class AnalysisController {
         await this.service.replay(record, userId, cancellation.signal, events);
       }
     } catch (error) {
-      if (!(error instanceof FailurePersistenceError)) {
+      if (!setupComplete) {
+        logger.error('analysis.stream_setup_failed', {
+          analysisId: record.id,
+          requestId: request.requestId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+        if (metaSent) safeSendFailureEvent(writer, record, request.requestId, error);
+        if (ownsController) {
+          try {
+            await this.service.failSetup(record, userId, request.requestId, error);
+          } catch (persistError) {
+            logger.error('analysis.stream_setup_persistence_failed', {
+              analysisId: record.id,
+              requestId: request.requestId,
+              errorName: persistError instanceof Error ? persistError.name : 'UnknownError',
+            });
+          }
+        }
+      } else if (!(error instanceof FailurePersistenceError)) {
         sendFailureEvent(writer, record, request.requestId, error);
       }
     } finally {
       if (ownsController) this.service.unregisterController(record.id, cancellation);
-      else response.removeListener('close', closeReplay);
-      clearInterval(heartbeat);
+      if (closeReplay) response.removeListener('close', closeReplay);
+      if (heartbeat) clearInterval(heartbeat);
       writer.close();
     }
   }
@@ -100,16 +127,6 @@ function getIdempotencyKey(request: Parameters<RequestHandler>[0]): string | und
   return parsed.data;
 }
 
-function openSseStream(response: Response): {
-  writer: SSEWriter;
-  cancellation: AbortController;
-} {
-  const writer = new SSEWriter(response);
-  const cancellation = new AbortController();
-  writer.start();
-  return { writer, cancellation };
-}
-
 function createEventHandlers(writer: SSEWriter): AnalysisEvents {
   return {
     progress: (data) => { writer.send({ event: 'progress', data }); },
@@ -122,6 +139,23 @@ function createEventHandlers(writer: SSEWriter): AnalysisEvents {
     },
     error: (data) => { writer.send({ event: 'error', data }); },
   };
+}
+
+function safeSendFailureEvent(
+  writer: SSEWriter,
+  record: AnalysisRecord,
+  requestId: string,
+  error: unknown,
+): void {
+  try {
+    sendFailureEvent(writer, record, requestId, error);
+  } catch (sendError) {
+    logger.error('analysis.stream_error_send_failed', {
+      analysisId: record.id,
+      requestId,
+      errorName: sendError instanceof Error ? sendError.name : 'UnknownError',
+    });
+  }
 }
 
 function sendFailureEvent(

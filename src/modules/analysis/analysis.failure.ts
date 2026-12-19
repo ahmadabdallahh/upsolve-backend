@@ -12,5 +12,6 @@ export function toAnalysisFailure(error: unknown, section?: AnalysisSectionName)
     retryable: isAiError ? error.retryable : isHttpError && error.status >= 500,
     stage: section ? 'ai_section_failed' : 'analysis_failed',
     ...(section ? { section } : {}),
+    ...(isHttpError && error.details !== undefined ? { details: error.details } : {}),
   };
 }

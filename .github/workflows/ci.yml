@@ -1,0 +1,69 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    verify:
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        services:
+            postgres:
+                image: postgres:16
+                env:
+                    POSTGRES_USER: postgres
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: upsolve_test
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd pg_isready
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version-file: .nvmrc
+                  cache: npm
+            - run: npm ci
+            - run: npm run lint
+            - run: npm run format:check
+            - run: npm run typecheck
+            - run: npm test
+            - run: npm run test:coverage
+            - name: Real PostgreSQL persistence tests
+              env:
+                  PG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/upsolve_test
+              run: npm run test:db
+            - name: Backend e2e boot smoke
+              env:
+                  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/upsolve_test
+                  E2E_SEED_DEMO: 'false'
+                  PORT: '8011'
+              run: |
+                  npx tsx scripts/e2e-backend.ts > /tmp/e2e-backend.log 2>&1 &
+                  E2E_PID=$!
+                  trap 'kill $E2E_PID 2>/dev/null || true' EXIT
+                  for attempt in $(seq 1 30); do
+                    if curl -fsS http://localhost:8011/healthz; then exit 0; fi
+                    sleep 1
+                  done
+                  cat /tmp/e2e-backend.log
+                  exit 1
+            - run: npm run build
+            - name: Audit production dependencies
+              run: npm run audit:prod
+            - name: Audit all dependencies
+              run: npm audit --audit-level=high
+              continue-on-error: true

@@ -64,17 +64,27 @@ describe('AdminService', () => {
     });
     expect(result.nextCursor).not.toBeNull();
     const decoded = JSON.parse(Buffer.from(result.nextCursor!, 'base64url').toString('utf8'));
-    expect(decoded).toEqual({ createdAt: user.createdAt, id: user.id });
+    expect(decoded).toMatchObject({ createdAt: user.createdAt, id: user.id });
+    expect(decoded).toHaveProperty('f', expect.any(String));
 
-    await service.listUsers({ limit: 1, cursor: result.nextCursor! });
+    await service.listUsers({
+      query: 'coder',
+      role: 'user',
+      status: 'active',
+      limit: 1,
+      cursor: result.nextCursor!,
+    });
     expect(repository.listUsers).toHaveBeenLastCalledWith({
-      query: undefined,
-      role: undefined,
-      status: undefined,
+      query: 'coder',
+      role: 'user',
+      status: 'active',
       limit: 1,
       cursor: { createdAt: user.createdAt, id: user.id },
     });
     await expect(service.listUsers({ limit: 20, cursor: 'bad' }))
+      .rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
+
+    await expect(service.listUsers({ limit: 1, role: 'admin', cursor: result.nextCursor! }))
       .rejects.toMatchObject({ status: 422, code: 'VALIDATION_ERROR' });
   });
 
@@ -157,7 +167,8 @@ describe('AdminService', () => {
     expect(page.coachId).toBe(adminId);
     expect(page.students).toHaveLength(1);
     const decoded = JSON.parse(Buffer.from(page.nextCursor!, 'base64url').toString('utf8'));
-    expect(decoded).toEqual({ username: user.username, studentId: user.id });
+    expect(decoded).toMatchObject({ createdAt: user.createdAt, studentId: user.id });
+    expect(decoded).toHaveProperty('f', expect.any(String));
 
     repository.listCoachStudents.mockResolvedValueOnce(null);
     await expect(service.listCoachStudents(adminId, { limit: 1 }))

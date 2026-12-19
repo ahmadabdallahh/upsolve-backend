@@ -50,11 +50,62 @@ const optionalSecretSchema = z.preprocess(
     z.string().trim().min(1).optional(),
 );
 
+const optionalBase64KeySchema = z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().refine(
+        (value) => Buffer.from(value, 'base64').length === 32,
+        'Must be a base64-encoded 32-byte key',
+    ).optional(),
+);
+
+const optionalPositiveIntSchema = z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().int().min(1).optional(),
+);
+
 export function isProductionRuntime(input: Record<string, string | undefined> = process.env): boolean {
     const nodeEnv = input.NODE_ENV?.trim();
     if (nodeEnv) return nodeEnv === 'production';
     return input.VERCEL_ENV?.trim() === 'production' || input.VERCEL?.trim() === '1';
 }
+
+export const PLACEHOLDER_SECRET_PATTERN = /replace-with|example|change-me/i;
+
+export function isPlaceholderSecret(value: string | undefined): boolean {
+    return typeof value === 'string' && PLACEHOLDER_SECRET_PATTERN.test(value);
+}
+
+export function isLocalSmtpHost(host: string): boolean {
+    const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    return normalized === 'localhost'
+        || normalized.endsWith('.localhost')
+        || normalized === '127.0.0.1'
+        || normalized === '::1'
+        || normalized === '0.0.0.0';
+}
+
+export function hasDatabaseTlsRequirement(value: string): boolean {
+    try {
+        const url = new URL(value);
+        const sslmode = url.searchParams.get('sslmode')?.trim().toLowerCase();
+        if (sslmode && ['require', 'verify-ca', 'verify-full'].includes(sslmode)) return true;
+        const ssl = url.searchParams.get('ssl')?.trim().toLowerCase();
+        return ssl === 'true' || ssl === '1';
+    } catch {
+        return false;
+    }
+}
+
+export const SECRET_ENV_FIELDS = [
+    'SESSION_SECRET',
+    'TOKEN_HMAC_SECRET',
+    'SMTP_PASS',
+    'GOOGLE_GENAI_API_KEY',
+    'GOOGLE_OAUTH_CLIENT_SECRET',
+    'BYOK_ENCRYPTION_KEY',
+    'BYOK_ENCRYPTION_KEY_PREVIOUS',
+    'CRON_SECRET',
+] as const;
 
 function defaultNodeEnv(input: Record<string, string | undefined>): 'development' | 'test' | 'production' {
     const nodeEnv = input.NODE_ENV?.trim();
@@ -106,6 +157,10 @@ const baseEnvSchema = z.object({
         (value) => Buffer.from(value, 'base64').length === 32,
         'Must be a base64-encoded 32-byte key',
     ),
+    BYOK_ENCRYPTION_KEY_PREVIOUS: optionalBase64KeySchema,
+    BYOK_ENCRYPTION_KEY_VERSION: optionalPositiveIntSchema,
+    BYOK_ENCRYPTION_KEYS: optionalSecretSchema,
+    CRON_SECRET: optionalSecretSchema,
     UPLOAD_DIR: z.string().trim().min(1).default('uploads'),
     REDIS_URL: z.preprocess(
         (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
@@ -149,6 +204,49 @@ function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
         }
 
         if (config.NODE_ENV !== 'production') return;
+
+        for (const field of SECRET_ENV_FIELDS) {
+            const value = config[field];
+            if (isPlaceholderSecret(value)) {
+                context.addIssue({
+                    code: 'custom',
+                    path: [field],
+                    message: 'Must not use a placeholder value in production',
+                });
+            }
+        }
+
+        if (!hasDatabaseTlsRequirement(config.DATABASE_URL)) {
+            context.addIssue({
+                code: 'custom',
+                path: ['DATABASE_URL'],
+                message: 'Production DATABASE_URL must require TLS (sslmode=require|verify-ca|verify-full or ssl=true)',
+            });
+        }
+
+        if (isLocalSmtpHost(config.SMTP_HOST)) {
+            context.addIssue({
+                code: 'custom',
+                path: ['SMTP_HOST'],
+                message: 'Production SMTP_HOST must not be localhost',
+            });
+        }
+
+        if (config.SMTP_PORT === 25) {
+            context.addIssue({
+                code: 'custom',
+                path: ['SMTP_PORT'],
+                message: 'Production SMTP_PORT must use TLS (465 or 587 with STARTTLS)',
+            });
+        }
+
+        if (!config.CRON_SECRET) {
+            context.addIssue({
+                code: 'custom',
+                path: ['CRON_SECRET'],
+                message: 'Required in production to authenticate the cron endpoint',
+            });
+        }
 
         if (!config.REDIS_URL && !config.ALLOW_IN_MEMORY_RATE_LIMIT) {
             context.addIssue({

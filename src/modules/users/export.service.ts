@@ -1,6 +1,7 @@
 import { NotFoundError } from '../../utils/application-error';
 import { csvCell } from '../../utils/csv';
 import type { AnalysisRecord } from '../analysis/analysis.types';
+import type { TrainingPlan, TrainingPlanItem } from '../training/training.types';
 import type { UserAccount } from '../auth/auth.types';
 import type { PreferencesService } from './preferences.service';
 import type { UserPreferences } from './preferences.types';
@@ -14,6 +15,7 @@ export interface UserExportData {
   profile: UserAccount;
   preferences: UserPreferences;
   analyses: AnalysisRecord[];
+  training: { plans: TrainingPlan[] };
 }
 
 export type ExportChunkWriter = (chunk: string) => Promise<void> | void;
@@ -50,6 +52,7 @@ export class ExportService {
       : undefined;
     // Fetch the first page before writing headers so initial DB failures can still return a clean error status.
     let page = fetchPage ? await fetchPage(undefined) : await this.analyses.listAnalyses(userId);
+    const trainingPlans = await this.listTrainingPlans(userId);
 
     await write(
       `{"exportedAt":${JSON.stringify(exportedAt)},`
@@ -69,7 +72,7 @@ export class ExportService {
       page = await fetchPage({ createdAt: last.createdAt, id: last.id });
       if (page.length === 0) break;
     }
-    await write(']}');
+    await write(`],"training":${JSON.stringify({ plans: trainingPlans })}}`);
   }
 
   async csv(userId: string): Promise<{ data: string; filename: string }> {
@@ -78,8 +81,9 @@ export class ExportService {
     const analyses = this.analyses.listAnalysisSummaries
       ? await this.analyses.listAnalysisSummaries(userId)
       : await this.analyses.listAnalyses(userId);
+    const trainingPlans = await this.listTrainingPlans(userId);
     return {
-      data: toCsv(profile, analyses),
+      data: toCsv(profile, analyses, trainingPlans),
       filename: `upsolve-export-${dateStamp(this.now())}.csv`,
     };
   }
@@ -87,11 +91,24 @@ export class ExportService {
   private async build(userId: string): Promise<UserExportData> {
     const profile = await this.users.findById(userId);
     if (!profile) throw new NotFoundError();
-    const [preferences, analyses] = await Promise.all([
+    const [preferences, analyses, trainingPlans] = await Promise.all([
       this.preferences.get(userId),
       this.analyses.listAnalyses(userId),
+      this.listTrainingPlans(userId),
     ]);
-    return { exportedAt: this.now().toISOString(), profile, preferences, analyses };
+    return {
+      exportedAt: this.now().toISOString(),
+      profile,
+      preferences,
+      analyses,
+      training: { plans: trainingPlans },
+    };
+  }
+
+  private listTrainingPlans(userId: string): Promise<TrainingPlan[]> {
+    return this.analyses.listTrainingPlans
+      ? this.analyses.listTrainingPlans(userId)
+      : Promise.resolve([]);
   }
 }
 
@@ -110,9 +127,25 @@ const CSV_COLUMNS = [
   'started_at',
   'completed_at',
   'created_at',
+  'training_plan_id',
+  'training_week_start',
+  'training_plan_status',
+  'training_plan_summary',
+  'training_item_id',
+  'training_problem_identity',
+  'training_item_title',
+  'training_item_rating',
+  'training_item_origin',
+  'training_item_status',
+  'training_item_reason',
 ];
+const TRAINING_EMPTY_CELLS = ['', '', '', '', '', '', '', '', '', '', ''];
 
-function toCsv(profile: UserAccount, analyses: AnalysisRecord[]): string {
+function toCsv(
+  profile: UserAccount,
+  analyses: AnalysisRecord[],
+  trainingPlans: TrainingPlan[] = [],
+): string {
   const lines = [CSV_COLUMNS.join(',')];
   lines.push([
     'profile',
@@ -129,6 +162,7 @@ function toCsv(profile: UserAccount, analyses: AnalysisRecord[]): string {
     '',
     '',
     profile.createdAt,
+    ...TRAINING_EMPTY_CELLS,
   ].map(csvCell).join(','));
   for (const analysis of analyses) {
     lines.push([
@@ -146,11 +180,83 @@ function toCsv(profile: UserAccount, analyses: AnalysisRecord[]): string {
       analysis.startedAt ?? '',
       analysis.completedAt ?? '',
       analysis.createdAt,
+      ...TRAINING_EMPTY_CELLS,
     ].map(csvCell).join(','));
+  }
+  for (const plan of trainingPlans) {
+    lines.push(trainingPlanRow(profile, plan).map(csvCell).join(','));
+    for (const item of plan.items) {
+      lines.push(trainingItemRow(profile, plan, item).map(csvCell).join(','));
+    }
   }
   return `${lines.join('\r\n')}\r\n`;
 }
 
+type CsvCellValue = string | number | boolean | null;
+
+function trainingPlanRow(profile: UserAccount, plan: TrainingPlan): CsvCellValue[] {
+  return [
+    'training_plan',
+    profile.username,
+    profile.email,
+    profile.role,
+    '',
+    '',
+    '',
+    '',
+    '',
+    plan.status,
+    '',
+    '',
+    '',
+    plan.createdAt,
+    plan.id,
+    plan.weekStart,
+    plan.status,
+    plan.summary,
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ];
+}
+
+function trainingItemRow(
+  profile: UserAccount,
+  plan: TrainingPlan,
+  item: TrainingPlanItem,
+): CsvCellValue[] {
+  return [
+    'training_item',
+    profile.username,
+    profile.email,
+    profile.role,
+    '',
+    '',
+    '',
+    '',
+    '',
+    item.status,
+    '',
+    '',
+    item.completedAt ?? '',
+    item.createdAt,
+    plan.id,
+    plan.weekStart,
+    plan.status,
+    plan.summary,
+    item.id,
+    item.problemIdentity,
+    item.title,
+    item.rating === null ? '' : String(item.rating),
+    item.origin,
+    item.status,
+    item.reason,
+  ];
+}
 function dateStamp(value: Date): string {
   return value.toISOString().slice(0, 10);
 }

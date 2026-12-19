@@ -59,7 +59,7 @@ describe('RBAC validation', () => {
     const encodedId = encodeIdCursor(idCursor);
     expect(decodeIdCursor(encodedId, 'bad cursor')).toEqual(idCursor);
 
-    const usernameCursor = { username: 'coder_17', studentId: id };
+    const usernameCursor = { createdAt: '2026-01-03T10:15:00.000Z', studentId: id };
     const encodedUsername = encodeUsernameCursor(usernameCursor);
     expect(decodeUsernameCursor(encodedUsername, 'bad cursor')).toEqual(usernameCursor);
 
@@ -69,6 +69,7 @@ describe('RBAC validation', () => {
       Buffer.from(JSON.stringify({ username: 'UPPER', studentId: id })).toString('base64url'),
       'bad cursor',
     )).toThrow(HttpError);
+    expect(() => decodeIdCursor(encodedId, 'bad cursor', { role: 'admin' })).toThrow(HttpError);
 
     const whitespaceId = Buffer.from(JSON.stringify(idCursor, null, 2)).toString('base64url');
     expect(() => decodeIdCursor(whitespaceId, 'bad cursor')).toThrow(HttpError);
@@ -81,7 +82,7 @@ describe('RBAC validation', () => {
     expect(() => decodeUsernameCursor(whitespaceUsername, 'bad cursor')).toThrow(HttpError);
     const reorderedUsername = Buffer.from(JSON.stringify({
       studentId: id,
-      username: usernameCursor.username,
+      createdAt: usernameCursor.createdAt,
     })).toString('base64url');
     expect(() => decodeUsernameCursor(reorderedUsername, 'bad cursor')).toThrow(HttpError);
   });

@@ -1,6 +1,7 @@
 jest.mock('../../../src/server', () => ({
   createRuntimeApp: jest.fn(() => jest.fn()),
   recoverStaleAnalyses: jest.fn(async () => undefined),
+  drainPendingTrainingGenerations: jest.fn(async () => 0),
 }));
 jest.mock('../../../src/config/database', () => ({ pool: {} }));
 jest.mock('../../../src/config/mailer', () => ({
@@ -16,6 +17,9 @@ jest.mock('../../../src/modules/mail/outbox-mail.service', () => ({
 jest.mock('../../../src/modules/ops/cleanup', () => ({
   cleanupIfDue: jest.fn(async () => undefined),
 }));
+jest.mock('../../../src/modules/training/training.digest', () => ({
+  enqueueWeeklyTrainingDigests: jest.fn(async () => 0),
+}));
 jest.mock('@vercel/functions', () => ({ waitUntil: jest.fn() }));
 
 import { readFileSync } from 'node:fs';
@@ -24,25 +28,32 @@ import { waitUntil } from '@vercel/functions';
 import { runPendingMigrations } from '../../../src/database/auto-migrate';
 import { cleanupIfDue } from '../../../src/modules/ops/cleanup';
 import { processMailOutbox } from '../../../src/modules/mail/outbox-mail.service';
-import { recoverStaleAnalyses } from '../../../src/server';
+import { recoverStaleAnalyses, drainPendingTrainingGenerations } from '../../../src/server';
+import { enqueueWeeklyTrainingDigests } from '../../../src/modules/training/training.digest';
 
 const runPendingMigrationsMock = runPendingMigrations as jest.Mock;
 const cleanupIfDueMock = cleanupIfDue as jest.Mock;
 const processMailOutboxMock = processMailOutbox as jest.Mock;
 const recoverStaleAnalysesMock = recoverStaleAnalyses as jest.Mock;
+const drainPendingTrainingGenerationsMock = drainPendingTrainingGenerations as jest.Mock;
+const enqueueWeeklyTrainingDigestsMock = enqueueWeeklyTrainingDigests as jest.Mock;
 const waitUntilMock = waitUntil as jest.Mock;
 
-const handler = (
-  require('../../../api/index') as {
-    default: (request: unknown, response: unknown) => Promise<unknown>;
-  }
-).default;
+const apiIndex = require('../../../api/index') as {
+  default: (request: unknown, response: unknown) => Promise<unknown>;
+  shouldRunRuntimeMigrations: (input?: Record<string, string | undefined>) => boolean;
+};
+const handler = apiIndex.default;
 
 describe('api/index Vercel handler', () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalCronSecret = process.env.CRON_SECRET;
+  const originalVercelEnv = process.env.VERCEL_ENV;
 
   beforeEach(() => {
     process.env.FRONTEND_URL = 'https://app.example.com';
+    delete process.env.CRON_SECRET;
+    delete process.env.VERCEL_ENV;
     jest.clearAllMocks();
   });
 
@@ -52,6 +63,10 @@ describe('api/index Vercel handler', () => {
     } else {
       process.env.FRONTEND_URL = originalFrontendUrl;
     }
+    if (originalCronSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = originalCronSecret;
+    if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = originalVercelEnv;
   });
 
   it('returns a CORS-enabled error envelope when migrations fail', async () => {
@@ -93,6 +108,7 @@ describe('api/index Vercel handler', () => {
     expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
     expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
     expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+    expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(1);
     expect(waitUntilMock).toHaveBeenCalled();
   });
 
@@ -112,13 +128,83 @@ describe('api/index Vercel handler', () => {
     expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'application/json; charset=utf-8');
     expect(JSON.parse(response.end.mock.calls[0]?.[0] as string)).toEqual({ data: { status: 'ok' } });
     expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+    expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(1);
+    expect(enqueueWeeklyTrainingDigestsMock).toHaveBeenCalledTimes(1);
     expect(waitUntilMock).toHaveBeenCalled();
   });
 
-  it('configures a daily Vercel cron for the recovery endpoint', () => {
+  it('requires the configured CRON_SECRET bearer token for the recovery cron', async () => {
+    process.env.CRON_SECRET = 'cron-secret-value';
+    const unauthorized = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+    await handler({ method: 'GET', url: '/api/cron/recover', headers: {} }, unauthorized);
+    expect(unauthorized.statusCode).toBe(401);
+    expect(JSON.parse(unauthorized.end.mock.calls[0]?.[0] as string))
+      .toEqual({ error: { code: 'AUTH_REQUIRED', message: 'Authentication is required.' } });
+    expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
+    expect(processMailOutboxMock).not.toHaveBeenCalled();
+
+    const wrong = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+    await handler({
+      method: 'GET',
+      url: '/api/cron/recover',
+      headers: { authorization: 'Bearer wrong-secret' },
+    }, wrong);
+    expect(wrong.statusCode).toBe(401);
+
+    const authorized = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+    await handler({
+      method: 'GET',
+      url: '/api/cron/recover',
+      headers: { authorization: 'Bearer cron-secret-value' },
+    }, authorized);
+    expect(authorized.statusCode).toBe(200);
+    expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips migrations and background maintenance on Vercel preview deployments', async () => {
+    process.env.VERCEL_ENV = 'preview';
+    expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'preview' })).toBe(false);
+    expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'production' })).toBe(true);
+    expect(apiIndex.shouldRunRuntimeMigrations({})).toBe(true);
+
+    const response = {
+      headersSent: false,
+      statusCode: 200,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, response);
+
+    expect(processMailOutboxMock).not.toHaveBeenCalled();
+    expect(cleanupIfDueMock).not.toHaveBeenCalled();
+    expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
+  });
+
+  it('configures a daily Vercel cron without running migrations during build', () => {
     const vercel = JSON.parse(readFileSync(join(__dirname, '../../../vercel.json'), 'utf8')) as {
+      buildCommand?: string;
       crons?: Array<{ path: string; schedule: string }>;
     };
+    expect(vercel.buildCommand).toBe('npm run build');
     expect(vercel.crons).toEqual([{ path: '/api/cron/recover', schedule: '0 3 * * *' }]);
   });
 });

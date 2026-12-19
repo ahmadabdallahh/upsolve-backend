@@ -38,7 +38,15 @@ export interface ContestDetailOptions {
   handle?: string;
 }
 
+interface DerivedHandleData {
+  sortedRatingChanges: NormalizedRatingChange[];
+  ratingChangesById: Map<number, NormalizedRatingChange>;
+  submissionsByContest: Map<number, NormalizedSubmission[]>;
+}
+
 export class ContestService {
+  private readonly derived = new WeakMap<HandleContestData, DerivedHandleData>();
+
   constructor(
     private readonly codeforces: ContestCodeforcesClient,
     private readonly users: Pick<UserRepository, 'findById'>,
@@ -50,22 +58,22 @@ export class ContestService {
     options: ContestListOptions,
     signal: AbortSignal = new AbortController().signal,
   ): Promise<ContestListResult> {
-    const cursor = options.cursor ? decodeCursor(options.cursor) : undefined;
+    const cursorFilters = { handle: options.handle?.trim().toLowerCase() ?? null };
+    const cursor = options.cursor ? decodeCursor(options.cursor, cursorFilters) : undefined;
     const handle = await this.resolveHandle(userId, options.handle);
     const [data, metadata] = await Promise.all([
-      this.waitFor(this.loadHandleData(handle), signal),
+      this.waitFor(this.loadHandleData(handle, userId), signal),
       this.waitFor(this.loadMetadata(), signal),
     ]);
-    const sorted = [...data.ratingChanges].sort(compareRatingChanges);
+    const derived = this.deriveHandleData(data);
     const remaining = cursor
-      ? sorted.filter((change) => isAfterCursor(change, cursor))
-      : sorted;
+      ? derived.sortedRatingChanges.filter((change) => isAfterCursor(change, cursor))
+      : derived.sortedRatingChanges;
     const page = remaining.slice(0, options.limit);
     const hasMore = remaining.length > options.limit;
-    const submissionsByContest = groupSubmissionsByContest(data.submissions);
     const contests = page.map((ratingChange) => toContestListItem(analyzeContest({
       ratingChange,
-      submissions: submissionsByContest.get(ratingChange.contestId) ?? [],
+      submissions: derived.submissionsByContest.get(ratingChange.contestId) ?? [],
       metadata: metadata.get(ratingChange.contestId),
     })));
     const last = page[page.length - 1];
@@ -77,7 +85,7 @@ export class ContestService {
         ? encodeCursor({
           ratingUpdateTimeSeconds: last.ratingUpdateTimeSeconds,
           contestId: last.contestId,
-        })
+        }, cursorFilters)
         : null,
     };
   }
@@ -90,19 +98,33 @@ export class ContestService {
   ): Promise<ContestDetailResult> {
     const handle = await this.resolveHandle(userId, options.handle);
     const [data, metadata] = await Promise.all([
-      this.waitFor(this.loadHandleData(handle), signal),
+      this.waitFor(this.loadHandleData(handle, userId), signal),
       this.waitFor(this.loadMetadata(), signal),
     ]);
-    const ratingChange = data.ratingChanges.find((change) => change.contestId === contestId);
+    const derived = this.deriveHandleData(data);
+    const ratingChange = derived.ratingChangesById.get(contestId);
     if (!ratingChange) {
       throw new HttpError(404, 'CONTEST_NOT_FOUND', 'Contest was not found in the rated contest history.');
     }
     const contest = analyzeContest({
       ratingChange,
-      submissions: data.submissions.filter((submission) => submission.contestId === contestId),
+      submissions: derived.submissionsByContest.get(contestId) ?? [],
       metadata: metadata.get(contestId),
     });
     return { handle: data.handle, contest };
+  }
+
+  private deriveHandleData(data: HandleContestData): DerivedHandleData {
+    const cached = this.derived.get(data);
+    if (cached) return cached;
+    const sortedRatingChanges = [...data.ratingChanges].sort(compareRatingChanges);
+    const derived: DerivedHandleData = {
+      sortedRatingChanges,
+      ratingChangesById: new Map(sortedRatingChanges.map((change) => [change.contestId, change])),
+      submissionsByContest: groupSubmissionsByContest(data.submissions),
+    };
+    this.derived.set(data, derived);
+    return derived;
   }
 
   private async resolveHandle(userId: string, override?: string): Promise<string> {
@@ -120,11 +142,11 @@ export class ContestService {
     return user.codeforcesHandle;
   }
 
-  private loadHandleData(handle: string): Promise<HandleContestData> {
-    return this.cache.loadHandle(handle, async () => {
+  private loadHandleData(handle: string, identity: string): Promise<HandleContestData> {
+    return this.cache.loadHandle(handle, async (cacheSignal) => {
       const timeoutSignal = AbortSignal.timeout(CONTEST_LOAD_TIMEOUT_MS);
       const controller = new AbortController();
-      const fetchSignal = AbortSignal.any([timeoutSignal, controller.signal]);
+      const fetchSignal = AbortSignal.any([timeoutSignal, controller.signal, cacheSignal]);
       try {
         const [profile, ratingChanges, rawSubmissions] = await Promise.all([
           this.codeforces.getUserInfo(handle, fetchSignal),
@@ -145,7 +167,7 @@ export class ContestService {
         }
         throw error;
       }
-    });
+    }, identity);
   }
 
   private async loadMetadata(): Promise<Map<number, NormalizedContestMetadata>> {
@@ -163,8 +185,11 @@ export class ContestService {
         }
       });
     } catch (error) {
-      if (error instanceof CodeforcesError) {
-        if (error.code === 'CODEFORCES_INVALID_RESPONSE') throw error;
+      if (error instanceof CodeforcesError
+        || (error instanceof HttpError && error.code === 'CODEFORCES_TIMEOUT')) {
+        if (error instanceof CodeforcesError && error.code === 'CODEFORCES_INVALID_RESPONSE') {
+          throw error;
+        }
         const stale = this.cache.getStaleMetadata();
         if (stale) return stale;
         logger.warn('contests.metadata_unavailable', {

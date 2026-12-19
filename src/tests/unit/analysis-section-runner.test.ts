@@ -32,13 +32,18 @@ function interpreter(
   model: string,
   failAt: AnalysisSectionName | undefined,
   calls: AnalysisSectionName[],
+  label = false,
 ): AnalysisInterpreter {
   return {
     async generateSection(section) {
       calls.push(section);
       if (section === failAt) throw new AIProviderError('AI_PROVIDER_UNAVAILABLE', 502, true);
+      const base = sections[section];
+      const content = label && 'summary' in base
+        ? { ...base, summary: `${model}:${section}` }
+        : base;
       return {
-        content: sections[section],
+        content,
         provider: 'google-genai',
         model,
         promptVersion: '1.1.0',
@@ -48,7 +53,7 @@ function interpreter(
 }
 
 describe('AnalysisSectionRunner provider fallback', () => {
-  it('preserves completed primary sections and only retries the failed and remaining sections', async () => {
+  it('re-runs all sections on fallback so report provenance matches the fallback model', async () => {
     const primaryCalls: AnalysisSectionName[] = [];
     const fallbackCalls: AnalysisSectionName[] = [];
     const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
@@ -60,18 +65,21 @@ describe('AnalysisSectionRunner provider fallback', () => {
       events,
       jest.fn(),
       {
-        primary: interpreter('primary-model', 'difficulty', primaryCalls),
-        fallback: interpreter('fallback-model', undefined, fallbackCalls),
+        primary: interpreter('primary-model', 'difficulty', primaryCalls, true),
+        fallback: interpreter('fallback-model', undefined, fallbackCalls, true),
       },
     );
 
     expect(primaryCalls).toEqual(['performance', 'topics', 'difficulty']);
-    expect(fallbackCalls).toEqual(['difficulty', 'consistency', 'recommendations']);
+    expect(fallbackCalls).toEqual(['performance', 'topics', 'difficulty', 'consistency', 'recommendations']);
     expect(events.section.mock.calls.map(([section]) => section)).toEqual([
       'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
     ]);
     expect(result.model).toBe('fallback-model');
-    expect(result.interpretations.performance).toEqual(sections.performance);
+    expect(result.interpretations.performance.summary).toBe('fallback-model:performance');
+    expect(result.interpretations.topics.summary).toBe('fallback-model:topics');
+    expect(result.interpretations.difficulty.summary).toBe('fallback-model:difficulty');
+    expect(result.interpretations.consistency.summary).toBe('fallback-model:consistency');
   });
 
   it('resumes from checkpointed sections and persists each new section', async () => {

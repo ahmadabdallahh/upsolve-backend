@@ -72,7 +72,14 @@ export class GoogleOAuthService {
   private async loginIdentity(email: string, subject: string): Promise<GoogleOAuthResult> {
     const linked = await this.repository.findUserByGoogleSubject(subject);
     if (linked) return this.loginLinkedUser(linked);
-    if (await this.repository.findUserByEmail(email)) return { type: 'account_link_required' };
+    const existing = await this.repository.findUserByEmail(email);
+    if (existing) {
+      if (!existing.isVerified && this.repository.claimUnverifiedAccount) {
+        const claimed = await this.repository.claimUnverifiedAccount(existing.id, subject, email);
+        if (claimed) return { type: 'login', user: claimed };
+      }
+      return { type: 'account_link_required' };
+    }
 
     const created = await this.repository.createGoogleAccount({
       id: randomUUID(),

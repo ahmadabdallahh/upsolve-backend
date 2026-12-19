@@ -109,6 +109,71 @@ describe('analysis exports', () => {
     expect((result.body as Buffer).subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 
+
+  it('escapes Markdown/HTML metacharacters, pipes, and newlines from AI free text', () => {
+    const injected = {
+      ...report,
+      topicStatistics: [{ ...report.topicStatistics[0], tag: 'dp|pipe' }],
+      interpretations: {
+        ...report.interpretations,
+        performance: {
+          summary: '# Heading\n<img src=x> | a | *b* [link](https://evil.example)',
+          observations: [{
+            metricPath: 'performanceMetrics.contestCount',
+            observation: 'Line one\nLine two | `code`',
+          }],
+        },
+        recommendations: {
+          items: [{
+            title: '<script>alert(1)</script> | *x*',
+            action: 'Do [this](https://evil.example)\nnext',
+            rationale: 'a & b > c',
+            priority: 'high',
+            evidenceMetricPaths: ['activityMetrics.submissionCount'],
+          }],
+        },
+      },
+    } as unknown as AnalysisReportV1;
+
+    const markdown = formatReportMarkdown(injected);
+    expect(markdown).toContain('\\# Heading &lt;img src=x&gt; \\| a \\| \\*b\\* \\[link\\]\\(https://evil.example\\)');
+    expect(markdown).toContain('Line one Line two \\| \\`code\\`');
+    expect(markdown).toContain('| dp\\|pipe | 2 | 1 | 50.0% |');
+    expect(markdown).toContain('&lt;script&gt;alert\\(1\\)&lt;/script&gt; \\| \\*x\\*');
+    expect(markdown).toContain('a &amp; b &gt; c');
+    expect(markdown).not.toContain('<img');
+    expect(markdown).not.toContain('<script>');
+  });
+
+  it('writes WinAnsi accented Latin text without question-mark replacement', () => {
+    const accented = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: { summary: 'Résumé café naïve señor piñata', observations: [] },
+      },
+    } as unknown as AnalysisReportV1;
+    const result = buildAnalysisExport('a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c', 'pdf', accented);
+    const pdf = (result.body as Buffer).toString('latin1');
+    expect(pdf).toContain('R\xE9sum\xE9 caf\xE9 na\xEFve se\xF1or pi\xF1ata');
+    expect(pdf).not.toContain('R?sum?');
+    expect(result.warnings).toBeUndefined();
+  });
+
+  it('warns explicitly when PDF text contains characters outside WinAnsi', () => {
+    const arabic = {
+      ...report,
+      interpretations: {
+        ...report.interpretations,
+        performance: { summary: 'مرحبا بالعالم', observations: [] },
+      },
+    } as unknown as AnalysisReportV1;
+    const result = buildAnalysisExport('a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c', 'pdf', arabic);
+    expect(result.warnings?.join(' ')).toContain('PDF_UNICODE_UNSUPPORTED');
+    const pdf = (result.body as Buffer).toString('latin1');
+    expect(pdf).toMatch(/\?+ /);
+  });
+
   it('renders a valid pdf with markdown content and escaped characters', () => {
     const pdf = formatReportPdf(report).toString('latin1');
     expect(pdf.startsWith('%PDF-1.4')).toBe(true);

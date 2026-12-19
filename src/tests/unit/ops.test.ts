@@ -28,13 +28,16 @@ describe('ops modules', () => {
       mailOutbox: 1,
       authEvents: 1,
       twoFactorChallenges: 1,
+      trainingPlans: 1,
+      trainingDigests: 1,
+      unverifiedUsers: 1,
     });
-    expect(queries.find((query) => query.text.includes('FROM email_verifications'))?.values?.[0])
-      .toEqual(new Date('2026-02-01T00:00:00.000Z'));
-    expect(queries.find((query) => query.text.includes('FROM session'))?.values?.[0])
-      .toEqual(new Date('2026-02-01T00:00:00.000Z'));
+    expect(queries.find((query) => query.text.includes('FROM email_verifications'))?.values)
+      .toEqual([new Date('2026-02-01T00:00:00.000Z'), 1_000]);
+    expect(queries.find((query) => query.text.includes('FROM session'))?.values)
+      .toEqual([new Date('2026-02-01T00:00:00.000Z'), 1_000]);
     const analysesQuery = queries.find((query) => query.text.includes('FROM analyses'));
-    expect(analysesQuery?.values?.[0]).toEqual(new Date('2026-01-02T00:00:00.000Z'));
+    expect(analysesQuery?.values).toEqual([new Date('2026-01-02T00:00:00.000Z'), 1_000]);
     expect(analysesQuery?.text).toContain('COALESCE(completed_at, created_at)');
     expect(queries.find((query) => query.text.includes('FROM mail_outbox'))?.values)
       .toEqual([new Date('2026-01-02T00:00:00.000Z'), 1_000]);
@@ -46,6 +49,18 @@ describe('ops modules', () => {
     expect(challengesQuery?.values).toEqual([
       new Date('2026-02-01T00:00:00.000Z'),
       new Date('2026-01-02T00:00:00.000Z'),
+      1_000,
+    ]);
+    const trainingPlansQuery = queries.find((query) => query.text.includes('FROM training_plans'));
+    expect(trainingPlansQuery?.text).toContain("status = 'archived'");
+    expect(trainingPlansQuery?.values).toEqual([
+      new Date('2025-08-05T00:00:00.000Z'),
+      1_000,
+    ]);
+    const unverifiedQuery = queries.find((query) => query.text.includes('FROM users'));
+    expect(unverifiedQuery?.text).toContain('is_verified = false');
+    expect(unverifiedQuery?.values).toEqual([
+      new Date('2026-01-30T00:00:00.000Z'),
       1_000,
     ]);
   });

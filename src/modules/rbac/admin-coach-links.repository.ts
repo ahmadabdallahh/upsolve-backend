@@ -64,12 +64,12 @@ export class PostgresAdminCoachLinksRepository {
          JOIN users c ON c.id = cs.coach_id
          JOIN users u ON u.id = cs.student_id
          WHERE cs.coach_id = $1
-           AND ($2::text IS NULL OR (u.username, u.id) > ($2::text, $3::uuid))
-         ORDER BY u.username ASC, u.id ASC
+           AND ($2::timestamptz IS NULL OR (u.created_at, u.id) < ($2::timestamptz, $3::uuid))
+         ORDER BY u.created_at DESC, u.id DESC
          LIMIT $4`,
         [
           input.coachId,
-          input.cursor?.username ?? null,
+          input.cursor?.createdAt ?? null,
           input.cursor?.studentId ?? null,
           input.limit + 1,
         ],

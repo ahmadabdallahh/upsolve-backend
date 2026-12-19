@@ -37,7 +37,16 @@ export class TrainingController {
 
   readonly syncPlan: RequestHandler = async (request, response) => {
     const userId = getUserId(request);
-    const result = await this.service.syncPlan(userId);
-    response.status(200).json({ data: result });
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!response.writableEnded) controller.abort(new Error('Client disconnected.'));
+    };
+    response.once('close', onClose);
+    try {
+      const result = await this.service.syncPlan(userId, controller.signal);
+      response.status(200).json({ data: result });
+    } finally {
+      response.removeListener('close', onClose);
+    }
   };
 }

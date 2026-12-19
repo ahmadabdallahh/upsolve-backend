@@ -66,7 +66,15 @@ export function toBasicUserProfile(row: BasicProfileRow): BasicUserProfile {
 }
 
 function normalizeLink(value: unknown): string | null {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : trimmed;
+  } catch {
+    return trimmed;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

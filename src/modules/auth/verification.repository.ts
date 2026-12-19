@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../../database/transaction';
-import { withDatabaseError } from '../../database/with-database-error';
+import { isDeadlockDetected, withDatabaseError } from '../../database/with-database-error';
 import { safeEqual } from '../../utils/safe-equal';
 import type { VerificationPurpose } from './auth-crypto';
 import type { ConfirmEmailInput, IssueVerificationInput, ResetPasswordCommand, VerifyCodeInput } from './auth.types';
@@ -20,17 +20,26 @@ interface VerificationRow {
   attempts: number;
 }
 
+async function withDeadlockRetry<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!isDeadlockDetected(error)) throw error;
+    return work();
+  }
+}
+
 export class VerificationRepository {
   constructor(private readonly pool: Pool) {}
 
   issue(input: IssueVerificationInput): Promise<boolean> {
     return withDatabaseError('verification_issue', () =>
-      inTransaction(this.pool, async (client) => {
+      withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const verified = input.purpose === 'password_reset'
           ? null
           : input.purpose === 'two_factor' || input.purpose === 'two_factor_setup';
         const account = await client.query<{ id: string }>(
-          `SELECT id FROM users WHERE id = $1 AND email = $2
+          `SELECT id FROM users WHERE id = $1 AND lower(email) = lower($2)
            AND ($3::boolean IS NULL OR is_verified = $3)
            AND ($3::boolean IS NOT TRUE OR deactivated_at IS NULL)
            FOR UPDATE`,
@@ -45,33 +54,36 @@ export class VerificationRepository {
           [input.userId, input.codeHash, input.purpose, input.expiresAt],
         );
         return true;
-      }));
+      })));
   }
 
   confirmEmail(input: ConfirmEmailInput): Promise<boolean> {
     return withDatabaseError('email_verification', () =>
-      inTransaction(this.pool, async (client) => {
+      withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'email_verification', input.codeHash);
         if (!record) return false;
         await consumeVerification(client, record.id);
-        await client.query('UPDATE users SET is_verified = true, updated_at = now() WHERE id = $1', [record.user_id]);
+        await client.query(
+          'UPDATE users SET is_verified = true, password_hash = NULL, updated_at = now() WHERE id = $1',
+          [record.user_id],
+        );
         return true;
-      }));
+      })));
   }
 
   verifyTwoFactor(input: VerifyCodeInput): Promise<boolean> {
     return withDatabaseError('two_factor_login', () =>
-      inTransaction(this.pool, async (client) => {
+      withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'two_factor', input.codeHash);
         if (!record) return false;
         await consumeVerification(client, record.id);
         return true;
-      }));
+      })));
   }
 
   confirmTwoFactorSetup(input: VerifyCodeInput): Promise<boolean> {
     return withDatabaseError('two_factor_setup', () =>
-      inTransaction(this.pool, async (client) => {
+      withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'two_factor_setup', input.codeHash);
         if (!record) return false;
         await consumeVerification(client, record.id);
@@ -80,12 +92,12 @@ export class VerificationRepository {
           [record.user_id],
         );
         return true;
-      }));
+      })));
   }
 
   resetPassword(input: ResetPasswordCommand): Promise<boolean> {
     return withDatabaseError('password_reset', () =>
-      inTransaction(this.pool, async (client) => {
+      withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'password_reset', input.codeHash);
         if (!record) return false;
         await client.query('UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2', [
@@ -95,7 +107,7 @@ export class VerificationRepository {
         await consumeVerification(client, record.id);
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [record.user_id]);
         return true;
-      }));
+      })));
   }
 
   private async verify(
@@ -105,6 +117,12 @@ export class VerificationRepository {
     purpose: VerificationPurpose,
     codeHash: string,
   ): Promise<VerificationRow | null> {
+    // Why: every mutation locks users before email_verifications to avoid 40P01 deadlocks.
+    const owner = await client.query<{ id: string }>(
+      'SELECT id FROM users WHERE id = $1 AND lower(email) = lower($2) FOR UPDATE',
+      [userId, email],
+    );
+    if (!owner.rows[0]) return null;
     const record = await this.findLatest(client, email, userId, purpose);
     if (!record) return null;
     if (!isVerificationUsable(record)) {
@@ -128,7 +146,7 @@ export class VerificationRepository {
       `SELECT ev.id, ev.user_id, ev.code_hash, ev.expires_at, ev.attempts
        FROM email_verifications ev
        JOIN users u ON u.id = ev.user_id
-       WHERE u.email = $1 AND u.id = $2 AND ev.purpose = $3 AND ev.consumed_at IS NULL
+       WHERE lower(u.email) = lower($1) AND u.id = $2 AND ev.purpose = $3 AND ev.consumed_at IS NULL
        ORDER BY ev.created_at DESC
        LIMIT 1
        FOR UPDATE OF ev`,

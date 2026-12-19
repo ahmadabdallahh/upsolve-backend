@@ -18,22 +18,85 @@ const UNICODE_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\u00A0/g, ' '],
 ];
 
-function sanitize(text: string): string {
-  let result = text.replace(/[\r\n\t]+/g, ' ');
+// Characters in WinAnsiEncoding outside Latin-1 (CP1252 extras).
+const WIN_ANSI_EXTRA: Record<string, number> = {
+  '\u20AC': 0x80,
+  '\u201A': 0x82,
+  '\u0192': 0x83,
+  '\u201E': 0x84,
+  '\u2026': 0x85,
+  '\u2020': 0x86,
+  '\u2021': 0x87,
+  '\u02C6': 0x88,
+  '\u2030': 0x89,
+  '\u0160': 0x8A,
+  '\u2039': 0x8B,
+  '\u0152': 0x8C,
+  '\u017D': 0x8E,
+  '\u2018': 0x91,
+  '\u2019': 0x92,
+  '\u201C': 0x93,
+  '\u201D': 0x94,
+  '\u2022': 0x95,
+  '\u2013': 0x96,
+  '\u2014': 0x97,
+  '\u02DC': 0x98,
+  '\u2122': 0x99,
+  '\u0161': 0x9A,
+  '\u203A': 0x9B,
+  '\u0153': 0x9C,
+  '\u017E': 0x9E,
+  '\u0178': 0x9F,
+};
+
+export interface PdfRenderResult {
+  body: Buffer;
+  warnings: string[];
+}
+
+function sanitizeToWinAnsi(text: string, unsupported: Set<string>): string {
+  let result = text.normalize('NFC').replace(/[\r\n\t]+/g, ' ');
   for (const [pattern, replacement] of UNICODE_REPLACEMENTS) {
     result = result.replace(pattern, replacement);
   }
-  return result.replace(/[^\x20-\x7E]/g, '?');
+  let encoded = '';
+  for (const char of result) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code >= 0x20 && code <= 0x7E) {
+      encoded += char;
+    } else if (code < 0x20 || code === 0x7F) {
+      encoded += ' ';
+    } else if (code >= 0xA0 && code <= 0xFF) {
+      // Latin-1 accents (é, ñ, ü, ç, ...) share WinAnsi code points.
+      encoded += char;
+    } else {
+      const extra = WIN_ANSI_EXTRA[char];
+      if (extra !== undefined) {
+        encoded += String.fromCharCode(extra);
+      } else {
+        unsupported.add(char);
+        encoded += '?';
+      }
+    }
+  }
+  return encoded;
+}
+
+function unescapeMarkdownForPdf(line: string): string {
+  return line
+    .replace(/\\([\\`*_{}\[\]()#!|~])/g, '$1')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
 }
 
 function escapePdf(text: string): string {
-  return sanitize(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  return text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 }
 
 function wrapLine(line: string, width: number): string[] {
-  const clean = sanitize(line);
   const out: string[] = [];
-  let remaining = clean;
+  let remaining = line;
   while (remaining.length > width) {
     let cut = remaining.lastIndexOf(' ', width);
     if (cut <= 0) cut = width;
@@ -55,10 +118,11 @@ function pageStream(lines: string[], pageNumber: number, pageCount: number): str
   return ops.join('\n');
 }
 
-export function formatReportPdf(report: AnalysisReportV1): Buffer {
+export function formatReportPdfWithWarnings(report: AnalysisReportV1): PdfRenderResult {
+  const unsupported = new Set<string>();
   const lines = formatReportMarkdown(report)
     .split('\n')
-    .flatMap((line) => wrapLine(line, MAX_COLS));
+    .flatMap((line) => wrapLine(sanitizeToWinAnsi(unescapeMarkdownForPdf(line), unsupported), MAX_COLS));
   const pages: string[][] = [];
   for (let i = 0; i < lines.length; i += LINES_PER_PAGE) {
     pages.push(lines.slice(i, i + LINES_PER_PAGE));
@@ -89,5 +153,12 @@ export function formatReportPdf(report: AnalysisReportV1): Buffer {
   const xrefOffset = pdf.length;
   pdf += `xref\n0 ${objects.length}\n0000000000 65535 f \n${xrefRows}`;
   pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return Buffer.from(pdf, 'latin1');
+  const warnings = unsupported.size > 0
+    ? [`PDF_UNICODE_UNSUPPORTED: ${unsupported.size} character kind(s) outside WinAnsi replaced with ?.`]
+    : [];
+  return { body: Buffer.from(pdf, 'latin1'), warnings };
+}
+
+export function formatReportPdf(report: AnalysisReportV1): Buffer {
+  return formatReportPdfWithWarnings(report).body;
 }

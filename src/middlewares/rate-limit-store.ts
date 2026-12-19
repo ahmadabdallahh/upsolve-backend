@@ -49,6 +49,7 @@ interface StoreOptions {
   logWarning?: (event: string) => void;
   resolveTimeoutMs?: number;
   commandTimeoutMs?: number;
+  failClosed?: boolean;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -97,25 +98,47 @@ export class SharedRateLimitStore implements Store {
     return this.fallback.init?.(options);
   }
 
+  private redisExpected(): boolean {
+    return this.options.getRedis !== undefined || Boolean(process.env.REDIS_URL?.trim());
+  }
+
+  private blockedIncrement(): IncrementResponse {
+    return {
+      totalHits: Number.MAX_SAFE_INTEGER,
+      resetTime: new Date(Date.now() + this.windowMs),
+    };
+  }
+
+  private shouldFailClosed(): boolean {
+    return this.options.failClosed === true && this.redisExpected();
+  }
+
   async increment(key: string): Promise<IncrementResponse> {
     const redis = await this.resolveRedis();
-    if (!redis) return this.fallback.increment(key);
+    if (!redis) {
+      return this.shouldFailClosed() ? this.blockedIncrement() : this.fallback.increment(key);
+    }
     try {
       const pair = parsePair(await this.runCommand(redis, INCREMENT_SCRIPT, {
         keys: [this.redisKey(key)],
         arguments: [String(this.windowMs)],
       }));
-      if (!pair) return this.fallback.increment(key);
+      if (!pair) return this.shouldFailClosed() ? this.blockedIncrement() : this.fallback.increment(key);
       return { totalHits: pair[0], resetTime: resetTimeFromTtl(pair[1]) };
     } catch {
       this.warnOnce();
-      return this.fallback.increment(key);
+      return this.shouldFailClosed() ? this.blockedIncrement() : this.fallback.increment(key);
     }
   }
 
   async get(key: string): Promise<ClientRateLimitInfo | undefined> {
     const redis = await this.resolveRedis();
-    if (!redis) return this.fallback.get?.(key);
+    if (!redis) {
+      if (this.shouldFailClosed()) {
+        return { totalHits: Number.MAX_SAFE_INTEGER, resetTime: new Date(Date.now() + this.windowMs) };
+      }
+      return this.fallback.get?.(key);
+    }
     try {
       const pair = parsePair(await this.runCommand(redis, GET_SCRIPT, {
         keys: [this.redisKey(key)],
@@ -125,6 +148,9 @@ export class SharedRateLimitStore implements Store {
       return { totalHits: pair[0], resetTime: resetTimeFromTtl(pair[1]) };
     } catch {
       this.warnOnce();
+      if (this.shouldFailClosed()) {
+        return { totalHits: Number.MAX_SAFE_INTEGER, resetTime: new Date(Date.now() + this.windowMs) };
+      }
       return this.fallback.get?.(key);
     }
   }
@@ -212,6 +238,10 @@ export class SharedRateLimitStore implements Store {
   }
 }
 
-export function createRateLimitStore(prefix: string, windowMs: number): Store {
-  return new SharedRateLimitStore(prefix, { windowMs });
+export function createRateLimitStore(
+  prefix: string,
+  windowMs: number,
+  options: { failClosed?: boolean } = {},
+): Store {
+  return new SharedRateLimitStore(prefix, { windowMs, failClosed: options.failClosed });
 }

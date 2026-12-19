@@ -10,10 +10,12 @@ import type { BasicUserProfile } from '../users/profile.types';
 
 export interface CoachStudentProfile extends BasicUserProfile {}
 
-export interface StudentUsernameCursor {
-  username: string;
+export interface StudentCursor {
+  createdAt: string;
   studentId: string;
 }
+
+export type StudentUsernameCursor = StudentCursor;
 
 export interface AnalysisHistoryReader {
   list(userId: string, options: AnalysisListOptions): Promise<{

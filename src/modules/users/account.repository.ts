@@ -69,7 +69,7 @@ export class PostgresAccountRepository implements AccountRepository {
   emailInUse(email: string, excludeUserId: string): Promise<boolean> {
     return withDatabaseError('account_email_in_use', async () => {
       const result = await this.pool.query(
-        'SELECT 1 FROM users WHERE email = $1 AND id <> $2 LIMIT 1',
+        'SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2 LIMIT 1',
         [email, excludeUserId],
       );
       return result.rowCount === 1;

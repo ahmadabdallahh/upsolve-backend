@@ -199,6 +199,7 @@ function makeItem(overrides: Partial<TrainingPlanItem>): TrainingPlanItem {
     rating: 1500,
     tags: ['dp'],
     reason: 'Reason.',
+    origin: 'weak_tag',
     status: 'pending',
     completedAt: null,
     skippedAt: null,
@@ -375,8 +376,9 @@ describe('TrainingService', () => {
         rating: 1500,
         tags: ['dp'],
         reason: expect.any(String),
+        origin: 'weak_tag',
       }]),
-    });
+    }, { onlyIfNewer: true, allowSameAnalysis: true });
     expect((repository.createActivePlan as jest.Mock).mock.calls[0]?.[0].items).toHaveLength(5);
     expect(result.plan).toEqual(plan);
   });
@@ -743,6 +745,137 @@ describe('TrainingService', () => {
 
     await service.generateForAnalysis(userId, analysisId);
     expect(cached).toHaveBeenCalledWith('tourist', expect.any(AbortSignal));
+  });
+
+  it('archives a stale active plan on GET /training/plan when the UTC week rolled over', async () => {
+    const stalePlan = makePlan();
+    stalePlan.weekStart = '2025-12-29';
+    const archivedHistory = [{
+      id: stalePlan.id,
+      weekStart: stalePlan.weekStart,
+      createdAt: stalePlan.createdAt,
+      archivedAt: '2026-01-12T00:00:00.000Z',
+      totalItems: 0,
+      doneItems: 0,
+    }];
+    const repository = makeRepository({
+      findActivePlan: jest.fn().mockResolvedValue(stalePlan),
+      archiveStalePlan: jest.fn().mockResolvedValue(true),
+      listHistory: jest.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(archivedHistory),
+    });
+    const { service } = makeService(repository);
+    const result = await service.getPlan(userId);
+
+    expect(repository.archiveStalePlan).toHaveBeenCalledWith(userId, '2026-01-05');
+    expect(result.plan).toBeNull();
+    expect(result.history).toEqual(archivedHistory);
+  });
+
+  it('rejects regenerate with 409 when another instance holds the DB generation lease', async () => {
+    const repository = makeRepository({
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(makeBaseReport())),
+      acquireGenerationLease: jest.fn().mockResolvedValue(false),
+      releaseGenerationLease: jest.fn().mockResolvedValue(undefined),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.regenerate(userId)).rejects.toMatchObject({
+      status: 409,
+      code: 'TRAINING_GENERATION_IN_PROGRESS',
+    });
+    expect(repository.findSavedHandle).not.toHaveBeenCalled();
+    expect(repository.releaseGenerationLease).not.toHaveBeenCalled();
+  });
+
+  it('persists a marker on auto generation and reschedules failed drained jobs with backoff', async () => {
+    const repository = makeRepository({
+      enqueueGenerationJob: jest.fn().mockResolvedValue(undefined),
+      claimDueGenerationJobs: jest.fn().mockResolvedValue([
+        { userId, analysisId, attempts: 1 },
+      ]),
+      rescheduleGenerationJob: jest.fn().mockResolvedValue(undefined),
+      findCompletedAnalysis: jest.fn().mockRejectedValue(new Error('codeforces down')),
+      acquireGenerationLease: jest.fn().mockResolvedValue(true),
+      releaseGenerationLease: jest.fn().mockResolvedValue(undefined),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.generateForAnalysis(userId, analysisId)).rejects.toThrow('codeforces down');
+    expect(repository.enqueueGenerationJob).toHaveBeenCalledWith(userId, analysisId);
+    expect(repository.rescheduleGenerationJob).toHaveBeenCalledWith(
+      userId,
+      analysisId,
+      1,
+      expect.any(Date),
+    );
+
+    await expect(service.drainPendingGenerations()).resolves.toBe(1);
+    expect(repository.rescheduleGenerationJob).toHaveBeenLastCalledWith(
+      userId,
+      analysisId,
+      1,
+      expect.any(Date),
+    );
+  });
+
+  it('dedupes concurrent sync calls and aborts sync work on client disconnect', async () => {
+    let rejectStatus!: (error: Error) => void;
+    let capturedSignal: AbortSignal | undefined;
+    const statusPromise = new Promise<NormalizedSubmission[]>((_resolve, reject) => {
+      rejectStatus = reject;
+    });
+    const plan = makePlan([makeItem({ status: 'pending' })]);
+    const repository = makeRepository({
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+    });
+    const getUserStatus = jest.fn((_handle: string, signal: AbortSignal) => {
+      capturedSignal = signal;
+      return statusPromise;
+    });
+    const service = new TrainingService(
+      repository,
+      { getUserStatus },
+      new ProblemsetCache(),
+      jest.fn().mockResolvedValue(catalog),
+      () => now,
+    );
+    const controller = new AbortController();
+    const first = service.syncPlan(userId, controller.signal);
+    const second = service.syncPlan(userId);
+    expect(second).toBe(first);
+    controller.abort(new Error('Client disconnected.'));
+    rejectStatus(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+
+    await expect(first).rejects.toMatchObject({ status: 504, code: 'CODEFORCES_TIMEOUT' });
+    expect(getUserStatus).toHaveBeenCalledTimes(1);
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it('skips Codeforces sync during the post-sync cooldown window', async () => {
+    const plan = makePlan([makeItem({ status: 'pending' })]);
+    plan.lastSyncedAt = new Date(now.getTime() - 5_000).toISOString();
+    const repository = makeRepository({
+      findActivePlan: jest.fn().mockResolvedValue(plan),
+    });
+    const { service, getUserStatus } = makeService(repository);
+
+    await service.syncPlan(userId);
+
+    expect(getUserStatus).not.toHaveBeenCalled();
+    expect(repository.markSynced).not.toHaveBeenCalled();
+  });
+
+  it('keeps training summary as single-line plain text', () => {
+    const report = makeRecommendationReport();
+    const item = report.interpretations.recommendations.items[0]!;
+    item.title = '**Focus**\n on `dp`';
+    item.rationale = 'Line\tone\nline two';
+    const summary = buildTrainingSummary(report);
+    expect(summary).not.toMatch(/[\n\r\t]/);
+    expect(summary).not.toContain('**');
+    expect(summary).not.toContain('`');
   });
 
   it('maps a generation timeout to 504 CODEFORCES_TIMEOUT', async () => {

@@ -1,10 +1,23 @@
 import { z } from 'zod';
+import { plainTextSchema } from './plain-text.schema';
 
 export const difficultyOutputSchema = z.strictObject({
-  summary: z.string().trim().min(1).max(500),
+  summary: plainTextSchema(500),
   insights: z.array(z.strictObject({
-    bucket: z.string().trim().min(1).max(32),
+    bucket: plainTextSchema(32),
     classification: z.enum(['strength', 'growth_area', 'mixed', 'insufficient_data']),
-    explanation: z.string().trim().min(1).max(400),
+    explanation: plainTextSchema(400),
   })).max(8),
+}).superRefine((output, context) => {
+  const seen = new Set<string>();
+  output.insights.forEach((insight, index) => {
+    if (seen.has(insight.bucket)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['insights', index, 'bucket'],
+        message: 'Insight buckets must be unique.',
+      });
+    }
+    seen.add(insight.bucket);
+  });
 });

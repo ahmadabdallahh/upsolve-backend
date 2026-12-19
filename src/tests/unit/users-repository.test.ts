@@ -82,3 +82,12 @@ describe('PostgresUserRepository active coaches', () => {
       .resolves.toEqual([coachId]);
   });
 });
+
+describe('PostgresUserRepository avatars', () => {
+  it('hides avatar keys for deactivated users', async () => {
+    const { pool, calls } = makePool(() => ({ rows: [{ avatar_key: 'avatar-1.png' }] }));
+    await expect(new PostgresUserRepository(pool).findAvatarKey(studentId)).resolves.toBe('avatar-1.png');
+    expect(calls[0]?.text).toContain('deactivated_at IS NULL');
+    expect(calls[0]?.params).toEqual([studentId]);
+  });
+});

@@ -107,9 +107,11 @@ export class ProblemsetCache {
 
     return Promise.race([loaded, timeout])
       .then((problems) => {
+        const valid = cleanProblems(problems);
+        if (valid.length === 0) throw emptyProblemsetError();
         // Cache takes ownership of the loader result, caps it to the configured
         // bounds, freezes it, and returns mutable copies to each caller.
-        const bounded = freezeProblems(boundProblems(problems, this.maxProblems, this.maxBytes));
+        const bounded = freezeProblems(boundProblems(valid, this.maxProblems, this.maxBytes));
         this.entry = { value: bounded, expiresAt: this.now() + this.ttlMs };
         this.failure = undefined;
         return bounded;
@@ -145,6 +147,22 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
       (error: unknown) => finish(() => reject(error)),
     );
   });
+}
+
+function cleanProblems(problems: NormalizedProblem[]): NormalizedProblem[] {
+  if (!Array.isArray(problems)) return [];
+  return problems.filter((problem) => (
+    typeof problem === 'object'
+    && problem !== null
+    && typeof problem.identity === 'string'
+    && problem.identity.length > 0
+    && typeof problem.title === 'string'
+    && Array.isArray(problem.tags)
+  ));
+}
+
+function emptyProblemsetError(): HttpError {
+  return new HttpError(502, 'CODEFORCES_INVALID_RESPONSE', 'Codeforces problemset response was empty.');
 }
 
 function boundProblems(

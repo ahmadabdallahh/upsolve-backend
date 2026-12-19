@@ -2,6 +2,8 @@ import type { SectionInputs } from './ai.types';
 import type { AnalysisSectionName } from './section-schemas';
 import { validateRecommendations } from './recommendations.validator';
 import { isRecord } from './section-reference.utils';
+import { isPlainAiText } from './schemas/plain-text.schema';
+import { MAX_RECOMMENDATION_EVIDENCE_PATHS } from './schemas/recommendations.schema';
 
 export function areSectionReferencesValid<K extends AnalysisSectionName>(
   section: K,
@@ -44,8 +46,11 @@ function validateMetricReferences(
       for (const key of Object.keys(values)) allowed.add(`${group}.${key}`);
     }
   }
-  return observations.every((item) => isRecord(item)
-    && typeof item.metricPath === 'string' && allowed.has(item.metricPath));
+  return typeof output.summary === 'string'
+    && isPlainAiText(output.summary)
+    && observations.every((item) => isRecord(item)
+      && typeof item.metricPath === 'string' && allowed.has(item.metricPath)
+      && typeof item.observation === 'string' && isPlainAiText(item.observation));
 }
 
 function validateDifficultyReferences(
@@ -54,8 +59,14 @@ function validateDifficultyReferences(
 ): boolean {
   const labels = new Set(input.difficultyStatistics.map(({ label }) => label));
   if (!Array.isArray(output.insights) || (labels.size > 0 && output.insights.length === 0)) return false;
-  return output.insights.every((item) =>
-    isRecord(item) && typeof item.bucket === 'string' && labels.has(item.bucket));
+  if (typeof output.summary !== 'string' || !isPlainAiText(output.summary)) return false;
+  const seen = new Set<string>();
+  return output.insights.every((item) => {
+    if (!isRecord(item) || typeof item.bucket !== 'string' || !labels.has(item.bucket)) return false;
+    if (seen.has(item.bucket)) return false;
+    seen.add(item.bucket);
+    return typeof item.explanation === 'string' && isPlainAiText(item.explanation);
+  });
 }
 
 function validateTopicReferences(
@@ -69,11 +80,16 @@ function validateTopicReferences(
   const hasEvidence = input.overallSolveRate !== null
     && input.topicStatistics.some(({ uniqueProblemsAttempted }) => uniqueProblemsAttempted >= 5);
   if (hasEvidence && output.insights.length === 0) return false;
+  if (typeof output.summary !== 'string' || !isPlainAiText(output.summary)) return false;
+  const seen = new Set<string>();
 
   return output.insights.every((insight) => {
-    if (!isRecord(insight) || typeof insight.tag !== 'string') return false;
+    if (!isRecord(insight) || typeof insight.tag !== 'string' || !isPlainAiText(insight.tag)) return false;
+    if (seen.has(insight.tag)) return false;
+    seen.add(insight.tag);
     const statistic = statistics.get(insight.tag);
     if (!statistic) return false;
+    if (typeof insight.explanation !== 'string' || !isPlainAiText(insight.explanation)) return false;
     if (strengths.has(insight.tag)) return insight.classification === 'strength';
     if (weaknesses.has(insight.tag)) return insight.classification === 'growth_area';
     if (insight.classification === 'strength' || insight.classification === 'growth_area') return false;

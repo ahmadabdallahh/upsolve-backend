@@ -90,3 +90,14 @@ describe('PostgresAuthRepository audit fixes', () => {
     expect(reactivate?.values).toEqual([userId]);
   });
 });
+
+describe('PostgresAuthRepository email index usage', () => {
+  it('queries lower(email) so the functional unique index is usable', async () => {
+    const { repository, calls } = createRepository(() => ({ rows: [] }));
+    await repository.findByIdentifier('Customer@Example.com');
+    await repository.findByEmail('Customer@Example.com');
+
+    expect(calls[0]?.text).toContain('lower(email) = lower($1)');
+    expect(calls[1]?.text).toContain('lower(email) = lower($1)');
+  });
+});

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { decodeJsonCursor, encodeJsonCursor } from '../../utils/json-cursor';
+import { decodeBoundCursor, encodeBoundCursor } from '../../utils/json-cursor';
 import { codeforcesHandleSchema } from '../../utils/codeforces-handle.schema';
 
 const handleQuerySchema = codeforcesHandleSchema.optional();
@@ -18,23 +18,27 @@ export const contestParamsSchema = z.strictObject({
   contestId: z.coerce.number().safe().int().positive(),
 });
 
-export const contestCursorSchema = z.strictObject({
-  ratingUpdateTimeSeconds: z.number().safe().int().nonnegative(),
-  contestId: z.number().safe().int().positive(),
-});
-
-export type ContestCursor = z.infer<typeof contestCursorSchema>;
-
-export function decodeCursor(cursor: string): ContestCursor {
-  return decodeJsonCursor(cursor, contestCursorSchema, 'The contest cursor is invalid.', (value) => ({
-    ratingUpdateTimeSeconds: value.ratingUpdateTimeSeconds,
-    contestId: value.contestId,
-  }));
+export interface ContestCursor {
+  ratingUpdateTimeSeconds: number;
+  contestId: number;
 }
 
-export function encodeCursor(cursor: ContestCursor): string {
-  return encodeJsonCursor({
+const contestCursorSchema = z.strictObject({
+  ratingUpdateTimeSeconds: z.number().safe().int().nonnegative(),
+  contestId: z.number().safe().int().positive(),
+  f: z.string().min(1),
+});
+
+export function decodeCursor(cursor: string, filters: unknown = null): ContestCursor {
+  return decodeBoundCursor<ContestCursor>(cursor, contestCursorSchema, 'The contest cursor is invalid.', (value) => ({
+    ratingUpdateTimeSeconds: value.ratingUpdateTimeSeconds,
+    contestId: value.contestId,
+  }), filters);
+}
+
+export function encodeCursor(cursor: ContestCursor, filters: unknown = null): string {
+  return encodeBoundCursor({
     ratingUpdateTimeSeconds: cursor.ratingUpdateTimeSeconds,
     contestId: cursor.contestId,
-  });
+  }, filters);
 }

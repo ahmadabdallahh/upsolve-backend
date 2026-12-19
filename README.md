@@ -10,7 +10,7 @@ The backend analyzes public Codeforces activity and produces validated, personal
 - Deterministic TypeScript metrics with independently validated Gemini performance, topic, difficulty, consistency, and recommendation sections.
 - Complete JSONB reports, owned history/pagination with strict status/handle filters and selection exposure, owner-only deterministic analysis comparison (scalar deltas/directions + collection diffs), atomic owner-only bulk delete, visualization data, and POST + fetch-based SSE progress with durable background processing; account export streams JSON keyset pages (100 analyses per page) and CSV uses summary projections without `full_content`.
 - Deterministic participant-aware contest performance analysis with cursor-paginated rated contest list/detail, official `CONTESTANT` vs non-official classification, `windowSource` fallback marker, missed opportunities and later upsolves, and duplicate-conflict `502 CONFLICTING_SUBMISSION_ID`; `ContestService` uses the raw Codeforces client with its own bounded 15-minute in-memory cache (100 handles / 200,000 submissions / 4 pending loads), 180-second cold-load timeout, cancel-isolated single-flight, and no database schema changes.
-- Training plans (Milestones 1–3): per-user active weekly plan generated deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and 15-minute cached submissions (unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items); auto-created/replaced fire-and-forget after analysis completion (does not hold SSE stream open after `complete`; Vercel server wrapper uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected); plan summary reuses report AI recommendation interpretations with deterministic fallback (no new AI call); archived plans retained for history; `GET /api/v1/training/plan`, `POST /api/v1/training/plan/regenerate` (refetches submissions once via raw Codeforces client, bypassing the 15-minute cache; problemset still shared; 120s timeout → `504 CODEFORCES_TIMEOUT`), `POST /api/v1/training/plan/sync` (auto-detects accepted submissions after plan creation via cached Codeforces submissions; marks only matching pending items done at earliest accepted time; skipped/done unchanged; updates `lastSyncedAt`; idempotent; no-op 200 when no active plan; 120s timeout → `504 CODEFORCES_TIMEOUT`), `PATCH /api/v1/training/items/:itemId`; dedicated write limits (`training-item-write` 60/hour/user + 120/hour/IP for item PATCH/sync, `training-plan-write` 20/hour/user + 40/hour/IP for regenerate); no cron/background worker.
+- Training plans (Milestones 1–3): per-user active weekly plan generated deterministically from the latest completed analysis, shared 24h bounded Codeforces problemset cache, and 15-minute cached submissions (unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items); auto-created/replaced fire-and-forget after analysis completion (does not hold SSE stream open after `complete`; Vercel server wrapper uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected); plan summary reuses report AI recommendation interpretations with deterministic fallback (no new AI call); archived plans retained for history; `GET /api/v1/training/plan`, `POST /api/v1/training/plan/regenerate` (refetches submissions once via raw Codeforces client, bypassing the 15-minute cache; problemset still shared; 120s timeout → `504 CODEFORCES_TIMEOUT`), `POST /api/v1/training/plan/sync` (auto-detects accepted submissions after plan creation via cached Codeforces submissions; marks only matching pending items done at earliest accepted time; skipped/done unchanged; updates `lastSyncedAt`; idempotent; no-op 200 when no active plan; 120s timeout → `504 CODEFORCES_TIMEOUT`), `PATCH /api/v1/training/items/:itemId`; dedicated write limits (`training-item-write` 60/hour/user + 120/hour/IP for item PATCH, `training-sync-write` 10/hour/user + 20/hour/IP for sync, `training-plan-write` 3/hour/user + 6/hour/IP for regenerate); no cron/background worker.
 - PostgreSQL transactions, session storage, request validation, CSRF defenses, endpoint-specific rate limits (optional shared Redis store via `REDIS_URL` with 2s connect/500ms command timeout, 30s failure circuit breaker, and memory fallback), W3C traceparent distributed tracing (Codeforces, Gemini via SDK `httpOptions`, and OpenAI-compatible BYOK outbound propagation; key validation propagates trace headers), and automated deploy/startup/runtime migrations.
 - Residual hardening: BYOK/custom AI production fetches validate public DNS addresses and pin them for the actual connection with an `undici` Agent dispatcher (preserving TLS SNI/Host, manual redirect rejection, IPv4/IPv6 checks); analysis processing renews its 5-minute lease every 60s; transient `CODEFORCES_BUSY` errors retry up to 3 attempts with abort-aware exponential backoff; Vercel daily cron `/api/cron/recover` triggers stale-analysis recovery (Hobby plan is daily-only) while per-request lazy recovery remains active.
 
@@ -34,20 +34,20 @@ cp .env.example .env
 
 Do not commit `.env`. Environment variables are validated when the server starts.
 
-| Variable | Purpose |
-|---|---|
-| `NODE_ENV`, `PORT` | Runtime environment and HTTP port |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `SESSION_SECRET`, `TOKEN_HMAC_SECRET` | Session signing and keyed verification/reset token protection |
-| `BCRYPT_ROUNDS` | bcrypt work factor; defaults to 12 |
-| `FRONTEND_URL`, `CORS_ORIGINS`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS` | Primary browser origin (OAuth redirects), optional comma-separated extra CORS/CSRF origins (e.g. `http://localhost:3001` for local frontend against deployed API), cookie policy, and trusted proxy hop count |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | SMTP delivery |
-| `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET` | Gemini credentials, selected model, and daily request quota (default 1000) |
-| `BYOK_ENCRYPTION_KEY` | Base64 encoded 32-byte key for encrypting user AI provider keys at rest |
-| `UPLOAD_DIR` | Local avatar fallback directory (dev/test; production uses PostgreSQL `avatar_files`, default `uploads`, gitignored) |
-| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL |
-| `INITIAL_ADMIN_EMAIL` | Optional email of an active verified user to promote to admin while no active admin exists (startup on non-Vercel and all `/api/v1` request bootstrap; empty = disabled) |
-| `REDIS_URL` | Optional `redis:`/`rediss:` URL for shared rate-limit counters across instances (2s connect/500ms command timeout, 30s failure circuit breaker, memory fallback when unset/unavailable) |
+| Variable                                                                            | Purpose                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`, `PORT`                                                                  | Runtime environment and HTTP port                                                                                                                                                                             |
+| `DATABASE_URL`                                                                      | PostgreSQL connection string                                                                                                                                                                                  |
+| `SESSION_SECRET`, `TOKEN_HMAC_SECRET`                                               | Session signing and keyed verification/reset token protection                                                                                                                                                 |
+| `BCRYPT_ROUNDS`                                                                     | bcrypt work factor; defaults to 12                                                                                                                                                                            |
+| `FRONTEND_URL`, `CORS_ORIGINS`, `SESSION_COOKIE_SAME_SITE`, `TRUST_PROXY_HOPS`      | Primary browser origin (OAuth redirects), optional comma-separated extra CORS/CSRF origins (e.g. `http://localhost:3001` for local frontend against deployed API), cookie policy, and trusted proxy hop count |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`                     | SMTP delivery                                                                                                                                                                                                 |
+| `GOOGLE_GENAI_API_KEY`, `GOOGLE_GENAI_MODEL`, `GEMINI_DAILY_REQUEST_BUDGET`         | Gemini credentials, selected model, and daily request quota (default 1000)                                                                                                                                    |
+| `BYOK_ENCRYPTION_KEY`                                                               | Base64 encoded 32-byte key for encrypting user AI provider keys at rest                                                                                                                                       |
+| `UPLOAD_DIR`                                                                        | Local avatar fallback directory (dev/test; production uses PostgreSQL `avatar_files`, default `uploads`, gitignored)                                                                                          |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URL` | Google OAuth client and exact callback URL                                                                                                                                                                    |
+| `INITIAL_ADMIN_EMAIL`                                                               | Optional email of an active verified user to promote to admin while no active admin exists (startup on non-Vercel and all `/api/v1` request bootstrap; empty = disabled)                                      |
+| `REDIS_URL`                                                                         | Optional `redis:`/`rediss:` URL for shared rate-limit counters across instances (2s connect/500ms command timeout, 30s failure circuit breaker, memory fallback when unset/unavailable)                       |
 
 ## Database setup
 
@@ -72,15 +72,40 @@ npm run dev
 ## Development commands
 
 ```sh
-npm run dev       # Start the TypeScript server with reload
-npm run db:seed   # Apply pending PostgreSQL migrations
-npm run typecheck # Type-check without emitting files
-npm run build     # Compile to dist/
-npm start         # Run the compiled server
-npm test          # Run Jest
-npm run test:unit # Run unit tests without HTTP server binding
+npm run dev           # Start the TypeScript server with reload
+npm run db:seed       # Apply pending PostgreSQL migrations
+npm run lint          # Run ESLint over src, api, and scripts
+npm run format        # Format with Prettier
+npm run format:check  # Verify formatting (CI gate)
+npm run typecheck     # Type-check src, api, scripts, and tests without emitting (includes api/scripts)
+npm run build         # Compile src to dist/ and copy migrations cross-platform (scripts/build.cjs)
+npm start             # Run the compiled server (production tsconfig emits only src with node types)
+npm test              # Run Jest (works without .env via jest.setup-env.cjs)
+npm run test:unit     # Run unit tests without integration HTTP suites
+npm run test:coverage # Run Jest with coverage thresholds (lines 85, statements 80, functions 80, branches 65)
+npm run test:db       # Run real PostgreSQL persistence tests (PG_TEST_DATABASE_URL or DATABASE_URL)
+npm run e2e:backend   # Boot the backend against a migrated/seeded database for frontend or manual e2e work
 npm run test:mutation # Run the configured StrykerJS mutation suite
+npm run audit:prod    # Fail on high/critical production dependency advisories
 ```
+
+### Testing environment and real-database tests
+
+`jest.setup-env.cjs` loads `.env` when present and fills every required variable with a dummy value when missing, so `npm test`, `npm run test:unit`, and `npm run test:coverage` pass in a clean clone with no `.env` file. Tests that inspect specific environment values pass explicit objects to `parseEnv`. Jest coverage collects from `src/**/*.ts` and `api/**/*.ts` (excluding tests and type declarations) and enforces global thresholds.
+
+`npm run test:db` runs `src/tests/db/persistence.test.ts` against a real PostgreSQL database using `PG_TEST_DATABASE_URL` (falling back to `DATABASE_URL`). It applies pending migrations, then verifies migration records, auth account creation/unique constraints/single-use verification, profile persistence and username availability, transaction rollback, and analysis lifecycle/idempotency/ownership/JSONB persistence. The suite skips cleanly when `PG_TEST_DATABASE_URL` is unset, so default `npm test` needs no database. In CI, a disposable PostgreSQL 16 service is provided for this step.
+
+### Backend e2e support
+
+`npm run e2e:backend` (`scripts/e2e-backend.ts`) boots the runtime Express app on `E2E_PORT` or `PORT`, applies pending migrations, and seeds the demo `admin`/`coach`/`user` accounts (`DemoPass123!`) unless `E2E_SEED_DEMO=false`. It uses `.env`/environment values when available and the same dummy defaults as Jest otherwise. Use it as the backend target for frontend e2e runs or manual contract checks; it stops cleanly on `SIGINT`/`SIGTERM`. CI includes a boot smoke test against `GET /healthz` on a disposable PostgreSQL service.
+
+Optional local pre-commit hook: run `npm run hooks:install` once to point Git at `.githooks/` (runs `npm run lint` and `npm run format:check` before commits).
+
+### CI, dependency updates, and mutation baseline
+
+- `.github/workflows/ci.yml` runs on pull requests and pushes to `main`: `npm ci`, lint, `format:check`, typecheck, unit/integration/contract tests, coverage thresholds, real PostgreSQL persistence tests, backend e2e boot smoke, build, production audit (gating), and full audit (visible; currently 24 moderate dev-only advisories from Jest/Stryker transitive packages, no high/critical).
+- `.github/dependabot.yml` opens weekly grouped npm minor/patch updates and grouped GitHub Actions updates. Major upgrades (TypeScript, Jest, Express, ESLint, Prettier, Stryker, and other major bumps) are reviewed manually on a quarterly cadence or when required by a security advisory, because several current moderate dev advisories only clear on major versions.
+- `.github/workflows/mutation.yml` runs Stryker nightly and on manual dispatch. The current baseline is 44.97% mutation score (recorded in [docs/TEST_REPORT.md](docs/TEST_REPORT.md)); the nightly job is informational (`continue-on-error`) and uploads a report artifact until the score is ratcheted.
 
 See [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md) and [docs/SSE_PROTOCOL.md](docs/SSE_PROTOCOL.md) for the implemented HTTP and streaming contracts. See [TODO.md](TODO.md) for the feature checklist and [docs/SECURITY.md](docs/SECURITY.md) for RBAC alternatives, risks, and readiness details.
 
@@ -95,7 +120,7 @@ src/
   modules/          Auth, users, mail, Codeforces, AI, analysis, contests, training, rbac (admin/coach/roles)
   types/            Express/session augmentation and shared types
   utils/            Small shared utilities
-  tests/            Focused Jest unit and HTTP integration tests
+  tests/            Jest unit, integration, contract, and real-database tests
 ```
 
 ## Documentation
@@ -118,4 +143,4 @@ src/
 
 ## Initial decisions and unresolved items
 
-The project uses a modular monolith, PostgreSQL-backed sessions, cookie sessions, versioned JSON endpoints, durable mail outbox/cleanup jobs, durable Gemini daily quota, health/metrics endpoints, and one POST-based SSE endpoint. Authenticated sessions expire after seven days absolutely, in addition to the rolling 24-hour idle expiry. Production still requires SMTP delivery operations, executing external key rotation ([SECRET_ROTATION.md](docs/SECRET_ROTATION.md)), and deployment topology decisions. The dedicated aggressive testing phase is separate; `npm test` is not a production-readiness certification. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](docs/SECURITY.md).
+The project uses a modular monolith, PostgreSQL-backed sessions, cookie sessions, versioned JSON endpoints, durable mail outbox/cleanup jobs, durable Gemini daily quota, health/metrics endpoints, and one POST-based SSE endpoint. Authenticated sessions expire after seven days absolutely, in addition to the non-rolling 24-hour cookie lifetime. Production still requires SMTP delivery operations, executing external key rotation ([SECRET_ROTATION.md](docs/SECRET_ROTATION.md)), and deployment topology decisions. The dedicated aggressive testing phase is separate; `npm test` is not a production-readiness certification. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](docs/SECURITY.md).

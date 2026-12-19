@@ -1,4 +1,5 @@
 import express from 'express';
+import sharp from 'sharp';
 import session from 'express-session';
 import request from 'supertest';
 import { errorMiddleware } from '../../middlewares/error.middleware';
@@ -21,7 +22,7 @@ import { createUsersRouter } from '../../modules/users/users.routes';
 
 const FRONTEND_ORIGIN = 'http://localhost:5173';
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+let png: Buffer;
 
 const baseUser: UserAccount = {
   id: userId,
@@ -49,7 +50,10 @@ describe('account settings routes', () => {
   let avatarFiles: Map<string, Buffer>;
   let avatarCounter: number;
 
-  beforeAll(() => {
+  beforeAll(async () => {
+    png = await sharp({
+      create: { width: 4, height: 4, channels: 4, background: { r: 200, g: 20, b: 20, alpha: 1 } },
+    }).png().toBuffer();
     user = { ...baseUser };
     let storedPreferences = defaultPreferences();
     userRepository = {
@@ -229,7 +233,8 @@ describe('account settings routes', () => {
     expect(served.status).toBe(200);
     expect(served.headers['content-type']).toContain('image/png');
     expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
-    expect(Buffer.from(served.body).equals(png)).toBe(true);
+    expect(served.headers['cache-control']).toBe('private, no-store');
+    expect(Buffer.from(served.body).subarray(0, 8).equals(png.subarray(0, 8))).toBe(true);
 
     const removed = await client.delete('/users/me/avatar').set(headers);
     expect(removed.status).toBe(200);

@@ -35,6 +35,7 @@ const outputs: AnalysisSections = {
 class TestResponse extends EventEmitter {
   destroyed = false;
   writableEnded = false;
+  flushError: Error | undefined;
   readonly chunks: string[] = [];
 
   status(): this {
@@ -45,7 +46,9 @@ class TestResponse extends EventEmitter {
     return this;
   }
 
-  flushHeaders(): void {}
+  flushHeaders(): void {
+    if (this.flushError) throw this.flushError;
+  }
 
   write(chunk: string): boolean {
     this.chunks.push(chunk);
@@ -199,5 +202,40 @@ describe('analysis durable jobs', () => {
     expect(markCancelled).toHaveBeenCalledWith(record.id, userId);
     expect(response.chunks.join('')).not.toContain('event: complete');
     expect(response.chunks.join('')).toContain('ANALYSIS_CANCELLED');
+  });
+
+  it('unregisters controller and persists failed when SSE setup throws', async () => {
+    const markFailed = jest.fn().mockResolvedValue(true);
+    const repository: AnalysisRepository = {
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
+      markCancelled: jest.fn(),
+      markFailed,
+      complete: jest.fn(),
+      listOwned: jest.fn(),
+      findOwned: jest.fn(),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+    const pipeline = { run: jest.fn() };
+    const service = new AnalysisService(repository, pipeline, mailDeliveryStub());
+    const registerSpy = jest.spyOn(service, 'registerController');
+    const unregisterSpy = jest.spyOn(service, 'unregisterController');
+    const controller = new AnalysisController(service);
+    const response = new TestResponse();
+    response.flushError = new Error('socket closed');
+
+    await controller.create(createRequest(), response as unknown as Response, jest.fn());
+
+    expect(registerSpy).toHaveBeenCalledWith(record.id, expect.any(AbortController));
+    expect(unregisterSpy).toHaveBeenCalledWith(record.id, expect.any(AbortController));
+    expect(markFailed).toHaveBeenCalledWith(record.id, userId, 'ANALYSIS_FAILED');
+    expect(repository.markCancelled).not.toHaveBeenCalled();
+    expect(pipeline.run).not.toHaveBeenCalled();
+    expect(response.writableEnded).toBe(true);
   });
 });

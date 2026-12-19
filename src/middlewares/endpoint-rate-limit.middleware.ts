@@ -16,49 +16,56 @@ type RateLimitCategory =
   | 'analysis-read'
   | 'analysis-write'
   | 'training-item-write'
-  | 'training-plan-write';
+  | 'training-plan-write'
+  | 'training-sync-write';
 
 interface RateLimitPolicy {
   windowMs: number;
   ipLimit: number;
   identityLimit?: number;
   identityKey?: (request: Request) => string;
+  failClosed?: boolean;
 }
 
 export interface RateLimitOverride {
   windowMs?: number;
   ipLimit?: number;
   identityLimit?: number;
+  failClosed?: boolean;
 }
 
 const policies: Record<RateLimitCategory, RateLimitPolicy> = {
-  auth: { windowMs: 60_000, ipLimit: 10 },
+  auth: { windowMs: 60_000, ipLimit: 5, failClosed: true },
   login: {
     windowMs: 60_000,
-    ipLimit: 10,
+    ipLimit: 5,
     identityLimit: 5,
     identityKey: accountKey,
+    failClosed: true,
   },
   'two-factor': {
     windowMs: 15 * 60_000,
-    ipLimit: 10,
+    ipLimit: 5,
     identityLimit: 5,
     identityKey: accountKey,
+    failClosed: true,
   },
-  oauth: { windowMs: 15 * 60_000, ipLimit: 10 },
+  oauth: { windowMs: 15 * 60_000, ipLimit: 10, failClosed: true },
   verification: {
     windowMs: 15 * 60_000,
     ipLimit: 5,
     identityLimit: 5,
     identityKey: accountKey,
+    failClosed: true,
   },
   recovery: {
     windowMs: 15 * 60_000,
     ipLimit: 5,
     identityLimit: 5,
     identityKey: accountKey,
+    failClosed: true,
   },
-  csrf: { windowMs: 60_000, ipLimit: 60 },
+  csrf: { windowMs: 60_000, ipLimit: 60, failClosed: true },
   'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'profile-write': { windowMs: 60_000, ipLimit: 20, identityLimit: 20, identityKey: userKey },
   'analysis-create': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 3, identityKey: userKey },
@@ -66,6 +73,7 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
   'analysis-write': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 10, identityKey: userKey },
   'training-item-write': { windowMs: 60 * 60_000, ipLimit: 120, identityLimit: 60, identityKey: userKey },
   'training-plan-write': { windowMs: 60 * 60_000, ipLimit: 6, identityLimit: 3, identityKey: userKey },
+  'training-sync-write': { windowMs: 60 * 60_000, ipLimit: 20, identityLimit: 10, identityKey: userKey },
 };
 
 export function createEndpointRateLimiters(
@@ -86,6 +94,7 @@ export function createEndpointRateLimiters(
     'analysis-write': createCategoryLimiters('analysis-write', overrides),
     'training-item-write': createCategoryLimiters('training-item-write', overrides),
     'training-plan-write': createCategoryLimiters('training-plan-write', overrides),
+    'training-sync-write': createCategoryLimiters('training-sync-write', overrides),
   };
 }
 
@@ -94,8 +103,9 @@ function createCategoryLimiters(
   overrides: Partial<Record<RateLimitCategory, RateLimitOverride>>,
 ): RequestHandler[] {
   const policy = { ...policies[category], ...overrides[category] };
+  const storeOptions = { failClosed: policy.failClosed === true };
   const limiters = [
-    createLimiter(`${category}:ip:${policy.windowMs}`, policy.windowMs, policy.ipLimit),
+    createLimiter(`${category}:ip:${policy.windowMs}`, policy.windowMs, policy.ipLimit, undefined, storeOptions),
   ];
   if (policy.identityLimit !== undefined && policy.identityKey) {
     limiters.push(createLimiter(
@@ -103,6 +113,7 @@ function createCategoryLimiters(
       policy.windowMs,
       policy.identityLimit,
       policy.identityKey,
+      storeOptions,
     ));
   }
   return limiters;
@@ -115,11 +126,12 @@ function createLimiter(
   windowMs: number,
   limit: number,
   keyGenerator?: (request: Request) => string,
+  storeOptions: { failClosed?: boolean } = {},
 ): RequestHandler {
   return rateLimit({
     windowMs,
     limit,
-    store: createRateLimitStore(prefix, windowMs),
+    store: createRateLimitStore(prefix, windowMs, storeOptions),
     ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,

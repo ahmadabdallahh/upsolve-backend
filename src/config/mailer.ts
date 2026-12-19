@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import { env } from './env';
+import { env, isLocalSmtpHost, type Environment } from './env';
 import { logger } from '../utils/logger';
 
 export const MAIL_TIMEOUTS = {
@@ -63,15 +63,26 @@ if (resolvedFrom.overridden) {
   });
 }
 
-export const mailer = nodemailer.createTransport({
-  host: env.SMTP_HOST,
-  port: env.SMTP_PORT,
-  secure: env.SMTP_PORT === 465,
-  auth: {
-    user: env.SMTP_USER,
-    pass: env.SMTP_PASS,
-  },
-  ...MAIL_TIMEOUTS,
-});
+export function shouldRequireStartTls(host: string, port: number): boolean {
+  return port !== 465 && !isLocalSmtpHost(host);
+}
+
+export function createMailTransportOptions(
+  config: Pick<Environment, 'SMTP_HOST' | 'SMTP_PORT' | 'SMTP_USER' | 'SMTP_PASS'> = env,
+) {
+  return {
+    host: config.SMTP_HOST,
+    port: config.SMTP_PORT,
+    secure: config.SMTP_PORT === 465,
+    requireTLS: shouldRequireStartTls(config.SMTP_HOST, config.SMTP_PORT),
+    auth: {
+      user: config.SMTP_USER,
+      pass: config.SMTP_PASS,
+    },
+    ...MAIL_TIMEOUTS,
+  };
+}
+
+export const mailer = nodemailer.createTransport(createMailTransportOptions());
 
 export const mailFrom = resolvedFrom.from;

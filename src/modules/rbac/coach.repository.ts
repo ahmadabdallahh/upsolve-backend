@@ -27,12 +27,12 @@ export class PostgresCoachRepository implements CoachRepository {
          JOIN users u ON u.id = cs.student_id
          WHERE cs.coach_id = $1
            AND ${ELIGIBLE_COACH_STUDENT_WHERE}
-           AND ($2::text IS NULL OR (u.username, u.id) > ($2::text, $3::uuid))
-         ORDER BY u.username ASC, u.id ASC
+           AND ($2::timestamptz IS NULL OR (u.created_at, u.id) < ($2::timestamptz, $3::uuid))
+         ORDER BY u.created_at DESC, u.id DESC
          LIMIT $4`,
         [
           coachId,
-          cursor?.username ?? null,
+          cursor?.createdAt ?? null,
           cursor?.studentId ?? null,
           limit + 1,
         ],

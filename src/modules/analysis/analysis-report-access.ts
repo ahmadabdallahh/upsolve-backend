@@ -1,8 +1,9 @@
 import { AnalysisError } from '../../utils/application-error';
 import { formatReportCsv, formatReportMarkdown } from './analysis-export';
-import { formatReportPdf } from './analysis-pdf';
+import { formatReportPdfWithWarnings } from './analysis-pdf';
 import { analysisReportV1Schema } from './engine/schemas/analysis-report.schema';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
+import { stripAiTextCharacters } from '../ai/schemas/plain-text.schema';
 import type { AnalysisHistoryEntry, AnalysisRecord, AnalysisStatus } from './analysis.types';
 
 export interface AnalysisListOptions {
@@ -27,6 +28,7 @@ export interface AnalysisExportResult {
   contentType: string;
   filename: string;
   body: string | Buffer;
+  warnings?: string[];
 }
 
 export interface AnalysisVisualizations {
@@ -37,9 +39,26 @@ export interface AnalysisVisualizations {
 }
 
 export function parseStoredReport(content: unknown): AnalysisReportV1 {
-  const parsed = analysisReportV1Schema.safeParse(content);
+  const parsed = analysisReportV1Schema.safeParse(sanitizeStoredInterpretations(content));
   if (!parsed.success) throw new AnalysisError('STORED_REPORT_INVALID');
   return parsed.data;
+}
+
+// Legacy stored reports may contain AI text from before the plain-text contract.
+function sanitizeStoredInterpretations(content: unknown): unknown {
+  if (typeof content !== 'object' || content === null || Array.isArray(content)) return content;
+  const report = content as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(report, 'interpretations')) return content;
+  return { ...report, interpretations: sanitizeStrings(report.interpretations) };
+}
+
+function sanitizeStrings(value: unknown): unknown {
+  if (typeof value === 'string') return stripAiTextCharacters(value) || 'Unavailable.';
+  if (Array.isArray(value)) return value.map(sanitizeStrings);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, sanitizeStrings(entry)]));
+  }
+  return value;
 }
 
 export function buildAnalysisExport(
@@ -55,10 +74,12 @@ export function buildAnalysisExport(
     };
   }
   if (format === 'pdf') {
+    const pdf = formatReportPdfWithWarnings(report);
     return {
       contentType: 'application/pdf',
       filename: `analysis-${analysisId}.pdf`,
-      body: formatReportPdf(report),
+      body: pdf.body,
+      ...(pdf.warnings.length > 0 ? { warnings: pdf.warnings } : {}),
     };
   }
   return {

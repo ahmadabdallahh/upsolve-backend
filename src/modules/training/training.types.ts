@@ -1,5 +1,6 @@
 export type TrainingPlanStatus = 'active' | 'archived';
 export type TrainingItemStatus = 'pending' | 'done' | 'skipped';
+export type TrainingItemOrigin = 'missed_contest' | 'attempted_unsolved' | 'weak_tag';
 
 export interface TrainingPlanItem {
   id: string;
@@ -11,6 +12,7 @@ export interface TrainingPlanItem {
   rating: number | null;
   tags: string[];
   reason: string;
+  origin: TrainingItemOrigin;
   status: TrainingItemStatus;
   completedAt: string | null;
   skippedAt: string | null;
@@ -63,6 +65,7 @@ export interface CreateTrainingPlanItemInput {
   rating: number | null;
   tags: string[];
   reason: string;
+  origin?: TrainingItemOrigin;
 }
 
 export interface CreateTrainingPlanInput {
@@ -76,6 +79,7 @@ export interface CreateTrainingPlanInput {
 
 export interface CreateTrainingPlanOptions {
   onlyIfNewer?: boolean;
+  allowSameAnalysis?: boolean;
 }
 
 export interface TrainingSourceAnalysis {
@@ -92,7 +96,7 @@ export interface SyncedTrainingItem {
 export interface TrainingRepository {
   findActivePlan(userId: string): Promise<TrainingPlan | null>;
   createActivePlan(input: CreateTrainingPlanInput, options?: CreateTrainingPlanOptions): Promise<TrainingPlan>;
-  updateItemStatus(userId: string, itemId: string, status: 'done' | 'skipped'): Promise<TrainingPlan | null>;
+  updateItemStatus(userId: string, itemId: string, status: 'done' | 'skipped' | 'pending'): Promise<TrainingPlan | null>;
   markSynced(
     userId: string,
     planId: string,
@@ -106,8 +110,31 @@ export interface TrainingRepository {
     handle?: string,
   ): Promise<TrainingSourceAnalysis | null>;
   findSavedHandle(userId: string): Promise<string | null>;
+  archiveStalePlan?(userId: string, currentWeekStart: string): Promise<boolean>;
+  acquireGenerationLease?(userId: string, token: string, ttlMs: number): Promise<boolean>;
+  releaseGenerationLease?(userId: string, token: string): Promise<void>;
+  enqueueGenerationJob?(userId: string, analysisId: string): Promise<void>;
+  claimDueGenerationJobs?(
+    limit: number,
+    claimToken: string,
+    now: Date,
+  ): Promise<TrainingGenerationJob[]>;
+  completeGenerationJob?(userId: string, analysisId: string): Promise<void>;
+  rescheduleGenerationJob?(
+    userId: string,
+    analysisId: string,
+    attempts: number,
+    nextAttemptAt: Date,
+  ): Promise<void>;
+}
+
+export interface TrainingGenerationJob {
+  userId: string;
+  analysisId: string;
+  attempts: number;
 }
 
 export interface TrainingPlanGenerator {
   generateForAnalysis(userId: string, analysisId: string): Promise<void>;
+  drainPendingGenerations?(limit?: number): Promise<number>;
 }

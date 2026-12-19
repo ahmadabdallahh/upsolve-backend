@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { PostgresAdminAuditRepository } from '../../modules/rbac/admin-audit.repository';
+import { PostgresAdminUsersRepository } from '../../modules/rbac/admin-users.repository';
 import { PostgresAdminRepository } from '../../modules/rbac/admin.repository';
 import { PostgresRbacRepository } from '../../modules/rbac/rbac.repository';
 import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from '../../modules/rbac/rbac.constants';
@@ -435,7 +436,7 @@ describe('PostgresAdminRepository', () => {
 
   it('revokes sessions without taking the admin advisory lock', async () => {
     const revoke = createClient((call) => {
-      if (call.text === 'SELECT id FROM users WHERE id = $1') return { rows: [{ id: targetId }] };
+      if (call.text === 'SELECT id FROM users WHERE id = $1 FOR UPDATE') return { rows: [{ id: targetId }] };
       if (call.text.includes("DELETE FROM session")) return { rowCount: 2 };
       if (isIdentityQuery(call.text)) return identityRows(actorSnapshot, targetSnapshot);
       return { rows: [] };
@@ -451,6 +452,21 @@ describe('PostgresAdminRepository', () => {
       actor: actorSnapshot,
       target: targetSnapshot,
     });
+
+    const raced = createClient((call) => {
+      if (call.text === 'SELECT id FROM users WHERE id = $1 FOR UPDATE') {
+        return { rows: [{ id: targetId }] };
+      }
+      if (call.text.includes('INSERT INTO admin_audit_events')) {
+        throw Object.assign(new Error('fk'), { code: '23503' });
+      }
+      return { rows: [] };
+    });
+    await expect(adminRepository(raced.pool).revokeSessions({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context,
+    })).resolves.toEqual({ status: 'not_found' });
   });
 
   it('assigns and unassigns coach links with audit only on state change', async () => {
@@ -626,6 +642,32 @@ describe('PostgresAdminAuditRepository', () => {
       2,
     ]);
     expect(queries[0]?.text).toContain('(created_at, id) <');
+    expect(queries[0]?.text).toContain('ORDER BY created_at DESC, id DESC');
+    expect(queries[0]?.text).not.toContain('date_trunc');
+  });
+});
+
+describe('PostgresAdminUsersRepository', () => {
+  it('uses raw timestamp keyset ordering and prefix search predicates', async () => {
+    const queries: QueryCall[] = [];
+    const pool = {
+      query: jest.fn(async (text: string, values: unknown[] = []) => {
+        queries.push({ text, values });
+        return { rows: [userRow()] };
+      }),
+    } as unknown as Pool;
+    const repository = new PostgresAdminUsersRepository(pool);
+
+    await repository.listUsers({
+      query: 'cod',
+      role: 'user',
+      status: 'active',
+      limit: 10,
+      cursor: { createdAt: '2026-01-03T10:15:00.000Z', id: targetId },
+    });
+
+    expect(queries[0]?.text).toContain("lower(username) LIKE lower($1::text) || '%'");
+    expect(queries[0]?.text).toContain('(created_at, id)');
     expect(queries[0]?.text).toContain('ORDER BY created_at DESC, id DESC');
     expect(queries[0]?.text).not.toContain('date_trunc');
   });

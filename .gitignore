@@ -1,4 +1,16 @@
 node_modules/
 .env
+.env.*
+!.env.example
 dist/
+coverage/
 uploads/
+.stryker-tmp/
+*.log
+npm-debug.log*
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+reports/

@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
+import { inTransaction } from '../../database/transaction';
+import { isForeignKeyViolation, withDatabaseError } from '../../database/with-database-error';
 import { insertAdminAuditEvent } from './admin-audit.repository';
 import type {
   AdminRevokeSessionsInput,
@@ -127,25 +129,33 @@ export class PostgresAdminUserMutationsRepository {
   }
 
   revokeSessions(input: AdminRevokeSessionsInput): Promise<AdminRevokeSessionsOutcome> {
-    return runAdminTransaction(this.pool, 'admin_sessions_revoke', async (client) => {
-      const user = await client.query<{ id: string }>(
-        'SELECT id FROM users WHERE id = $1',
-        [input.targetUserId],
-      );
-      if (!user.rows[0]) return { status: 'not_found' };
-      const deleted = await client.query(
-        "DELETE FROM session WHERE sess->>'userId' = $1",
-        [input.targetUserId],
-      );
-      const revokedSessions = deleted.rowCount ?? 0;
-      await insertAudit(client, {
-        actorUserId: input.actorUserId,
-        targetUserId: input.targetUserId,
-        action: 'user_sessions_revoked',
-        metadata: { revokedSessions },
-        context: input.context,
-      });
-      return { status: 'revoked', revokedSessions };
+    return withDatabaseError('admin_sessions_revoke', async () => {
+      try {
+        return await inTransaction(this.pool, async (client) => {
+          const user = await client.query<{ id: string }>(
+            'SELECT id FROM users WHERE id = $1 FOR UPDATE',
+            [input.targetUserId],
+          );
+          if (!user.rows[0]) return { status: 'not_found' };
+          const deleted = await client.query(
+            "DELETE FROM session WHERE sess->>'userId' = $1",
+            [input.targetUserId],
+          );
+          const revokedSessions = deleted.rowCount ?? 0;
+          await insertAudit(client, {
+            actorUserId: input.actorUserId,
+            targetUserId: input.targetUserId,
+            action: 'user_sessions_revoked',
+            metadata: { revokedSessions },
+            context: input.context,
+          });
+          return { status: 'revoked', revokedSessions };
+        });
+      } catch (error) {
+        // Why: a concurrent user deletion can invalidate the audit FK after the lock check.
+        if (isForeignKeyViolation(error)) return { status: 'not_found' };
+        throw error;
+      }
     });
   }
 }

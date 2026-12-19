@@ -1,7 +1,7 @@
 import { NotFoundError } from '../../utils/application-error';
 import type { AnalysisExportFormat } from '../analysis/analysis-report-access';
 import type { AnalysisHistoryReader, CoachRepository, CoachStudentProfile } from './coach.types';
-import { decodeUsernameCursor, encodeUsernameCursor } from './rbac.cursor';
+import { decodeStudentCursor, encodeStudentCursor } from './rbac.cursor';
 
 export interface CoachListOptions {
   limit: number;
@@ -18,15 +18,16 @@ export class CoachService {
     students: CoachStudentProfile[];
     nextCursor: string | null;
   }> {
+    const cursorFilters = { coachId };
     const cursor = options.cursor
-      ? decodeUsernameCursor(options.cursor, 'The student cursor is invalid.')
+      ? decodeStudentCursor(options.cursor, 'The student cursor is invalid.', cursorFilters)
       : undefined;
     const page = await this.repository.listEligibleStudents(coachId, options.limit, cursor);
     const last = page.students.at(-1);
     return {
       students: page.students,
       nextCursor: page.hasMore && last
-        ? encodeUsernameCursor({ username: last.username, studentId: last.id })
+        ? encodeStudentCursor({ createdAt: last.createdAt, studentId: last.id }, cursorFilters)
         : null,
     };
   }

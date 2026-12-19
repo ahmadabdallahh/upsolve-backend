@@ -1,6 +1,26 @@
-import { decryptApiKey, encryptApiKey, maskKeyLast4 } from '../../modules/ai/byok-crypto';
+import { decryptApiKey, encryptApiKey, getCurrentKeyVersion, maskKeyLast4 } from '../../modules/ai/byok-crypto';
 import { AI_CATALOG, providerReportName } from '../../modules/ai/model-catalog';
-import { normalizeBaseUrl } from '../../modules/ai/ai-settings.service';
+import { normalizeBaseUrl, AiSettingsService } from '../../modules/ai/ai-settings.service';
+
+const originalByokEnv = {
+  key: process.env.BYOK_ENCRYPTION_KEY,
+  previous: process.env.BYOK_ENCRYPTION_KEY_PREVIOUS,
+  version: process.env.BYOK_ENCRYPTION_KEY_VERSION,
+  keys: process.env.BYOK_ENCRYPTION_KEYS,
+};
+
+afterEach(() => {
+  if (originalByokEnv.key === undefined) delete process.env.BYOK_ENCRYPTION_KEY;
+  else process.env.BYOK_ENCRYPTION_KEY = originalByokEnv.key;
+  for (const [name, value] of [
+    ['BYOK_ENCRYPTION_KEY_PREVIOUS', originalByokEnv.previous],
+    ['BYOK_ENCRYPTION_KEY_VERSION', originalByokEnv.version],
+    ['BYOK_ENCRYPTION_KEYS', originalByokEnv.keys],
+  ] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
 
 describe('BYOK helpers', () => {
   it('encrypts with a nonce, decrypts, and masks only the tail', () => {
@@ -10,6 +30,69 @@ describe('BYOK helpers', () => {
     expect(first.encryptedKey).not.toContain('sk-test');
     expect(decryptApiKey(first.encryptedKey)).toBe('sk-test-secret-1234');
     expect(maskKeyLast4('sk-test-secret-1234')).toBe('1234');
+  });
+
+  it('binds ciphertext AAD to user and provider', () => {
+    const encrypted = encryptApiKey('sk-bound-secret', { userId: 'user-1', provider: 'gemini' });
+    expect(decryptApiKey(encrypted.encryptedKey, {
+      keyVersion: encrypted.keyVersion,
+      userId: 'user-1',
+      provider: 'gemini',
+    })).toBe('sk-bound-secret');
+    expect(() => decryptApiKey(encrypted.encryptedKey, {
+      keyVersion: encrypted.keyVersion,
+      userId: 'user-2',
+      provider: 'gemini',
+    })).toThrow();
+    expect(() => decryptApiKey(encrypted.encryptedKey, {
+      keyVersion: encrypted.keyVersion,
+      userId: 'user-1',
+      provider: 'deepseek',
+    })).toThrow();
+  });
+
+  it('honors stored keyVersion and re-encrypts old keys after rotation', async () => {
+    process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString('base64');
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.BYOK_ENCRYPTION_KEY_VERSION;
+    delete process.env.BYOK_ENCRYPTION_KEYS;
+    const oldVersion = getCurrentKeyVersion();
+    const oldEncrypted = encryptApiKey('sk-rotating-secret', { userId: 'user-r', provider: 'gemini' });
+    expect(oldEncrypted.keyVersion).toBe(oldVersion);
+
+    process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 2).toString('base64');
+    process.env.BYOK_ENCRYPTION_KEY_PREVIOUS = Buffer.alloc(32, 1).toString('base64');
+    expect(decryptApiKey(oldEncrypted.encryptedKey, {
+      keyVersion: oldEncrypted.keyVersion,
+      userId: 'user-r',
+      provider: 'gemini',
+    })).toBe('sk-rotating-secret');
+    const newEncrypted = encryptApiKey('sk-rotating-secret', { userId: 'user-r', provider: 'gemini' });
+    expect(newEncrypted.keyVersion).toBe(oldVersion + 1);
+
+    const updates: Array<{ encryptedKey: string; keyVersion: number }> = [];
+    const repository = {
+      listCredentials: jest.fn(),
+      getPreference: jest.fn(),
+      listCredentialsForRotation: jest.fn().mockResolvedValue([{
+        userId: 'user-r',
+        provider: 'gemini',
+        encryptedKey: oldEncrypted.encryptedKey,
+        keyVersion: oldEncrypted.keyVersion,
+      }]),
+      updateCredentialEncryption: jest.fn(async (_userId, _provider, encryptedKey, keyVersion) => {
+        updates.push({ encryptedKey, keyVersion });
+      }),
+    };
+    const service = new AiSettingsService(repository as never);
+    await expect(service.reencryptStoredKeys()).resolves.toBe(1);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.keyVersion).toBe(newEncrypted.keyVersion);
+    expect(decryptApiKey(updates[0]!.encryptedKey, {
+      keyVersion: updates[0]!.keyVersion,
+      userId: 'user-r',
+      provider: 'gemini',
+    })).toBe('sk-rotating-secret');
   });
 
   it('keeps every preset model tagged with a tier and capabilities', () => {

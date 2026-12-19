@@ -75,6 +75,187 @@
             }
         },
         "schemas": {
+            "SignupRequest": {
+                "type": "object",
+                "required": [
+                    "username",
+                    "email",
+                    "password"
+                ],
+                "properties": {
+                    "username": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 32,
+                        "pattern": "^[a-z0-9_]+$",
+                        "description": "Trimmed and lowercased before storage."
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "password": {
+                        "type": "string",
+                        "minLength": 12,
+                        "maxLength": 72,
+                        "description": "12 to 72 UTF-8 bytes."
+                    }
+                }
+            },
+            "EmailVerificationConfirmRequest": {
+                "type": "object",
+                "required": [
+                    "email",
+                    "code"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "code": {
+                        "type": "string",
+                        "pattern": "^[0-9]{6}$"
+                    }
+                }
+            },
+            "EmailResendRequest": {
+                "type": "object",
+                "required": [
+                    "email"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    }
+                }
+            },
+            "LoginRequest": {
+                "type": "object",
+                "required": [
+                    "identifier",
+                    "password"
+                ],
+                "properties": {
+                    "identifier": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 254,
+                        "description": "Username or email; trimmed and lowercased."
+                    },
+                    "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "At most 72 UTF-8 bytes."
+                    }
+                }
+            },
+            "TwoFactorLoginRequest": {
+                "type": "object",
+                "required": [
+                    "email",
+                    "code",
+                    "challengeToken"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "code": {
+                        "type": "string",
+                        "pattern": "^[0-9]{6}$"
+                    },
+                    "challengeToken": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "description": "Required challenge token returned by POST /api/v1/auth/login (202) or the Google two_factor redirect."
+                    }
+                }
+            },
+            "TwoFactorResendRequest": {
+                "type": "object",
+                "required": [
+                    "email",
+                    "challengeToken"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "challengeToken": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "description": "Required challenge token from the original login 202 or Google two_factor redirect."
+                    }
+                }
+            },
+            "ForgotPasswordRequest": {
+                "type": "object",
+                "required": [
+                    "email"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    }
+                }
+            },
+            "ResetPasswordRequest": {
+                "type": "object",
+                "required": [
+                    "email",
+                    "token",
+                    "newPassword"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "token": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{43}$"
+                    },
+                    "newPassword": {
+                        "type": "string",
+                        "minLength": 12,
+                        "maxLength": 72,
+                        "description": "12 to 72 UTF-8 bytes."
+                    }
+                }
+            },
+            "ReactivateRequest": {
+                "type": "object",
+                "required": [
+                    "email",
+                    "password"
+                ],
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "At most 72 UTF-8 bytes."
+                    }
+                }
+            },
             "Error": {
                 "type": "object",
                 "properties": {
@@ -1794,6 +1975,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SignupRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "202": {
                         "description": "accepted"
@@ -1815,6 +2006,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EmailVerificationConfirmRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "description": "verified"
@@ -1836,6 +2037,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EmailResendRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "202": {
                         "description": "accepted"
@@ -1854,6 +2065,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LoginRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "description": "Logged in; sets HttpOnly cfai.sid cookie and returns publicUser with role and twoFactorEnabled.",
@@ -1933,26 +2154,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "type": "object",
-                                "required": [
-                                    "email",
-                                    "code",
-                                    "challengeToken"
-                                ],
-                                "properties": {
-                                    "email": {
-                                        "type": "string",
-                                        "format": "email"
-                                    },
-                                    "code": {
-                                        "type": "string",
-                                        "pattern": "^[0-9]{6}$"
-                                    },
-                                    "challengeToken": {
-                                        "type": "string",
-                                        "description": "Required challenge token returned by POST /api/v1/auth/login (202) or the Google two_factor redirect."
-                                    }
-                                }
+                                "$ref": "#/components/schemas/TwoFactorLoginRequest"
                             }
                         }
                     }
@@ -1995,21 +2197,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "type": "object",
-                                "required": [
-                                    "email",
-                                    "challengeToken"
-                                ],
-                                "properties": {
-                                    "email": {
-                                        "type": "string",
-                                        "format": "email"
-                                    },
-                                    "challengeToken": {
-                                        "type": "string",
-                                        "description": "Required challenge token from the original login 202 or Google two_factor redirect."
-                                    }
-                                }
+                                "$ref": "#/components/schemas/TwoFactorResendRequest"
                             }
                         }
                     }
@@ -2070,6 +2258,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ForgotPasswordRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "202": {
                         "description": "accepted"
@@ -2088,6 +2286,16 @@
                         "$ref": "#/components/parameters/csrf"
                     }
                 ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ResetPasswordRequest"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "204": {
                         "description": "reset"
@@ -2616,7 +2824,7 @@
                         }
                     }
                 },
-                "description": "Creates an owned analysis and streams SSE. Optional strict selection filters full Codeforces history before deterministic/AI processing; zero selected submissions streams meta then error event ANALYSIS_SELECTION_EMPTY and persists failed row. Normalized selection persisted and added as metadata.selection in scoped reports only. Processing uses 5-minute lease with stale recovery bounded to concurrency 4. Idempotency replays original analysis regardless of changed payload; retry preserves selection. Cancel/complete/fail races emit ANALYSIS_CANCELLED without duplicate notifications; provider fallback preserves completed sections/no duplicate section events/non-decreasing progress."
+                "description": "Creates an owned analysis and streams SSE. Optional strict selection filters full Codeforces history before deterministic/AI processing; zero selected submissions streams meta then error event ANALYSIS_SELECTION_EMPTY and persists failed row. Normalized selection persisted and added as metadata.selection in scoped reports only. Processing uses 5-minute lease with stale recovery bounded to concurrency 4. Idempotency replays original analysis regardless of changed payload; retry preserves selection. Cancel/complete/fail races emit ANALYSIS_CANCELLED without duplicate notifications; provider fallback discards primary sections and re-runs all sections on the fallback provider/model so metadata.ai matches every section; no duplicate section events and non-decreasing progress; SSE setup failure persists failed/cancelled and unregisters controller."
             },
             "get": {
                 "tags": [
@@ -2932,7 +3140,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated WinAnsi text-rendered PDF of the same Markdown report (Helvetica/Courier; accented Latin preserved via WinAnsi/CP1252; characters outside WinAnsi such as Arabic replaced with ? and X-Export-Warning: PDF_UNICODE_UNSUPPORTED header set).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -3074,20 +3282,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "type": "object",
-                                "required": [
-                                    "email",
-                                    "password"
-                                ],
-                                "properties": {
-                                    "email": {
-                                        "type": "string",
-                                        "format": "email"
-                                    },
-                                    "password": {
-                                        "type": "string"
-                                    }
-                                }
+                                "$ref": "#/components/schemas/ReactivateRequest"
                             }
                         }
                     }
@@ -4680,7 +4875,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Admin read-only export. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Admin read-only export. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated WinAnsi text-rendered PDF of the same Markdown report (Helvetica/Courier; accented Latin preserved via WinAnsi/CP1252; characters outside WinAnsi such as Arabic replaced with ? and X-Export-Warning: PDF_UNICODE_UNSUPPORTED header set).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -5239,7 +5434,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Coach read-only export for an eligible assigned student analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated text-rendered PDF of the same Markdown report (Helvetica/Courier, non-ASCII sanitized to ?).",
+                        "description": "Coach read-only export for an eligible assigned student analysis. Raw report attachment. markdown: text/markdown; charset=utf-8, filename analysis-<analysisId>.md, includes profile, activity, topics/difficulty tables, languages, topic strength, recommended problems, strengths, growth areas, AI interpretations, and Selection: metadata when scoped. csv: text/csv; charset=utf-8, filename analysis-<analysisId>.csv, rows section,label,metric,value including metadata.selection (when scoped), language, topicStrength, and recommendedProblem rows. pdf: application/pdf, filename analysis-<analysisId>.pdf, a paginated WinAnsi text-rendered PDF of the same Markdown report (Helvetica/Courier; accented Latin preserved via WinAnsi/CP1252; characters outside WinAnsi such as Arabic replaced with ? and X-Export-Warning: PDF_UNICODE_UNSUPPORTED header set).",
                         "content": {
                             "text/markdown": {
                                 "schema": {
@@ -5583,6 +5778,33 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/ai/usage": {
+            "get": {
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get per-user daily server Gemini usage and quota",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Current daily quota usage {data:{day,limit,used,remaining,resetAt,appliesTo,byokBypassesQuota,byokEndpoint}}."
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
                     }
                 }
             }

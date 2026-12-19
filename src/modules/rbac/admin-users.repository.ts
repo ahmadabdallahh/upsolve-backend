@@ -21,17 +21,17 @@ export class PostgresAdminUsersRepository {
         `SELECT ${ADMIN_USER_COLUMNS}
          FROM users
          WHERE ($1::text IS NULL
-             OR strpos(lower(username), lower($1::text)) > 0
-             OR strpos(lower(email), lower($1::text)) > 0
-             OR strpos(lower(COALESCE(codeforces_handle, '')), lower($1::text)) > 0
-             OR strpos(lower(COALESCE(display_name, '')), lower($1::text)) > 0)
+             OR lower(username) LIKE lower($1::text) || '%'
+             OR lower(email) LIKE lower($1::text) || '%'
+             OR lower(COALESCE(codeforces_handle, '')) LIKE lower($1::text) || '%'
+             OR lower(COALESCE(display_name, '')) LIKE lower($1::text) || '%')
            AND ($2::text IS NULL OR role = $2::text)
            AND ($3::text IS NULL
              OR ($3::text = 'active' AND deactivated_at IS NULL)
              OR ($3::text = 'deactivated' AND deactivated_at IS NOT NULL))
-           AND ($4::timestamptz IS NULL OR (date_trunc('milliseconds', created_at), id)
-             < (date_trunc('milliseconds', $4::timestamptz), $5::uuid))
-         ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
+           AND ($4::timestamptz IS NULL OR (created_at, id)
+             < ($4::timestamptz, $5::uuid))
+         ORDER BY created_at DESC, id DESC
          LIMIT $6`,
         [
           filter.query ?? null,

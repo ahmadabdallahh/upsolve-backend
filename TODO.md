@@ -60,7 +60,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 - [x] Milestone 1: deterministic weekly training plan selector (unsolved only, weak tags + current rating band, deterministic reasons/tie-break, 5–7 items; shared bounded problemset cache + 15-minute cached submissions; manual regenerate refetches submissions once via raw client; 120s timeout → `504 CODEFORCES_TIMEOUT`)
 - [x] Migration `016_training_plans.sql`: `training_plans` (`summary text NOT NULL`, one active plan per user partial unique index) and `training_plan_items` (unique plan + problem identity)
-- [x] Authenticated API: `GET /training/plan`, `POST /training/plan/regenerate`, `POST /training/plan/sync`, `PATCH /training/items/:itemId` (CSRF on writes, `analysis-read` for GET, `training-plan-write` 20/h user + 40/h IP for regenerate, `training-item-write` 60/h user + 120/h IP for item PATCH/sync, per-user row lock on regenerate/item PATCH); `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis
+- [x] Authenticated API: `GET /training/plan`, `POST /training/plan/regenerate`, `POST /training/plan/sync`, `PATCH /training/items/:itemId` (CSRF on writes, `analysis-read` for GET, `training-plan-write` 3/h user + 6/h IP for regenerate, `training-sync-write` 10/h user + 20/h IP for sync, `training-item-write` 60/h user + 120/h IP for item PATCH, per-user row lock on regenerate/item PATCH); `422 TRAINING_ANALYSIS_REQUIRED` when no completed analysis
 - [x] Migration `017_training_sync.sql`: idempotent `training_plans.last_synced_at timestamptz`
 - [x] Auto-create/replace active plan fire-and-forget after analysis completion (does not hold SSE open after `complete`; Vercel uses `waitUntil`; failure logged `analysis.training_plan_failed`, analysis unaffected); previous active plan archived, history retained
 - [x] Plan summary reuses report AI recommendation interpretations with deterministic fallback (no new AI call); `completionRatio` and weekly streak stats (UTC Monday buckets from `training_plan_items.completed_at`, not `plan.week_start`)
@@ -114,7 +114,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Production audit hardening (#30–#52)
 
-- [x] Training: reject/skip below-target selections (keeps existing plan), saved-handle scoping, single-flight `409`, request-disconnect/sibling abort, recency/analysis-id guarded auto inserts, done/skipped state carryover, 3/hour regenerate quota
+- [x] Training: reject/skip below-target selections (keeps existing plan), saved-handle scoping, single-flight `409`, request-disconnect/sibling abort, recency/analysis-id guarded auto inserts, done/skipped state carryover, 3/hour/user + 6/hour/IP regenerate quota
 - [x] Analysis: cross-instance cancel via DB lease/status checks, owner-fenced completion/failure/cancel/checkpoint writes, heartbeat lost-lease abort, 160-second overall deadline mapped to retryable `ANALYSIS_TIMEOUT`, persisted `section_checkpoint` resume on recovery/retry
 - [x] Contests: dedicated Codeforces gate separate from analysis/training, queue depth 16 / wait 30s caps, 10-page (50k) submission cap for handle loads
 - [x] Mail/ops: SMTP connect/greeting/socket timeouts, outbox `claim_token` fencing, 2FA challenge expiry/consumed cleanup + index, Gmail From resolution/logging, forgot-password decoy mail timing, protected `/metrics` (`METRICS_TOKEN`, hidden in production when unset)

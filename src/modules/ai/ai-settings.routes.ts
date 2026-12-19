@@ -4,7 +4,7 @@ import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.midd
 import { validateBody, validateParams } from '../../middlewares/validate.middleware';
 import { AiSettingsController } from './ai-settings.controller';
 import type { AiSettingsService } from './ai-settings.service';
-import { aiPreferenceSchema, aiProviderParamsSchema, saveAiKeySchema } from './ai-settings.validation';
+import { aiPreferenceSchema, aiProviderParamsSchema, aiReauthSchema, saveAiKeySchema } from './ai-settings.validation';
 
 export function createAiSettingsRouter(service: AiSettingsService): Router {
   const router = Router();
@@ -24,6 +24,7 @@ export function createAiSettingsRouter(service: AiSettingsService): Router {
     authenticate,
     ...endpointRateLimiters['profile-write'],
     validateParams(aiProviderParamsSchema),
+    validateBody(aiReauthSchema),
     controller.deleteKey,
   );
   router.put(

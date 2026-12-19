@@ -73,6 +73,33 @@ describe('authentication request schemas', () => {
     expect(updateProfileSchema.safeParse({ username: 'Invalid Name' }).success).toBe(false);
   });
 
+  it('rejects bidi/control text and unsafe profile links while normalizing safe URLs', () => {
+    expect(updateProfileSchema.safeParse({ displayName: 'Bad\u202Ename' }).success).toBe(false);
+    expect(updateProfileSchema.safeParse({ bio: 'line\u0007break' }).success).toBe(false);
+    expect(updateProfileSchema.safeParse({ displayName: 'Arabic نص' }).success).toBe(true);
+
+    const normalized = updateProfileSchema.parse({
+      links: { website: ' HTTP://Example.COM/profile ', github: 'https://github.com/coder' },
+    });
+    expect(normalized.links).toEqual({
+      website: 'http://example.com/profile',
+      github: 'https://github.com/coder',
+    });
+    for (const link of [
+      'https://user:pass@example.com/profile',
+      'http://localhost:3000',
+      'http://127.0.0.1/avatar',
+      'http://10.0.0.5/',
+      'http://169.254.169.254/latest',
+      'http://192.168.1.10/',
+      'http://[::1]/',
+      'http://[fe80::1]/',
+      'https://[fc00::1]/',
+    ]) {
+      expect(updateProfileSchema.safeParse({ links: { website: link } }).success).toBe(false);
+    }
+  });
+
   it('validates strict two-factor bodies', () => {
     expect(twoFactorLoginSchema.safeParse({
       email: ' Coder@Example.com ',
