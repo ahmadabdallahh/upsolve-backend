@@ -7,10 +7,10 @@ import { RBAC_ADMIN_ADVISORY_LOCK_SQL } from './rbac.constants';
 import type { UserRole } from './rbac.types';
 
 export const ADMIN_USER_COLUMNS = `id, username, email, role, is_verified, codeforces_handle, created_at,
-  display_name, bio, links, avatar_key, deactivated_at`;
+  display_name, bio, links, avatar_key, deactivated_at, deactivated_by_admin`;
 
 export const ADMIN_USER_COLUMNS_ALIASED = `u.id, u.username, u.email, u.role, u.is_verified, u.codeforces_handle,
-  u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at`;
+  u.created_at, u.display_name, u.bio, u.links, u.avatar_key, u.deactivated_at, u.deactivated_by_admin`;
 
 export interface AdminUserRow {
   id: string;
@@ -25,6 +25,7 @@ export interface AdminUserRow {
   links: unknown;
   avatar_key: string | null;
   deactivated_at: Date | string | null;
+  deactivated_by_admin: boolean;
 }
 
 export function runAdminTransaction<T>(

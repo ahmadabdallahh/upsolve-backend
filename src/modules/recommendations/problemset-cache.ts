@@ -4,6 +4,16 @@ import type { NormalizedProblem } from '../codeforces/normalizer';
 export const PROBLEMSET_CACHE_TTL_MS = 24 * 60 * 60_000;
 export const PROBLEMSET_CACHE_TIMEOUT_MS = 30_000;
 export const PROBLEMSET_CACHE_FAILURE_BACKOFF_MS = 60_000;
+export const PROBLEMSET_CACHE_MAX_PROBLEMS = 20_000;
+export const PROBLEMSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PROBLEM_BASE_BYTES = 200;
+
+export function estimateProblemBytes(problem: NormalizedProblem): number {
+  let bytes = PROBLEM_BASE_BYTES + problem.title.length
+    + problem.index.length + problem.identity.length;
+  for (const tag of problem.tags) bytes += tag.length;
+  return bytes;
+}
 
 interface CacheEntry {
   value: NormalizedProblem[];
@@ -19,6 +29,8 @@ export interface ProblemsetCacheOptions {
   ttlMs?: number;
   timeoutMs?: number;
   failureBackoffMs?: number;
+  maxProblems?: number;
+  maxBytes?: number;
   now?: () => number;
 }
 
@@ -26,6 +38,8 @@ export class ProblemsetCache {
   private readonly ttlMs: number;
   private readonly timeoutMs: number;
   private readonly failureBackoffMs: number;
+  private readonly maxProblems: number;
+  private readonly maxBytes: number;
   private readonly now: () => number;
   private entry: CacheEntry | undefined;
   private pending: Promise<NormalizedProblem[]> | undefined;
@@ -35,6 +49,8 @@ export class ProblemsetCache {
     this.ttlMs = options.ttlMs ?? PROBLEMSET_CACHE_TTL_MS;
     this.timeoutMs = options.timeoutMs ?? PROBLEMSET_CACHE_TIMEOUT_MS;
     this.failureBackoffMs = options.failureBackoffMs ?? PROBLEMSET_CACHE_FAILURE_BACKOFF_MS;
+    this.maxProblems = options.maxProblems ?? PROBLEMSET_CACHE_MAX_PROBLEMS;
+    this.maxBytes = options.maxBytes ?? PROBLEMSET_CACHE_MAX_BYTES;
     this.now = options.now ?? Date.now;
   }
 
@@ -91,10 +107,12 @@ export class ProblemsetCache {
 
     return Promise.race([loaded, timeout])
       .then((problems) => {
-        // Cache takes ownership of the loader result; every caller gets its own copy.
-        this.entry = { value: problems, expiresAt: this.now() + this.ttlMs };
+        // Cache takes ownership of the loader result, caps it to the configured
+        // bounds, freezes it, and returns mutable copies to each caller.
+        const bounded = freezeProblems(boundProblems(problems, this.maxProblems, this.maxBytes));
+        this.entry = { value: bounded, expiresAt: this.now() + this.ttlMs };
         this.failure = undefined;
-        return problems;
+        return bounded;
       })
       .catch((error: unknown) => {
         const failure = controller.signal.aborted ? timeoutError() : error;
@@ -127,6 +145,31 @@ function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> 
       (error: unknown) => finish(() => reject(error)),
     );
   });
+}
+
+function boundProblems(
+  problems: NormalizedProblem[],
+  maxProblems: number,
+  maxBytes: number,
+): NormalizedProblem[] {
+  const bounded: NormalizedProblem[] = [];
+  let bytes = 0;
+  for (const problem of problems) {
+    if (bounded.length >= maxProblems) break;
+    const size = estimateProblemBytes(problem);
+    if (bytes + size > maxBytes) break;
+    bounded.push(problem);
+    bytes += size;
+  }
+  return bounded;
+}
+
+function freezeProblems(problems: NormalizedProblem[]): NormalizedProblem[] {
+  for (const problem of problems) {
+    Object.freeze(problem.tags);
+    Object.freeze(problem);
+  }
+  return Object.freeze(problems) as unknown as NormalizedProblem[];
 }
 
 function copyProblems(problems: NormalizedProblem[]): NormalizedProblem[] {

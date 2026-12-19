@@ -29,7 +29,7 @@ describe('analysis history routes', () => {
 
   beforeAll(async () => {
     repository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete: jest.fn(),

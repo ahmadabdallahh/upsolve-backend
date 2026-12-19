@@ -1,0 +1,115 @@
+import { AIProviderError } from '../../utils/application-error';
+import type { AnalysisInterpreter, AnalysisSections } from '../../modules/ai/ai.types';
+import type { AnalysisSectionName } from '../../modules/ai/section-schemas';
+import { AnalysisSectionRunner } from '../../modules/analysis/analysis.section-runner';
+import type { DeterministicAnalysis } from '../../modules/analysis/engine/analysis.types';
+import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
+
+const deterministic: DeterministicAnalysis = new DeterministicAnalysisEngine().analyze({
+  profile: {
+    handle: 'tourist',
+    rank: null,
+    maxRank: null,
+    rating: null,
+    maxRating: null,
+    contribution: null,
+    friendOfCount: null,
+    registrationTimeSeconds: null,
+  },
+  submissions: [],
+  ratingChanges: [],
+});
+
+const sections: AnalysisSections = {
+  performance: { summary: 'Performance ready.', observations: [] },
+  topics: { summary: 'Topics ready.', insights: [] },
+  difficulty: { summary: 'Difficulty ready.', insights: [] },
+  consistency: { summary: 'Consistency ready.', observations: [] },
+  recommendations: { items: [] },
+};
+
+function interpreter(
+  model: string,
+  failAt: AnalysisSectionName | undefined,
+  calls: AnalysisSectionName[],
+): AnalysisInterpreter {
+  return {
+    async generateSection(section) {
+      calls.push(section);
+      if (section === failAt) throw new AIProviderError('AI_PROVIDER_UNAVAILABLE', 502, true);
+      return {
+        content: sections[section],
+        provider: 'google-genai',
+        model,
+        promptVersion: '1.1.0',
+      };
+    },
+  };
+}
+
+describe('AnalysisSectionRunner provider fallback', () => {
+  it('preserves completed primary sections and only retries the failed and remaining sections', async () => {
+    const primaryCalls: AnalysisSectionName[] = [];
+    const fallbackCalls: AnalysisSectionName[] = [];
+    const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
+    const events = { progress: jest.fn(), section: jest.fn() };
+
+    const result = await runner.run(
+      deterministic,
+      new AbortController().signal,
+      events,
+      jest.fn(),
+      {
+        primary: interpreter('primary-model', 'difficulty', primaryCalls),
+        fallback: interpreter('fallback-model', undefined, fallbackCalls),
+      },
+    );
+
+    expect(primaryCalls).toEqual(['performance', 'topics', 'difficulty']);
+    expect(fallbackCalls).toEqual(['difficulty', 'consistency', 'recommendations']);
+    expect(events.section.mock.calls.map(([section]) => section)).toEqual([
+      'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
+    ]);
+    expect(result.model).toBe('fallback-model');
+    expect(result.interpretations.performance).toEqual(sections.performance);
+  });
+
+  it('never decreases progress and avoids duplicate section boundaries across fallback', async () => {
+    const primaryCalls: AnalysisSectionName[] = [];
+    const fallbackCalls: AnalysisSectionName[] = [];
+    const progress: number[] = [];
+    const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
+    const events = {
+      progress: jest.fn((event: { progress: number; stage?: string; section?: string }) => {
+        progress.push(event.progress);
+      }),
+      section: jest.fn(),
+    };
+
+    await runner.run(
+      deterministic,
+      new AbortController().signal,
+      events,
+      jest.fn(),
+      {
+        primary: interpreter('primary-model', 'topics', primaryCalls),
+        fallback: interpreter('fallback-model', undefined, fallbackCalls),
+      },
+    );
+
+    expect(progress).toEqual([30, 35, 40, 45, 50, 55, 60, 65, 70, 75]);
+    expect(events.progress.mock.calls.map(([event]) => `${event.stage}:${event.section ?? ''}`)).toEqual([
+      'ai_section_started:performance',
+      'ai_section_completed:performance',
+      'ai_section_started:topics',
+      'ai_section_completed:topics',
+      'ai_section_started:difficulty',
+      'ai_section_completed:difficulty',
+      'ai_section_started:consistency',
+      'ai_section_completed:consistency',
+      'ai_section_started:recommendations',
+      'ai_section_completed:recommendations',
+    ]);
+    expect(events.section).toHaveBeenCalledTimes(5);
+  });
+});

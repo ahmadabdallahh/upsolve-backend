@@ -27,6 +27,15 @@ export interface SectionRunResult {
   promptVersion: '1.1.0';
 }
 
+interface SectionRunState {
+  outputs: Partial<Record<AnalysisSectionName, unknown>>;
+  completed: Set<AnalysisSectionName>;
+  started: Set<AnalysisSectionName>;
+  maxProgress: number;
+  model?: string;
+  provider?: AiReportProvider;
+}
+
 export class AnalysisSectionRunner {
   constructor(private readonly interpreter: AnalysisInterpreter) {}
 
@@ -38,13 +47,20 @@ export class AnalysisSectionRunner {
     interpreters?: AiInterpreterRun,
   ): Promise<SectionRunResult> {
     const primary = interpreters?.primary ?? this.interpreter;
+    const state: SectionRunState = {
+      outputs: {},
+      completed: new Set(),
+      started: new Set(),
+      maxProgress: 0,
+    };
+    const progressEvents = clampProgress(events, state);
     try {
-      return await this.runWith(primary, deterministic, signal, events, onSection);
+      return await this.runWith(primary, deterministic, signal, progressEvents, onSection, state);
     } catch (error) {
       const fallback = interpreters?.fallback;
       if (!fallback || signal.aborted || !(error instanceof AIProviderError)) throw error;
       onSection(undefined);
-      return this.runWith(fallback, deterministic, signal, events, onSection);
+      return this.runWith(fallback, deterministic, signal, progressEvents, onSection, state);
     }
   }
 
@@ -54,27 +70,34 @@ export class AnalysisSectionRunner {
     signal: AbortSignal,
     events: Pick<AnalysisEvents, 'progress' | 'section'>,
     onSection: (section: AnalysisSectionName | undefined) => void,
+    state: SectionRunState,
   ): Promise<SectionRunResult> {
     const inputs = createSectionInputs(deterministic);
-    const outputs: Partial<Record<AnalysisSectionName, unknown>> = {};
-    let model: string | undefined;
-    let provider: AiReportProvider | undefined;
+    let attemptModel: string | undefined;
+    let attemptProvider: AiReportProvider | undefined;
 
     for (const { section, started, completed } of SECTION_ORDER) {
+      if (state.completed.has(section)) continue;
       onSection(section);
-      events.progress({
-        stage: 'ai_section_started',
-        progress: started,
-        message: 'Generating an AI interpretation',
-        section,
-      });
+      if (!state.started.has(section)) {
+        state.started.add(section);
+        events.progress({
+          stage: 'ai_section_started',
+          progress: started,
+          message: 'Generating an AI interpretation',
+          section,
+        });
+      }
       const generated = await interpreter.generateSection(section, inputs[section], signal);
-      if (model && (model !== generated.model || provider !== generated.provider)) {
+      if (attemptModel && (attemptModel !== generated.model || attemptProvider !== generated.provider)) {
         throw new AIProviderError('AI_MODEL_VERSION_CHANGED', 502, false);
       }
-      model = generated.model;
-      provider = generated.provider;
-      outputs[section] = generated.content;
+      attemptModel = generated.model;
+      attemptProvider = generated.provider;
+      state.outputs[section] = generated.content;
+      state.completed.add(section);
+      state.model = generated.model;
+      state.provider = generated.provider;
       events.progress({
         stage: 'ai_section_completed',
         progress: completed,
@@ -85,18 +108,31 @@ export class AnalysisSectionRunner {
       onSection(undefined);
     }
 
-    if (!model || !provider) throw new AnalysisError('AI_OUTPUT_MISSING');
+    if (!state.model || !state.provider) throw new AnalysisError('AI_OUTPUT_MISSING');
     return {
       interpretations: {
-        performance: outputSchemas.performance.parse(outputs.performance),
-        topics: outputSchemas.topics.parse(outputs.topics),
-        difficulty: outputSchemas.difficulty.parse(outputs.difficulty),
-        consistency: outputSchemas.consistency.parse(outputs.consistency),
-        recommendations: outputSchemas.recommendations.parse(outputs.recommendations),
+        performance: outputSchemas.performance.parse(state.outputs.performance),
+        topics: outputSchemas.topics.parse(state.outputs.topics),
+        difficulty: outputSchemas.difficulty.parse(state.outputs.difficulty),
+        consistency: outputSchemas.consistency.parse(state.outputs.consistency),
+        recommendations: outputSchemas.recommendations.parse(state.outputs.recommendations),
       },
-      provider,
-      model,
+      provider: state.provider,
+      model: state.model,
       promptVersion: '1.1.0',
     };
   }
+}
+
+function clampProgress(
+  events: Pick<AnalysisEvents, 'progress' | 'section'>,
+  state: SectionRunState,
+): Pick<AnalysisEvents, 'progress' | 'section'> {
+  return {
+    ...events,
+    progress: (event) => {
+      state.maxProgress = Math.max(state.maxProgress, event.progress);
+      events.progress({ ...event, progress: state.maxProgress });
+    },
+  };
 }

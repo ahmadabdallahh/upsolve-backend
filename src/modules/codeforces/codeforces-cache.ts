@@ -9,13 +9,31 @@ import type {
 export const ANALYSIS_CACHE_TTL_MS = 15 * 60_000;
 export const ANALYSIS_CACHE_MAX_ENTRIES = 100;
 // Bounds cached submission entries across all handles to keep memory finite.
-export const ANALYSIS_CACHE_MAX_SUBMISSIONS = 500_000;
+export const ANALYSIS_CACHE_MAX_SUBMISSIONS = 250_000;
+// Estimated-byte budget for normalized submissions (~250k average submissions).
+export const ANALYSIS_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 export const ANALYSIS_CACHE_MAX_PENDING_LOADS = 4;
+
+const SUBMISSION_BASE_BYTES = 200;
+
+export function estimateSubmissionBytes(submissions: NormalizedSubmission[]): number {
+  let bytes = 0;
+  for (const submission of submissions) {
+    bytes += SUBMISSION_BASE_BYTES;
+    bytes += (submission.problemIdentity?.length ?? 0)
+      + (submission.problemIndex?.length ?? 0)
+      + (submission.language?.length ?? 0)
+      + (submission.participantType?.length ?? 0);
+    for (const tag of submission.tags) bytes += tag.length;
+  }
+  return bytes;
+}
 
 export interface CodeforcesCacheOptions {
   ttlMs?: number;
   maxEntries?: number;
   maxSubmissions?: number;
+  maxBytes?: number;
   maxPendingLoads?: number;
   timeoutMs?: number;
   now?: () => number;
@@ -36,12 +54,24 @@ export class CachedCodeforcesClient implements CodeforcesClient {
     const timeoutMs = options.timeoutMs;
     const now = options.now ?? Date.now;
     const common = { ttlMs, maxEntries, maxPendingLoads, timeoutMs, now };
-    this.profileCache = new BoundedTtlCache<NormalizedProfile>(common);
-    this.ratingCache = new BoundedTtlCache<NormalizedRatingChange[]>(common);
+    this.profileCache = new BoundedTtlCache<NormalizedProfile>({
+      ...common,
+      maxTotalWeight: maxEntries,
+      weight: () => 1,
+    });
+    this.ratingCache = new BoundedTtlCache<NormalizedRatingChange[]>({
+      ...common,
+      maxTotalWeight: maxEntries,
+      weight: () => 1,
+    });
+    const maxBytes = options.maxBytes
+      ?? (options.maxSubmissions !== undefined
+        ? options.maxSubmissions * SUBMISSION_BASE_BYTES
+        : ANALYSIS_CACHE_MAX_BYTES);
     this.statusCache = new BoundedTtlCache<NormalizedSubmission[]>({
       ...common,
-      maxTotalWeight: options.maxSubmissions ?? ANALYSIS_CACHE_MAX_SUBMISSIONS,
-      weight: (value) => value.length,
+      maxTotalWeight: maxBytes,
+      weight: estimateSubmissionBytes,
     });
   }
 

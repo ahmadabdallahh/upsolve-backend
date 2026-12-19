@@ -38,6 +38,7 @@ interface TtlCacheOptions<T> {
   now: () => number;
   maxTotalWeight?: number;
   weight?: (value: T) => number;
+  purgeExpiredOnLookup?: boolean;
 }
 
 export class ContestCache {
@@ -57,6 +58,7 @@ export class ContestCache {
       now,
       maxTotalWeight: maxSubmissions,
       weight: (value) => value.submissions.length,
+      purgeExpiredOnLookup: true,
     });
     this.metadata = new TtlCache<ContestMetadataMap>({
       ttlMs,
@@ -92,6 +94,7 @@ class TtlCache<T> {
   }
 
   getOrLoad(key: string, loader: () => Promise<T>): Promise<T> {
+    if (this.options.purgeExpiredOnLookup) this.purgeExpired();
     const cached = this.getFresh(key);
     if (cached !== undefined) return Promise.resolve(cached);
 
@@ -122,10 +125,20 @@ class TtlCache<T> {
     return this.entries.get(key)?.value;
   }
 
+  private purgeExpired(): void {
+    const now = this.options.now();
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt <= now) this.deleteEntry(key);
+    }
+  }
+
   private getFresh(key: string): T | undefined {
     const entry = this.entries.get(key);
     if (!entry) return undefined;
-    if (entry.expiresAt <= this.options.now()) return undefined;
+    if (entry.expiresAt <= this.options.now()) {
+      if (this.options.purgeExpiredOnLookup) this.deleteEntry(key);
+      return undefined;
+    }
     return entry.value;
   }
 
@@ -140,6 +153,8 @@ class TtlCache<T> {
       if (oldestKey === undefined) break;
       this.deleteEntry(oldestKey);
     }
+    // Oversized single entries are still cached after evicting all others; the
+    // next insert evicts them, keeping memory bounded by one oversized entry.
     this.entries.set(key, {
       value,
       expiresAt: this.options.now() + this.options.ttlMs,

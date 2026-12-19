@@ -13,6 +13,7 @@ import {
   runWithTraceContext,
 } from '../../utils/tracing';
 import { CodeforcesApiRequester } from '../../modules/codeforces/codeforces.request';
+import { GeminiJsonGeneratorAdapter } from '../../modules/ai/gemini-json-generator';
 
 const VALID_TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
 const VALID_SPAN_ID = '00f067aa0ba902b7';
@@ -107,6 +108,26 @@ describe('W3C tracing', () => {
     }));
     expect(aiFetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       headers: expect.objectContaining({ traceparent: expected }),
+    }));
+  });
+
+  it('propagates traceparent into Gemini generateContent httpOptions', async () => {
+    const context = { traceId: VALID_TRACE_ID, spanId: VALID_SPAN_ID, traceFlags: '01' };
+    const expected = `00-${VALID_TRACE_ID}-${VALID_SPAN_ID}-01`;
+    const generateContent = jest.fn().mockResolvedValue({ text: '{}', modelVersion: 'm' });
+    const adapter = new GeminiJsonGeneratorAdapter(
+      { models: { generateContent } } as unknown as Pick<import('@google/genai').GoogleGenAI, 'models'>,
+      'm',
+    );
+
+    await runWithTraceContext(context, async () => {
+      await adapter.generateJson('prompt', {} as never, new AbortController().signal);
+    });
+
+    expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({
+      config: expect.objectContaining({
+        httpOptions: { headers: { traceparent: expected } },
+      }),
     }));
   });
 

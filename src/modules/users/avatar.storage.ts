@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
+import type { Pool } from 'pg';
 
 export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
@@ -74,6 +75,32 @@ export class LocalAvatarStorage implements AvatarStorage {
     } catch (error) {
       if (!isEnoent(error)) throw error;
     }
+  }
+}
+
+export class PostgresAvatarStorage implements AvatarStorage {
+  constructor(private readonly pool: Pool) {}
+
+  async save(buffer: Buffer, extension: AvatarExtension): Promise<string> {
+    const key = `${randomUUID()}.${extension}`;
+    await this.pool.query(
+      `INSERT INTO avatar_files (key, bytes, content_type)
+       VALUES ($1, $2, $3)`,
+      [key, buffer, avatarContentType(key)],
+    );
+    return key;
+  }
+
+  async read(key: string): Promise<Buffer | null> {
+    const result = await this.pool.query<{ bytes: Buffer }>(
+      'SELECT bytes FROM avatar_files WHERE key = $1',
+      [basename(key)],
+    );
+    return result.rows[0]?.bytes ?? null;
+  }
+
+  async remove(key: string): Promise<void> {
+    await this.pool.query('DELETE FROM avatar_files WHERE key = $1', [basename(key)]);
   }
 }
 

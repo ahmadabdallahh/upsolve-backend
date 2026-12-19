@@ -167,6 +167,20 @@ describe('admin RBAC routes', () => {
     expect(conflict.body).toMatchObject({ error: { code: 'LAST_ADMIN_REQUIRED' } });
   });
 
+  it('truncates admin audit User-Agent to 512 characters', async () => {
+    const client = request.agent(app);
+    await client.get('/authenticate-test-session');
+    const longAgent = 'a'.repeat(700);
+    await client
+      .post(`/api/v1/admin/users/${targetId}/deactivate`)
+      .set('User-Agent', longAgent);
+    expect(repository.deactivateUser).toHaveBeenLastCalledWith({
+      actorUserId: adminId,
+      targetUserId: targetId,
+      context: { ip: expect.any(String), userAgent: 'a'.repeat(512) },
+    });
+  });
+
   it('handles account lifecycle, session revocation, and coach link routes', async () => {
     const client = request.agent(app);
     await client.get('/authenticate-test-session');

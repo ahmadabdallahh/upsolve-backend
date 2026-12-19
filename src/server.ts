@@ -1,4 +1,5 @@
 import type { Server } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createApp } from './app';
 import { env } from './config/env';
@@ -21,7 +22,7 @@ import { PostgresAuthAuditRepository } from './modules/audit/audit.repository';
 import { PostgresPreferencesRepository } from './modules/users/preferences.repository';
 import { PreferencesService } from './modules/users/preferences.service';
 import { AvatarService } from './modules/users/avatar.service';
-import { LocalAvatarStorage } from './modules/users/avatar.storage';
+import { PostgresAvatarStorage } from './modules/users/avatar.storage';
 import { createAvatarRouter } from './modules/users/avatar.routes';
 import { PostgresSessionRepository } from './modules/users/sessions.repository';
 import { SessionsService } from './modules/users/sessions.service';
@@ -36,6 +37,10 @@ import { PostgresAnalysisRepository } from './modules/analysis/analysis.reposito
 import { AnalysisService } from './modules/analysis/analysis.service';
 import { AnalysisPipeline } from './modules/analysis/analysis.pipeline';
 import { AnalysisSectionRunner } from './modules/analysis/analysis.section-runner';
+import {
+  ANALYSIS_RECOVERY_CONCURRENCY,
+  runBounded,
+} from './modules/analysis/analysis.recovery';
 import { AnalysisHistoryService } from './modules/analysis/analysis-history.service';
 import { AnalysisShareService } from './modules/analysis/analysis-share.service';
 import { PostgresAnalysisShareRepository } from './modules/analysis/analysis-share.repository';
@@ -63,7 +68,7 @@ import { AiSettingsService } from './modules/ai/ai-settings.service';
 import { PostgresAiSettingsRepository } from './modules/ai/ai-settings.repository';
 import { createAiSettingsRouter } from './modules/ai/ai-settings.routes';
 import { OutboxMailService, processMailOutbox } from './modules/mail/outbox-mail.service';
-import { runCleanup } from './modules/ops/cleanup';
+import { cleanupIfDue } from './modules/ops/cleanup';
 import { logger } from './utils/logger';
 import { registerServerLifecycle } from './server-lifecycle';
 import { runPendingMigrations } from './database/auto-migrate';
@@ -91,7 +96,7 @@ const googleOAuthService = new GoogleOAuthService(
 );
 const userRepository = new PostgresUserRepository(pool);
 const usersService = new UsersService(userRepository);
-const avatarStorage = new LocalAvatarStorage(env.UPLOAD_DIR);
+const avatarStorage = new PostgresAvatarStorage(pool);
 const avatarService = new AvatarService(userRepository, avatarStorage);
 const preferencesService = new PreferencesService(new PostgresPreferencesRepository(pool), userRepository);
 const sessionsService = new SessionsService(new PostgresSessionRepository(pool));
@@ -115,7 +120,8 @@ const accountService = new AccountService(
   },
   auditService,
 );
-const analysisRepository = new PostgresAnalysisRepository(pool);
+const runtimeId = randomUUID();
+const analysisRepository = new PostgresAnalysisRepository(pool, runtimeId);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
 const aiSettingsService = new AiSettingsService(new PostgresAiSettingsRepository(pool));
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget);
@@ -217,36 +223,62 @@ function registerBackgroundJobs(): void {
   }, 60_000);
   outbox.unref();
   const cleanup = setInterval(() => {
-    void runCleanup(pool).then((counts) => {
-      const total = counts.verifications + counts.sessions + counts.analyses + counts.geminiUsage;
+    void cleanupIfDue(pool).then((counts) => {
+      if (!counts) return;
+      const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
       if (total > 0) logger.info('ops.cleanup_completed', { count: total });
     }).catch((error: unknown) => {
       logger.error('ops.cleanup_failed', {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       });
     });
-  }, 24 * 60 * 60_000);
+  }, 60 * 60_000);
   cleanup.unref();
+  void cleanupIfDue(pool).then((counts) => {
+    if (!counts) return;
+    const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    if (total > 0) logger.info('ops.cleanup_completed', { count: total });
+  }).catch((error: unknown) => {
+    logger.error('ops.cleanup_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  });
+}
+
+/**
+ * Claims expired analyses for this process and resumes them with bounded concurrency.
+ * Call after pending migrations (for example from Vercel `waitUntil`). Never throws.
+ */
+export async function recoverStaleAnalyses(): Promise<void> {
+  try {
+    const stale = await analysisRepository.recoverStale(runtimeId);
+    if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
+    await runBounded(stale, ANALYSIS_RECOVERY_CONCURRENCY, async (record) => {
+      try {
+        await analysisService.resume(record);
+      } catch (error) {
+        logger.error('analysis.resume_failed', {
+          analysisId: record.id,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        });
+      }
+    });
+  } catch (error) {
+    logger.error('analysis.stale_recovery_failed', {
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  }
 }
 
 async function startServer(): Promise<void> {
   await pool.query('SELECT 1');
   await runPendingMigrations(pool);
   await roleBootstrapService.ensureInitialAdmin();
-  const stale = await analysisRepository.recoverStale();
-  if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
   const server = await listen();
-  for (const record of stale) {
-    void analysisService.resume(record).catch((error: unknown) => {
-      logger.error('analysis.resume_failed', {
-        analysisId: record.id,
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-    });
-  }
   registerBackgroundJobs();
   logger.info('server.started', { port: env.PORT });
   registerServerLifecycle(server);
+  await recoverStaleAnalyses();
 }
 
 if (process.env.VERCEL !== '1') {

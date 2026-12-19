@@ -55,4 +55,44 @@ describe('BoundedTtlCache', () => {
     expect(internals.entries.has('old')).toBe(false);
     expect(internals.totalWeight).toBe(0);
   });
+
+  it('purges all expired entries on lookup', async () => {
+    let now = 1_000;
+    const subject = cache<string>({ ttlMs: 100, maxEntries: 10, now: () => now });
+
+    await subject.getOrLoad('one', async () => '1');
+    await subject.getOrLoad('two', async () => '2');
+    now += 100;
+    await subject.getOrLoad('three', async () => '3');
+
+    const internals = subject as unknown as {
+      entries: Map<string, unknown>;
+      totalWeight: number;
+    };
+    expect([...internals.entries.keys()]).toEqual(['three']);
+    expect(internals.totalWeight).toBe(1);
+  });
+
+  it('caches one oversized entry after evicting everything else, then evicts it on the next insert', async () => {
+    const subject = cache<string>({
+      maxEntries: 10,
+      maxTotalWeight: 5,
+      weight: (value) => value.length,
+    });
+
+    await subject.getOrLoad('small', async () => 'a');
+    await subject.getOrLoad('large', async () => 'x'.repeat(10));
+
+    const internals = subject as unknown as {
+      entries: Map<string, unknown>;
+      totalWeight: number;
+    };
+    expect([...internals.entries.keys()]).toEqual(['large']);
+    expect(internals.totalWeight).toBe(10);
+    await expect(subject.getOrLoad('large', async () => 'never')).resolves.toBe('x'.repeat(10));
+
+    await subject.getOrLoad('next', async () => 'b');
+    expect([...internals.entries.keys()]).toEqual(['next']);
+    expect(internals.totalWeight).toBe(1);
+  });
 });

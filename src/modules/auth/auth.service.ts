@@ -16,12 +16,14 @@ import { AuthTwoFactorService } from './auth.two-factor';
 
 const DEFAULT_VERIFICATION_LIFETIME_MS = 15 * 60_000;
 const DEFAULT_RESET_LIFETIME_MS = 30 * 60_000;
+const DEFAULT_UNKNOWN_ACCOUNT_DELAY_MS = 5;
 const UNKNOWN_USER_ID = '00000000-0000-0000-0000-000000000000';
 
 export class AuthService {
   private readonly now: () => Date;
   private readonly verificationLifetimeMs: number;
   private readonly resetLifetimeMs: number;
+  private readonly unknownAccountDelayMs: number;
   private readonly twoFactor: AuthTwoFactorService;
 
   constructor(
@@ -34,6 +36,7 @@ export class AuthService {
     this.now = config.now ?? (() => new Date());
     this.verificationLifetimeMs = config.verificationLifetimeMs ?? DEFAULT_VERIFICATION_LIFETIME_MS;
     this.resetLifetimeMs = config.resetLifetimeMs ?? DEFAULT_RESET_LIFETIME_MS;
+    this.unknownAccountDelayMs = config.unknownAccountDelayMs ?? DEFAULT_UNKNOWN_ACCOUNT_DELAY_MS;
     this.twoFactor = new AuthTwoFactorService(
       repository,
       mailer,
@@ -58,7 +61,7 @@ export class AuthService {
     });
     if (account) {
       await this.audit?.record(account.id, 'signup', context);
-      this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
+      await this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
     }
   }
 
@@ -72,7 +75,11 @@ export class AuthService {
 
   async resendVerification(email: string): Promise<void> {
     const account = await this.repository.findByEmail(email);
-    if (!account || account.isVerified) return;
+    if (!account) {
+      await this.delayUnknownAccount();
+      return;
+    }
+    if (account.isVerified) return;
     const code = generateVerificationCode();
     const issued = await this.repository.issueVerification({
       email,
@@ -81,7 +88,9 @@ export class AuthService {
       codeHash: this.protectedToken('email_verification', account.id, code),
       expiresAt: this.expiresAt(this.verificationLifetimeMs),
     });
-    if (issued) this.deliver(() => this.mailer.sendVerification(email, code), 'email_verification');
+    if (issued) {
+      await this.deliver(() => this.mailer.sendVerification(email, code), 'email_verification');
+    }
   }
 
   async login(input: LoginRequest, context?: AuditContext): Promise<LoginOutcome> {
@@ -121,7 +130,7 @@ export class AuthService {
     return this.twoFactor.verifyLogin(input, context);
   }
 
-  resendTwoFactorCode(input: { email: string; challengeToken?: string }): Promise<void> {
+  resendTwoFactorCode(input: { email: string; challengeToken: string }): Promise<void> {
     return this.twoFactor.resend(input);
   }
 
@@ -144,14 +153,26 @@ export class AuthService {
     if (!account.deactivatedAt) {
       throw new ConflictError('ACCOUNT_NOT_DEACTIVATED', 'This account is already active.');
     }
-    if (!await this.repository.reactivateAccount(account.id)) throw new NotFoundError();
+    if (!await this.repository.reactivateAccount(account.id) || account.deactivatedByAdmin) {
+      if (account.deactivatedByAdmin) {
+        throw new HttpError(
+          403,
+          'ACCOUNT_DEACTIVATED',
+          'This account was deactivated by an admin and must be reactivated by an admin.',
+        );
+      }
+      throw new NotFoundError();
+    }
     await this.audit?.record(account.id, 'account_reactivated', context);
     return publicUser({ ...account, deactivatedAt: null });
   }
 
   async forgotPassword(email: string): Promise<void> {
     const account = await this.repository.findByEmail(email);
-    if (!account) return;
+    if (!account) {
+      await this.delayUnknownAccount();
+      return;
+    }
     const token = generateResetToken();
     const issued = await this.repository.issueVerification({
       email,
@@ -160,7 +181,9 @@ export class AuthService {
       codeHash: this.protectedToken('password_reset', account.id, token),
       expiresAt: this.expiresAt(this.resetLifetimeMs),
     });
-    if (issued) this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
+    if (issued) {
+      await this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
+    }
   }
 
   async resetPassword(input: ResetPasswordRequest, context?: AuditContext): Promise<void> {
@@ -188,11 +211,20 @@ export class AuthService {
     return new Date(this.now().getTime() + lifetimeMs);
   }
 
-  private deliver(send: () => Promise<void>, purpose: string): void {
-    void Promise.resolve().then(send).catch((error: unknown) => {
+  private async deliver(send: () => Promise<void>, purpose: string): Promise<void> {
+    try {
+      await send();
+    } catch (error: unknown) {
       logger.error(`auth.${purpose}_email_delivery_failed`, {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       });
+    }
+  }
+
+  private async delayUnknownAccount(): Promise<void> {
+    if (this.unknownAccountDelayMs <= 0) return;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, this.unknownAccountDelayMs);
     });
   }
 }

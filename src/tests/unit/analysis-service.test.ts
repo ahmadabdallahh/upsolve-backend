@@ -44,7 +44,7 @@ const sections: AnalysisSections = {
 describe('AnalysisService', () => {
   it('rejects create when the repository finds no verified user', async () => {
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue(null),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'unverified' }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete: jest.fn(),
@@ -66,7 +66,7 @@ describe('AnalysisService', () => {
 
   it('returns the created analysis record', async () => {
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete: jest.fn(),
@@ -89,7 +89,7 @@ describe('AnalysisService', () => {
 
   it('replays an idempotent request and rejects key reuse for a different handle', async () => {
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: false }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: false }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete: jest.fn(),
@@ -288,5 +288,131 @@ describe('AnalysisService', () => {
       retryable: false,
       stage: 'analysis_failed',
     });
+  });
+
+
+  it('maps unverified and state-conflict create/retry outcomes', async () => {
+    const repo: AnalysisRepository = {
+      createAndStart: jest.fn()
+        .mockResolvedValueOnce({ outcome: 'unverified' })
+        .mockResolvedValueOnce({ outcome: 'state_conflict' }),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn(),
+      complete: jest.fn(),
+      listOwned: jest.fn(),
+      findOwned: jest.fn().mockResolvedValue({ ...record, status: 'failed' }),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn().mockResolvedValue({ outcome: 'unverified' }),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+    const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
+
+    await expect(service.create(userId, 'tourist'))
+      .rejects.toMatchObject({ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' });
+    await expect(service.create(userId, 'tourist'))
+      .rejects.toMatchObject({ status: 409, code: 'ANALYSIS_STATE_CONFLICT' });
+    await expect(service.retry(userId, record.id))
+      .rejects.toMatchObject({ status: 403, code: 'EMAIL_VERIFICATION_REQUIRED' });
+  });
+
+  it('treats lost completion persistence as cancellation without complete notification', async () => {
+    const repository: AnalysisRepository = {
+      createAndStart: jest.fn(),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn(),
+      complete: jest.fn().mockResolvedValue(null),
+      listOwned: jest.fn(),
+      findOwned: jest.fn().mockResolvedValue(record),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+    const mailer = mailDeliveryStub();
+    const service = new AnalysisService(repository, { run: jest.fn().mockResolvedValue({}) }, mailer);
+    const events = { progress: jest.fn(), section: jest.fn(), complete: jest.fn(), error: jest.fn() };
+
+    await service.process(record, userId, new AbortController().signal, events, 'request-id');
+
+    expect(events.complete).not.toHaveBeenCalled();
+    expect(events.error).toHaveBeenCalledWith({
+      code: 'ANALYSIS_CANCELLED',
+      message: 'Analysis was cancelled.',
+      retryable: false,
+      stage: 'analysis_failed',
+    });
+    expect(mailer.sendAnalysisCompleted).not.toHaveBeenCalled();
+  });
+
+  it('treats a lost failure transition as cancellation instead of a failure error', async () => {
+    const repository: AnalysisRepository = {
+      createAndStart: jest.fn(),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn().mockResolvedValue(false),
+      complete: jest.fn(),
+      listOwned: jest.fn(),
+      findOwned: jest.fn().mockResolvedValue(record),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn(),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+    const service = new AnalysisService(
+      repository,
+      { run: jest.fn().mockRejectedValue(new Error('pipeline boom')) },
+      mailDeliveryStub(),
+    );
+    const events = { progress: jest.fn(), section: jest.fn(), complete: jest.fn(), error: jest.fn() };
+
+    await service.process(record, userId, new AbortController().signal, events, 'request-id');
+
+    expect(repository.markFailed).toHaveBeenCalledWith(record.id, userId, 'ANALYSIS_FAILED');
+    expect(events.error).toHaveBeenCalledWith({
+      code: 'ANALYSIS_CANCELLED',
+      message: 'Analysis was cancelled.',
+      retryable: false,
+      stage: 'analysis_failed',
+    });
+    expect(events.complete).not.toHaveBeenCalled();
+  });
+
+  it('stops before pipeline work when cancelled before controller registration', async () => {
+    const repository: AnalysisRepository = {
+      createAndStart: jest.fn(),
+      markCancelled: jest.fn(),
+      markFailed: jest.fn(),
+      complete: jest.fn(),
+      listOwned: jest.fn(),
+      findOwned: jest.fn()
+        .mockResolvedValueOnce({ ...record, status: 'processing' })
+        .mockResolvedValueOnce({ ...record, status: 'cancelled' }),
+      deleteOwned: jest.fn(),
+      bulkDeleteOwned: jest.fn(),
+      createRetry: jest.fn(),
+      cancelActive: jest.fn().mockResolvedValue('cancelled'),
+      findOwnerEmail: jest.fn(),
+      findSavedHandle: jest.fn(),
+      recoverStale: jest.fn(),
+    };
+    const pipeline = { run: jest.fn() };
+    const service = new AnalysisService(repository, pipeline, mailDeliveryStub());
+    const events = { progress: jest.fn(), section: jest.fn(), complete: jest.fn(), error: jest.fn() };
+
+    await service.cancel(userId, record.id);
+    await service.process(record, userId, new AbortController().signal, events, 'request-id');
+
+    expect(pipeline.run).not.toHaveBeenCalled();
+    expect(events.complete).not.toHaveBeenCalled();
+    expect(events.error).toHaveBeenCalledWith(expect.objectContaining({ code: 'ANALYSIS_CANCELLED' }));
   });
 });

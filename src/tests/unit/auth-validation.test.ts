@@ -85,7 +85,9 @@ describe('authentication request schemas', () => {
       email: 'coder@example.com', code: '012345', challengeToken: 'signed.challenge', extra: true,
     }).success).toBe(false);
     expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', challengeToken: 'signed.challenge' }).success).toBe(true);
-    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', extra: true }).success).toBe(false);
+    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com' }).success).toBe(false);
+    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', challengeToken: '' }).success).toBe(false);
+    expect(twoFactorResendSchema.safeParse({ email: 'coder@example.com', challengeToken: 'signed.challenge', extra: true }).success).toBe(false);
     expect(twoFactorReauthSchema.parse({ password: 'current password' })).toEqual({ password: 'current password' });
     expect(twoFactorReauthSchema.safeParse({ extra: true }).success).toBe(false);
     expect(twoFactorConfirmSchema.safeParse({ code: '012345' }).success).toBe(true);

@@ -7,7 +7,12 @@ import type { MailDelivery } from '../mail/mail.types';
 import type { AnalysisEvents } from './analysis.events';
 import { NOOP_ANALYSIS_EVENTS } from './analysis.events';
 import type { AnalysisPipelinePort } from './analysis.pipeline';
-import type { CreateAnalysisResult, AnalysisRecord, AnalysisRepository } from './analysis.types';
+import type {
+  CreateAnalysisOutcome,
+  CreateAnalysisResult,
+  AnalysisRecord,
+  AnalysisRepository,
+} from './analysis.types';
 import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import { replayAnalysis } from './analysis.replay';
@@ -35,12 +40,10 @@ export class AnalysisService {
     selection?: AnalysisSelection,
   ): Promise<CreateAnalysisResult> {
     const handle = await this.resolveHandle(userId, codeforcesUsername);
-    const result = selection === undefined
+    const outcome = selection === undefined
       ? await this.repository.createAndStart(userId, handle, idempotencyKey)
       : await this.repository.createAndStart(userId, handle, idempotencyKey, selection);
-    if (!result) {
-      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
-    }
+    const result = this.unwrapOutcome(outcome);
     if (result.record.codeforcesUsername !== handle) {
       throw new ConflictError('IDEMPOTENCY_CONFLICT', 'That Idempotency-Key was used for a different request.');
     }
@@ -53,8 +56,8 @@ export class AnalysisService {
     if (original.status !== 'failed' && original.status !== 'cancelled') {
       throw new ConflictError('ANALYSIS_NOT_RETRYABLE', 'Only failed or cancelled analyses can be retried.');
     }
-    const result = await this.repository.createRetry(userId, original, idempotencyKey);
-    if (!result) throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
+    const outcome = await this.repository.createRetry(userId, original, idempotencyKey);
+    const result = this.unwrapOutcome(outcome);
     if (result.record.codeforcesUsername !== original.codeforcesUsername) {
       throw new ConflictError('IDEMPOTENCY_CONFLICT', 'That Idempotency-Key was used for a different request.');
     }
@@ -107,6 +110,13 @@ export class AnalysisService {
   ): Promise<void> {
     let activeSection: AnalysisSectionName | undefined;
     try {
+      if (signal.aborted) throw signal.reason;
+      const latest = await this.repository.findOwned(record.id, userId);
+      if (latest?.status === 'cancelled') {
+        this.emitCancelled(record, userId, events);
+        return;
+      }
+      if (signal.aborted) throw signal.reason;
       const interpreters = this.aiResolver
         ? await this.aiResolver.resolve(userId, selection)
         : undefined;
@@ -120,6 +130,19 @@ export class AnalysisService {
     }
   }
 
+  private unwrapOutcome(outcome: CreateAnalysisOutcome | null): CreateAnalysisResult {
+    if (!outcome) {
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
+    }
+    if (outcome.outcome === 'unverified') {
+      throw new HttpError(403, 'EMAIL_VERIFICATION_REQUIRED', 'Verify your email before creating an analysis.');
+    }
+    if (outcome.outcome === 'state_conflict') {
+      throw new ConflictError('ANALYSIS_STATE_CONFLICT', 'Analysis state changed before it could start.');
+    }
+    return { record: outcome.record, created: outcome.created };
+  }
+
   private async persistCompletion(
     record: AnalysisRecord,
     userId: string,
@@ -129,6 +152,10 @@ export class AnalysisService {
   ): Promise<void> {
     events.progress({ stage: 'persisting', progress: 97, message: 'Saving the completed report' });
     const completedAt = await this.repository.complete(record.id, userId, report, signal);
+    if (completedAt === null) {
+      this.emitCancelled(record, userId, events);
+      return;
+    }
     events.complete({ analysisId: record.id, completedAt, reportUrl: `/api/v1/analyses/${record.id}` });
     this.notifier.completed(record.id, userId);
   }
@@ -144,18 +171,14 @@ export class AnalysisService {
   ): Promise<void> {
     if (signal.aborted) {
       await this.persistCancellation(record, userId, requestId);
-      events.error({
-        code: 'ANALYSIS_CANCELLED',
-        message: 'Analysis was cancelled.',
-        retryable: false,
-        stage: 'analysis_failed',
-      });
-      this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
+      this.emitCancelled(record, userId, events);
       return;
     }
     const failure = toAnalysisFailure(error, activeSection);
+    let persisted = true;
     try {
-      await this.repository.markFailed(record.id, userId, failure.code);
+      const updated = await this.repository.markFailed(record.id, userId, failure.code);
+      if (updated === false) persisted = false;
     } catch (persistenceError) {
       logger.error('analysis.failure_persistence_failed', {
         analysisId: record.id,
@@ -164,8 +187,22 @@ export class AnalysisService {
       });
       throw new FailurePersistenceError();
     }
+    if (!persisted) {
+      this.emitCancelled(record, userId, events);
+      return;
+    }
     events.error(failure);
     this.notifier.failed(record.id, userId, failure.code);
+  }
+
+  private emitCancelled(record: AnalysisRecord, userId: string, events: AnalysisEvents): void {
+    events.error({
+      code: 'ANALYSIS_CANCELLED',
+      message: 'Analysis was cancelled.',
+      retryable: false,
+      stage: 'analysis_failed',
+    });
+    this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
   }
 
   private async resolveHandle(userId: string, codeforcesUsername?: string): Promise<string> {

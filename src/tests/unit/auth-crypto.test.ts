@@ -27,13 +27,14 @@ describe('authentication token generation', () => {
       .not.toBe(verification);
   });
 
-  it('binds two-factor challenges to account, expiry, and signature', () => {
+  it('binds two-factor challenges to account, expiry, jti, and signature', () => {
     const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+    const jti = 'd1d2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d';
     const expiresAt = new Date(Date.now() + 60_000);
-    const token = createTwoFactorChallenge(SECRET, userId, 'coder@example.com', expiresAt);
+    const token = createTwoFactorChallenge(SECRET, userId, 'coder@example.com', expiresAt, jti);
 
     expect(verifyTwoFactorChallenge(SECRET, token, new Date()))
-      .toEqual({ userId, email: 'coder@example.com' });
+      .toEqual({ userId, email: 'coder@example.com', jti });
     expect(verifyTwoFactorChallenge(SECRET, `${token}x`, new Date())).toBeNull();
     expect(verifyTwoFactorChallenge(SECRET, token, new Date(expiresAt.getTime() + 1))).toBeNull();
     expect(verifyTwoFactorChallenge('other-secret-long-enough-1234567890', token, new Date())).toBeNull();

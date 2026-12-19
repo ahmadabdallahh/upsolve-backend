@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../utils/application-error';
 import {
   createProtectedToken,
@@ -18,7 +19,7 @@ export class AuthTwoFactorService {
     private readonly hmacSecret: string,
     private readonly expiresAt: () => Date,
     private readonly now: () => Date,
-    private readonly deliver: (send: () => Promise<void>, purpose: string) => void,
+    private readonly deliver: (send: () => Promise<void>, purpose: string) => Promise<void>,
     private readonly audit?: AuthAuditRecorder,
   ) {}
 
@@ -35,14 +36,27 @@ export class AuthTwoFactorService {
       codeHash: createProtectedToken(this.hmacSecret, purpose, userId, code),
       expiresAt: this.expiresAt(),
     });
-    if (issued) this.deliver(() => this.mailer.sendTwoFactorCode(email, code), purpose);
+    if (issued) await this.deliver(() => this.mailer.sendTwoFactorCode(email, code), purpose);
   }
 
   async issueLoginChallenge(account: { id: string; email: string }): Promise<{ challengeToken: string }> {
-    await this.issueCode(account.id, account.email, 'two_factor');
+    const jti = randomUUID();
     const expiresAt = new Date(this.now().getTime() + TWO_FACTOR_CHALLENGE_LIFETIME_MS);
+    await this.repository.createTwoFactorChallenge({
+      jti,
+      userId: account.id,
+      email: account.email,
+      expiresAt,
+    });
+    await this.issueCode(account.id, account.email, 'two_factor');
     return {
-      challengeToken: createTwoFactorChallenge(this.hmacSecret, account.id, account.email, expiresAt),
+      challengeToken: createTwoFactorChallenge(
+        this.hmacSecret,
+        account.id,
+        account.email,
+        expiresAt,
+        jti,
+      ),
     };
   }
 
@@ -70,20 +84,37 @@ export class AuthTwoFactorService {
     if (!verified) {
       throw new HttpError(422, 'INVALID_VERIFICATION_CODE', 'The verification code is invalid or expired.');
     }
+    const consumed = await this.repository.consumeTwoFactorChallenge({
+      jti: challenge.jti,
+      userId: challenge.userId,
+      email: challenge.email,
+    });
+    if (!consumed) throw invalidChallenge();
     await this.audit?.record(account.id, 'login', context);
     return publicUser(account);
   }
 
-  async resend(input: { email: string; challengeToken?: string }): Promise<void> {
+  async resend(input: { email: string; challengeToken: string }): Promise<void> {
     const challenge = this.assertChallenge(input.challengeToken);
     if (challenge.email !== input.email) throw invalidChallenge();
     const account = await this.repository.findByEmail(input.email);
     if (!account || account.id !== challenge.userId) throw invalidChallenge();
+    if (!await this.repository.hasActiveTwoFactorChallenge({
+      jti: challenge.jti,
+      userId: challenge.userId,
+      email: challenge.email,
+    })) {
+      throw invalidChallenge();
+    }
     if (!account.twoFactorEnabled || !account.isVerified || account.deactivatedAt) return;
     await this.issueCode(account.id, input.email, 'two_factor');
   }
 
-  private assertChallenge(token: string | undefined): { userId: string; email: string } {
+  private assertChallenge(token: string | undefined): {
+    userId: string;
+    email: string;
+    jti: string;
+  } {
     const challenge = verifyTwoFactorChallenge(this.hmacSecret, token, this.now());
     if (!challenge) throw invalidChallenge();
     return challenge;

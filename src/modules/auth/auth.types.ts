@@ -29,6 +29,7 @@ export interface UserAccount {
 
 export interface AuthAccount extends UserAccount {
   passwordHash: string | null;
+  deactivatedByAdmin?: boolean;
 }
 
 export interface CreateLocalAccountInput {
@@ -67,6 +68,19 @@ export interface ResetPasswordCommand {
   passwordHash: string;
 }
 
+export interface TwoFactorChallengeInput {
+  jti: string;
+  userId: string;
+  email: string;
+  expiresAt: Date;
+}
+
+export interface TwoFactorChallengeRef {
+  jti: string;
+  userId: string;
+  email: string;
+}
+
 export interface AuthRepository {
   createLocalAccount(input: CreateLocalAccountInput): Promise<UserAccount | null>;
   findByIdentifier(identifier: string): Promise<AuthAccount | null>;
@@ -78,6 +92,9 @@ export interface AuthRepository {
   } | null>;
   issueVerification(input: IssueVerificationInput): Promise<boolean>;
   verifyTwoFactor(input: VerifyCodeInput): Promise<boolean>;
+  createTwoFactorChallenge(input: TwoFactorChallengeInput): Promise<void>;
+  consumeTwoFactorChallenge(input: TwoFactorChallengeRef): Promise<boolean>;
+  hasActiveTwoFactorChallenge(input: TwoFactorChallengeRef): Promise<boolean>;
   confirmEmail(input: ConfirmEmailInput): Promise<boolean>;
   resetPassword(input: ResetPasswordCommand): Promise<boolean>;
   reactivateAccount(userId: string): Promise<boolean>;
@@ -93,6 +110,7 @@ export interface AuthServiceConfig {
   bcryptRounds: number;
   verificationLifetimeMs?: number;
   resetLifetimeMs?: number;
+  unknownAccountDelayMs?: number;
   now?: () => Date;
 }
 

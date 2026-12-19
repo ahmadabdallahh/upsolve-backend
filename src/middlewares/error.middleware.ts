@@ -2,20 +2,65 @@ import type { ErrorRequestHandler } from 'express';
 import { HttpError } from '../utils/http-error';
 import { logger } from '../utils/logger';
 
-function getParserError(error: unknown): HttpError | undefined {
-  if (typeof error !== 'object' || error === null || !('type' in error)) {
-    return undefined;
-  }
+interface ParserErrorShape {
+  type?: unknown;
+  status?: unknown;
+  statusCode?: unknown;
+  expose?: unknown;
+}
 
-  if (error.type === 'entity.parse.failed') {
+function asParserError(error: unknown): ParserErrorShape | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  return error as ParserErrorShape;
+}
+
+function parserStatus(shape: ParserErrorShape): number | undefined {
+  const candidate = typeof shape.status === 'number'
+    ? shape.status
+    : typeof shape.statusCode === 'number'
+      ? shape.statusCode
+      : undefined;
+  return candidate !== undefined && candidate >= 400 && candidate < 500 ? candidate : undefined;
+}
+
+function getParserError(error: unknown): HttpError | undefined {
+  const shape = asParserError(error);
+  if (!shape) return undefined;
+  const type = typeof shape.type === 'string' ? shape.type : undefined;
+
+  if (type === 'entity.parse.failed') {
     return new HttpError(400, 'BAD_REQUEST', 'Request body must contain valid JSON.');
   }
-
-  if (error.type === 'entity.too.large') {
+  if (type === 'entity.too.large') {
     return new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
   }
+  if (type === 'charset.unsupported') {
+    return new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Request charset is not supported.');
+  }
+  if (type === 'encoding.unsupported') {
+    return new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Request encoding is not supported.');
+  }
 
-  return undefined;
+  const status = parserStatus(shape);
+  const isBodyParserError = type?.startsWith('entity.') === true
+    || type?.startsWith('request.') === true
+    || type?.startsWith('stream.') === true
+    || shape.expose === true;
+  if (status === undefined || !isBodyParserError) return undefined;
+
+  if (status === 413) {
+    return new HttpError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
+  }
+  if (status === 415) {
+    return new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Request media type is not supported.');
+  }
+  if (status === 400) {
+    return new HttpError(400, 'BAD_REQUEST', 'Request body could not be parsed.');
+  }
+  if (status === 403) {
+    return new HttpError(403, 'FORBIDDEN', 'Request could not be verified.');
+  }
+  return new HttpError(status, 'BAD_REQUEST', 'Request failed.');
 }
 
 export const errorMiddleware: ErrorRequestHandler = (error, req, res, next) => {

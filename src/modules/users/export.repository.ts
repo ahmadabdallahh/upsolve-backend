@@ -6,9 +6,12 @@ import type { AnalysisRecordRow } from '../analysis/analysis.mapper';
 
 export interface UserExportRepository {
   listAnalyses(userId: string): Promise<AnalysisRecord[]>;
+  listAnalysisSummaries?(userId: string): Promise<AnalysisRecord[]>;
 }
 
 export const EXPORT_ANALYSIS_COLUMNS = `id, user_id, codeforces_username, selection, status, full_content,
+  error_code, started_at, completed_at, created_at`;
+const EXPORT_SUMMARY_COLUMNS = `id, user_id, codeforces_username, selection, status, NULL::jsonb AS full_content,
   error_code, started_at, completed_at, created_at`;
 
 export class PostgresUserExportRepository implements UserExportRepository {
@@ -18,6 +21,19 @@ export class PostgresUserExportRepository implements UserExportRepository {
     return withDatabaseError('user_export_analyses', async () => {
       const result = await this.pool.query<AnalysisRecordRow>(
         `SELECT ${EXPORT_ANALYSIS_COLUMNS}
+         FROM analyses
+         WHERE user_id = $1
+         ORDER BY created_at DESC, id DESC`,
+        [userId],
+      );
+      return result.rows.map(toAnalysisRecord);
+    });
+  }
+
+  listAnalysisSummaries(userId: string): Promise<AnalysisRecord[]> {
+    return withDatabaseError('user_export_analysis_summaries', async () => {
+      const result = await this.pool.query<AnalysisRecordRow>(
+        `SELECT ${EXPORT_SUMMARY_COLUMNS}
          FROM analyses
          WHERE user_id = $1
          ORDER BY created_at DESC, id DESC`,

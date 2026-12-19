@@ -70,9 +70,11 @@ export class OpenAiCompatibleJsonGenerator implements GeminiJsonGenerator {
     }
 
     if (response.status >= 300 && response.status < 400) {
+      await cancelResponseBody(response);
       throw new AIProviderError('AI_CONFIGURATION_ERROR', 502, false);
     }
     if (!response.ok) {
+      await cancelResponseBody(response);
       if (response.status === 429) throw new AIProviderError('AI_RATE_LIMITED', 429, false);
       if ([400, 401, 403, 404].includes(response.status)) {
         throw new AIProviderError('AI_CONFIGURATION_ERROR', 502, false);
@@ -96,5 +98,13 @@ export class OpenAiCompatibleJsonGenerator implements GeminiJsonGenerator {
       text: json.choices?.[0]?.message?.content ?? undefined,
       model,
     };
+  }
+}
+
+async function cancelResponseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Body cancellation is best-effort cleanup.
   }
 }

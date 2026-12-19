@@ -157,6 +157,40 @@ describe('SharedRateLimitStore', () => {
     expect(logWarning).toHaveBeenCalledWith('rate_limit.redis_unavailable');
   });
 
+  it('falls back to memory store when Redis fails after a successful command', async () => {
+    const redis = new FakeRedis();
+    const { store, logWarning } = createStore(redis);
+
+    expect((await store.increment('client-a')).totalHits).toBe(1);
+    expect(redis.evalCalls).toBe(1);
+
+    redis.fail = true;
+    expect((await store.increment('client-a')).totalHits).toBe(1);
+    expect((await store.increment('client-a')).totalHits).toBe(2);
+    expect(logWarning).toHaveBeenCalledTimes(1);
+    expect(logWarning).toHaveBeenCalledWith('rate_limit.redis_unavailable');
+  });
+
+  it('falls back immediately when a Redis command hangs after connecting', async () => {
+    const logWarning = jest.fn();
+    const hangingRedis = {
+      eval: jest.fn(() => new Promise(() => undefined)),
+    };
+    const store = new SharedRateLimitStore('test:ip', {
+      windowMs: 1_000,
+      getRedis: async () => hangingRedis,
+      logWarning,
+      commandTimeoutMs: 10,
+    });
+    store.init?.({ windowMs: 1_000 } as Options);
+
+    expect((await store.increment('client-a')).totalHits).toBe(1);
+    expect((await store.increment('client-a')).totalHits).toBe(2);
+    expect(hangingRedis.eval).toHaveBeenCalledTimes(2);
+    expect(logWarning).toHaveBeenCalledTimes(1);
+    expect(logWarning).toHaveBeenCalledWith('rate_limit.redis_unavailable');
+  });
+
   it('repairs a missing ttl atomically', async () => {
     const redis = new FakeRedis();
     redis.data.set('test:ip:client-a', { hits: 4, expiresAt: 0 });

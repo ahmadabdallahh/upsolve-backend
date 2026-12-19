@@ -35,6 +35,23 @@ interface AppDependencies {
   initialAdminMiddleware?: RequestHandler;
 }
 
+export const CORS_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+export const CORS_ALLOWED_HEADERS = [
+  'Accept',
+  'Content-Type',
+  'Idempotency-Key',
+  'X-CSRF-Token',
+  'X-Request-Id',
+  'traceparent',
+];
+export const CORS_EXPOSED_HEADERS = [
+  'X-Request-Id',
+  'X-Trace-Id',
+  'traceparent',
+  'Retry-After',
+  'Content-Disposition',
+];
+
 export function createApp(dependencies: AppDependencies): express.Express {
   const app = express();
   app.locals.sessionCookie = dependencies.sessionCookie ?? DEFAULT_SESSION_COOKIE;
@@ -47,9 +64,9 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(cors({
     origin: dependencies.frontendUrl,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Accept', 'Content-Type', 'Idempotency-Key', 'X-CSRF-Token'],
-    exposedHeaders: ['X-Request-Id', 'X-Trace-Id', 'traceparent', 'Retry-After', 'Content-Disposition'],
+    methods: CORS_METHODS,
+    allowedHeaders: CORS_ALLOWED_HEADERS,
+    exposedHeaders: CORS_EXPOSED_HEADERS,
   }));
   app.use(globalRateLimit);
   app.get('/healthz', (_request, response) => {

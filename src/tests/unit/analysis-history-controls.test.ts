@@ -160,9 +160,9 @@ describe('AnalysisService selection flow', () => {
       fullContent: null,
     };
     const repo = repository({
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       findOwned: jest.fn().mockResolvedValue({ ...record, status: 'failed' }),
-      createRetry: jest.fn().mockResolvedValue({ record: retried, created: true }),
+      createRetry: jest.fn().mockResolvedValue({ outcome: 'created', record: retried, created: true }),
     });
     const service = new AnalysisService(repo, { run: jest.fn() }, mailDeliveryStub());
 

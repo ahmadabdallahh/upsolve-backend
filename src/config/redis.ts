@@ -14,6 +14,7 @@ interface SharedRedisClient {
 }
 
 export const REDIS_CONNECT_TIMEOUT_MS = 2_000;
+export const REDIS_COMMAND_TIMEOUT_MS = 500;
 export const REDIS_FAILURE_BACKOFF_MS = 30_000;
 
 let clientPromise: Promise<RateLimitRedis | undefined> | undefined;
@@ -35,6 +36,20 @@ function destroyClient(target: SharedRedisClient): void {
   }
 }
 
+export function markSharedRedisFailure(): void {
+  failureUntil = Date.now() + REDIS_FAILURE_BACKOFF_MS;
+  reportUnavailable();
+  const current = client;
+  client = undefined;
+  clientPromise = undefined;
+  if (current) destroyClient(current);
+}
+
+function failIfCurrent(target: SharedRedisClient): void {
+  if (client !== target) return;
+  markSharedRedisFailure();
+}
+
 /**
  * Lazily connected shared Redis client, or undefined when REDIS_URL is unset.
  * Reads process.env lazily so tests importing middleware without full env do
@@ -48,6 +63,10 @@ export async function getSharedRedis(): Promise<RateLimitRedis | undefined> {
     const redis = createClient({
       url,
       disableOfflineQueue: true,
+      commandOptions: {
+        timeout: REDIS_COMMAND_TIMEOUT_MS,
+        rejectInFlight: true,
+      },
       socket: {
         connectTimeout: REDIS_CONNECT_TIMEOUT_MS,
         reconnectStrategy: false,
@@ -55,15 +74,8 @@ export async function getSharedRedis(): Promise<RateLimitRedis | undefined> {
     });
     client = redis;
     // Prevent unhandled 'error' events; details are logged once without secrets.
-    redis.on('error', () => {
-      failureUntil = Date.now() + REDIS_FAILURE_BACKOFF_MS;
-      reportUnavailable();
-      if (client === redis) {
-        client = undefined;
-        clientPromise = undefined;
-        destroyClient(redis);
-      }
-    });
+    redis.on('error', () => failIfCurrent(redis));
+    redis.on('end', () => failIfCurrent(redis));
 
     let timeout: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
@@ -76,11 +88,9 @@ export async function getSharedRedis(): Promise<RateLimitRedis | undefined> {
     clientPromise = Promise.race([redis.connect(), timeoutPromise])
       .then(() => redis as unknown as RateLimitRedis)
       .catch(() => {
-        destroyClient(redis);
-        if (client === redis) client = undefined;
-        clientPromise = undefined;
-        failureUntil = Date.now() + REDIS_FAILURE_BACKOFF_MS;
-        reportUnavailable();
+        if (client === redis) {
+          markSharedRedisFailure();
+        }
         return undefined;
       })
       .finally(() => {

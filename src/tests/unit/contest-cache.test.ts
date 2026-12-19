@@ -127,4 +127,28 @@ describe('ContestCache', () => {
     await cache.loadMetadata(loader);
     expect(loader).toHaveBeenCalledTimes(2);
   });
+
+  it('purges expired handle entries on lookup while retaining stale metadata', async () => {
+    let now = 0;
+    const cache = new ContestCache({ ttlMs: 100, now: () => now });
+    const loader = jest.fn((handle: string) => Promise.resolve(handleData(handle, 1)));
+    const metadata = new Map([[
+      1900,
+      { contestId: 1900, startTimeSeconds: 1_700_000_000, durationSeconds: 7200 },
+    ]]);
+
+    await cache.loadHandle('one', () => loader('one'));
+    await cache.loadHandle('two', () => loader('two'));
+    await cache.loadMetadata(() => Promise.resolve(metadata));
+    now = 100;
+
+    const internals = cache as unknown as {
+      handles: { entries: Map<string, unknown>; totalWeight: number };
+    };
+    await cache.loadHandle('three', () => loader('three'));
+
+    expect([...internals.handles.entries.keys()]).toEqual(['three']);
+    expect(internals.handles.totalWeight).toBe(1);
+    expect(cache.getStaleMetadata()).toBe(metadata);
+  });
 });

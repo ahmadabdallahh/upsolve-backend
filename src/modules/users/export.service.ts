@@ -1,4 +1,5 @@
 import { NotFoundError } from '../../utils/application-error';
+import { csvCell } from '../../utils/csv';
 import type { AnalysisRecord } from '../analysis/analysis.types';
 import type { UserAccount } from '../auth/auth.types';
 import type { PreferencesService } from './preferences.service';
@@ -31,8 +32,15 @@ export class ExportService {
   }
 
   async csv(userId: string): Promise<{ data: string; filename: string }> {
-    const exported = await this.build(userId);
-    return { data: toCsv(exported), filename: `upsolve-export-${dateStamp(this.now())}.csv` };
+    const profile = await this.users.findById(userId);
+    if (!profile) throw new NotFoundError();
+    const analyses = this.analyses.listAnalysisSummaries
+      ? await this.analyses.listAnalysisSummaries(userId)
+      : await this.analyses.listAnalyses(userId);
+    return {
+      data: toCsv(profile, analyses),
+      filename: `upsolve-export-${dateStamp(this.now())}.csv`,
+    };
   }
 
   private async build(userId: string): Promise<UserExportData> {
@@ -63,30 +71,30 @@ const CSV_COLUMNS = [
   'created_at',
 ];
 
-function toCsv(exported: UserExportData): string {
+function toCsv(profile: UserAccount, analyses: AnalysisRecord[]): string {
   const lines = [CSV_COLUMNS.join(',')];
   lines.push([
     'profile',
-    exported.profile.username,
-    exported.profile.email,
-    exported.profile.role,
-    exported.profile.displayName ?? '',
-    exported.profile.bio ?? '',
-    exported.profile.codeforcesHandle ?? '',
+    profile.username,
+    profile.email,
+    profile.role,
+    profile.displayName ?? '',
+    profile.bio ?? '',
+    profile.codeforcesHandle ?? '',
     '',
     '',
     '',
     '',
     '',
     '',
-    exported.profile.createdAt,
+    profile.createdAt,
   ].map(csvCell).join(','));
-  for (const analysis of exported.analyses) {
+  for (const analysis of analyses) {
     lines.push([
       'analysis',
-      exported.profile.username,
-      exported.profile.email,
-      exported.profile.role,
+      profile.username,
+      profile.email,
+      profile.role,
       '',
       '',
       '',
@@ -100,12 +108,6 @@ function toCsv(exported: UserExportData): string {
     ].map(csvCell).join(','));
   }
   return `${lines.join('\r\n')}\r\n`;
-}
-
-function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  if (/[",\r\n]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
-  return safe;
 }
 
 function dateStamp(value: Date): string {

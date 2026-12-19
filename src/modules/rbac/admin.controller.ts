@@ -3,6 +3,7 @@ import { getUserId } from '../../utils/request-user';
 import { adminAnalysisParamsSchema, adminAnalysesQuerySchema, adminAuditEventsQuerySchema, adminCoachIdParamsSchema, adminCoachStudentParamsSchema, adminCoachStudentsQuerySchema, adminExportQuerySchema, adminRoleUpdateSchema, adminUserIdParamsSchema, adminUsersQuerySchema } from './rbac.validation';
 import type { AdminService } from './admin.service';
 import type { RequestAuditContext } from './rbac.types';
+import { requestAuditContext } from '../../utils/request-context';
 
 export class AdminController {
   constructor(private readonly service: AdminService) {}
@@ -138,8 +139,5 @@ export class AdminController {
 }
 
 function auditContext(request: Request): RequestAuditContext {
-  return {
-    ip: request.ip ?? null,
-    userAgent: request.get('user-agent') ?? null,
-  };
+  return requestAuditContext(request);
 }

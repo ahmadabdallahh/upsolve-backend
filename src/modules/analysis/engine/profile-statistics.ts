@@ -1,5 +1,6 @@
 import type { NormalizedRatingChange, NormalizedSubmission } from '../../codeforces/normalizer';
 import type { LanguageStatistic } from './analysis.types';
+import { compareCodePoints } from './compare';
 import { ratio } from './numeric';
 
 export function calculateLanguages(submissions: NormalizedSubmission[]): LanguageStatistic[] {
@@ -24,7 +25,7 @@ export function calculateLanguages(submissions: NormalizedSubmission[]): Languag
     byLanguage.set(submission.language, stats);
   }
 
-  return [...byLanguage.entries()].sort(([left], [right]) => left.localeCompare(right))
+  return [...byLanguage.entries()].sort(([left], [right]) => compareCodePoints(left, right))
     .map(([language, stats]) => ({
       language,
       submissionCount: stats.submissionCount,

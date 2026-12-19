@@ -30,7 +30,10 @@ describe('Google OAuth routes', () => {
     findUserByEmail: jest.Mock;
     findUserById: jest.Mock;
   };
-  let authRepository: AuthRepository & { issueVerification: jest.Mock };
+  let authRepository: AuthRepository & {
+    issueVerification: jest.Mock;
+    createTwoFactorChallenge: jest.Mock;
+  };
   let mailer: MailDelivery;
 
   beforeAll(async () => {
@@ -64,6 +67,9 @@ describe('Google OAuth routes', () => {
       findByEmail: jest.fn(),
       issueVerification: jest.fn().mockResolvedValue(true),
       verifyTwoFactor: jest.fn(),
+      createTwoFactorChallenge: jest.fn().mockResolvedValue(undefined),
+      consumeTwoFactorChallenge: jest.fn().mockResolvedValue(true),
+      hasActiveTwoFactorChallenge: jest.fn().mockResolvedValue(true),
       confirmEmail: jest.fn(),
       resetPassword: jest.fn(),
       reactivateAccount: jest.fn(),
@@ -150,6 +156,9 @@ describe('Google OAuth routes', () => {
     expect(location.searchParams.get('challengeToken')).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     expect(authRepository.issueVerification).toHaveBeenCalledWith(expect.objectContaining({
       userId: user.id, purpose: 'two_factor',
+    }));
+    expect(authRepository.createTwoFactorChallenge).toHaveBeenCalledWith(expect.objectContaining({
+      userId: user.id, email: user.email, jti: expect.any(String),
     }));
     expect(mailer.sendTwoFactorCode).toHaveBeenCalledWith(user.email, expect.stringMatching(/^\d{6}$/));
     const sessionState = await client.get('/session-state');

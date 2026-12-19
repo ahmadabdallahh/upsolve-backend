@@ -151,7 +151,7 @@ export class PostgresAdminCoachLinksRepository {
   unassignCoachLink(input: AdminUnassignCoachLinkInput): Promise<AdminUnassignCoachLinkOutcome> {
     return runAdminTransaction(this.pool, 'admin_coach_link_unassign', async (client) => {
       const users = await client.query<{ id: string }>(
-        'SELECT id FROM users WHERE id = ANY($1::uuid[])',
+        'SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
         [[input.coachId, input.studentId]],
       );
       const ids = new Set(users.rows.map((row) => row.id));

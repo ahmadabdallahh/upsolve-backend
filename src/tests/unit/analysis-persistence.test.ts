@@ -80,13 +80,14 @@ describe('analysis selection persistence', () => {
       null,
       JSON.stringify({ contestIds: [10, 20] }),
     ]);
-    expect(result?.created).toBe(true);
-    expect(result?.record.selection).toEqual({ contestIds: [10, 20] });
+    expect(result).toMatchObject({ outcome: 'created', created: true });
+    expect(result.outcome === 'created' ? result.record.selection : null).toEqual({ contestIds: [10, 20] });
   });
 
   it('preserves the original selection when inserting a retry', async () => {
     let insertValues: unknown[] | undefined;
     const { pool } = makeTransactionPool((sql, values) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
       if (sql.startsWith('INSERT INTO analyses')) {
         insertValues = values;
         return { rows: [{ id: otherId }] };
@@ -107,7 +108,128 @@ describe('analysis selection persistence', () => {
       analysisId,
       JSON.stringify({ contestIds: [10, 20] }),
     ]);
-    expect(result?.record.selection).toEqual({ contestIds: [10, 20] });
+    expect(result).toMatchObject({ outcome: 'created', created: true });
+    expect(result.outcome === 'created' ? result.record.selection : null).toEqual({ contestIds: [10, 20] });
+  });
+
+  it('checks verified and active users before inserting a retry', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [] };
+      return { rows: [{ id: otherId }] };
+    });
+    const jobs = new PostgresAnalysisJobRepository(pool);
+
+    await expect(jobs.createRetry(userId, original)).resolves.toEqual({ outcome: 'unverified' });
+    const userQuery = calls.find(({ sql }) => sql.startsWith('SELECT id FROM users'));
+    expect(userQuery?.sql).toContain('is_verified = true');
+    expect(userQuery?.sql).toContain('deactivated_at IS NULL');
+    expect(calls.some(({ sql }) => sql.startsWith('INSERT INTO analyses'))).toBe(false);
+  });
+
+  it('reports state conflict when a created row cannot transition to processing', async () => {
+    const { pool } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+      if (sql.startsWith('INSERT INTO analyses')) return { rows: [{ id: analysisId }] };
+      if (sql.startsWith('UPDATE analyses')) return { rows: [] };
+      return { rows: [] };
+    });
+    const repo = new PostgresAnalysisRepository(pool);
+
+    await expect(repo.createAndStart(userId, 'tourist'))
+      .resolves.toEqual({ outcome: 'state_conflict' });
+  });
+
+  it('writes an owned lease when starting a created analysis', async () => {
+    let startCall: { sql: string; values?: unknown[] } | undefined;
+    const { pool } = makeTransactionPool((sql, values) => {
+      if (sql.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+      if (sql.startsWith('INSERT INTO analyses')) return { rows: [{ id: analysisId }] };
+      if (sql.startsWith('UPDATE analyses')) {
+        startCall = { sql, values };
+        return { rows: [recordRow()] };
+      }
+      return { rows: [] };
+    });
+    const runtimeId = '11111111-1111-4111-8111-111111111111';
+    const repo = new PostgresAnalysisRepository(pool, runtimeId, 1234);
+
+    await repo.createAndStart(userId, 'tourist');
+
+    expect(startCall?.sql).toContain('lease_owner = $3::uuid');
+    expect(startCall?.sql).toContain("lease_expires_at = NOW() + ($4::bigint * INTERVAL '1 millisecond')");
+    expect(startCall?.values).toEqual([analysisId, userId, runtimeId, 1234]);
+  });
+});
+
+describe('analysis lease recovery and conditional transitions', () => {
+  it('claims stale rows with a locking transaction and writes owner/expiry', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM analyses')) return { rows: [{ id: analysisId }] };
+      if (sql.startsWith('UPDATE analyses')) {
+        return { rows: [recordRow()], rowCount: 1 };
+      }
+      return { rows: [] };
+    });
+    const owner = '22222222-2222-4222-8222-222222222222';
+    const jobs = new PostgresAnalysisJobRepository(pool);
+
+    const recovered = await jobs.recoverStale(owner, 60_000);
+
+    expect(recovered).toHaveLength(1);
+    expect(calls[0]?.sql).toBe('BEGIN');
+    const select = calls.find(({ sql }) => sql.startsWith('SELECT id FROM analyses'));
+    expect(select?.sql).toContain('lease_expires_at IS NULL OR lease_expires_at < NOW()');
+    expect(select?.sql).toContain('FOR UPDATE SKIP LOCKED');
+    const update = calls.find(({ sql }) => sql.startsWith('UPDATE analyses') && sql.includes('lease_owner = $1::uuid'));
+    expect(update?.sql).toContain("NOW() + ($3::bigint * INTERVAL '1 millisecond')");
+    expect(update?.values).toEqual([owner, [analysisId], 60_000]);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('returns no records without updating when no stale rows are lockable', async () => {
+    const { pool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('SELECT id FROM analyses')) return { rows: [] };
+      return { rows: [] };
+    });
+    const jobs = new PostgresAnalysisJobRepository(pool);
+
+    await expect(jobs.recoverStale('22222222-2222-4222-8222-222222222222'))
+      .resolves.toEqual([]);
+    expect(calls.some(({ sql }) => sql.startsWith('UPDATE analyses'))).toBe(false);
+    expect(calls.at(-1)?.sql).toBe('COMMIT');
+  });
+
+  it('clears the lease on completion, failure, and cancellation and reports state races', async () => {
+    const updates: string[] = [];
+    const pool = {
+      query: jest.fn(async (sql: string) => {
+        updates.push(sql);
+        if (sql.includes("status = 'failed'")) return { rowCount: 0, rows: [] };
+        return { rows: [] };
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresAnalysisRepository(pool);
+
+    await repo.markFailed(analysisId, userId, 'ANALYSIS_FAILED');
+    await repo.markCancelled(analysisId, userId);
+    expect(updates.every((sql) => sql.includes('lease_owner = NULL') && sql.includes('lease_expires_at = NULL')))
+      .toBe(true);
+
+    const { pool: txPool, calls } = makeTransactionPool((sql) => {
+      if (sql.startsWith('UPDATE analyses')) return { rowCount: 0, rows: [] };
+      return { rows: [] };
+    });
+    const txRepo = new PostgresAnalysisRepository(txPool);
+    await expect(txRepo.complete(analysisId, userId, {} as never)).resolves.toBeNull();
+    const completeUpdate = calls.find(({ sql }) => sql.includes("status = 'completed'"));
+    expect(completeUpdate?.sql).toContain('lease_owner = NULL');
+    expect(completeUpdate?.sql).toContain('lease_expires_at = NULL');
+
+    const failingPool = {
+      query: jest.fn(async () => ({ rowCount: 1 })),
+    } as unknown as Pool;
+    await expect(new PostgresAnalysisRepository(failingPool).markFailed(analysisId, userId, 'X'))
+      .resolves.toBe(true);
   });
 });
 

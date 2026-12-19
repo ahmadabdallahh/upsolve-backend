@@ -1,38 +1,56 @@
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from '../../database/transaction';
 import { withDatabaseError } from '../../database/with-database-error';
-import type { AnalysisRecord, AnalysisRepository, CreateAnalysisResult } from './analysis.types';
+import type {
+  AnalysisRecord,
+  CreateAnalysisOutcome,
+} from './analysis.types';
 import type { AnalysisRecordRow } from './analysis.mapper';
 import { toAnalysisRecord } from './analysis.mapper';
 import {
   ANALYSIS_RECORD_COLUMNS,
+  DEFAULT_ANALYSIS_LEASE_MS,
   findByIdempotencyKey,
   startInserted,
+  userEligibleSql,
 } from './analysis.repository.shared';
 
 export class PostgresAnalysisJobRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly owner: string = randomUUID(),
+    private readonly leaseMs: number = DEFAULT_ANALYSIS_LEASE_MS,
+  ) {}
 
   async createRetry(
     userId: string,
     original: AnalysisRecord,
     idempotencyKey?: string,
-  ): Promise<CreateAnalysisResult | null> {
+  ): Promise<CreateAnalysisOutcome> {
     return withDatabaseError('analysis_retry_create', () => inTransaction(
       this.pool,
       async (client) => {
+        const eligible = await client.query<{ id: string }>(userEligibleSql(), [userId]);
+        if (!eligible.rows[0]) return { outcome: 'unverified' } as const;
         if (idempotencyKey) {
           const existing = await findByIdempotencyKey(client, userId, idempotencyKey);
-          if (existing) return { record: toAnalysisRecord(existing), created: false };
+          if (existing) {
+            return { outcome: 'created', record: toAnalysisRecord(existing), created: false } as const;
+          }
         }
         const id = await insertRetryRow(client, userId, original, idempotencyKey);
         if (!id) {
-          if (!idempotencyKey) return null;
+          if (!idempotencyKey) return { outcome: 'state_conflict' } as const;
           const raced = await findByIdempotencyKey(client, userId, idempotencyKey);
-          return raced ? { record: toAnalysisRecord(raced), created: false } : null;
+          return raced
+            ? { outcome: 'created', record: toAnalysisRecord(raced), created: false } as const
+            : { outcome: 'state_conflict' } as const;
         }
-        const record = await startInserted(client, id, userId);
-        return record ? { record, created: true } : null;
+        const record = await startInserted(client, id, userId, this.owner, this.leaseMs);
+        return record
+          ? { outcome: 'created', record, created: true } as const
+          : { outcome: 'state_conflict' } as const;
       },
     ));
   }
@@ -50,7 +68,8 @@ export class PostgresAnalysisJobRepository {
         if (status !== 'pending' && status !== 'processing') return 'conflict';
         await client.query(
           `UPDATE analyses
-           SET status = 'cancelled', started_at = COALESCE(started_at, NOW())
+           SET status = 'cancelled', started_at = COALESCE(started_at, NOW()),
+             lease_owner = NULL, lease_expires_at = NULL
            WHERE id = $1 AND user_id = $2`,
           [analysisId, userId],
         );
@@ -84,16 +103,35 @@ export class PostgresAnalysisJobRepository {
     });
   }
 
-  recoverStale(): Promise<AnalysisRecord[]> {
-    return withDatabaseError('analysis_stale_recover', async () => {
-      const result = await this.pool.query<AnalysisRecordRow>(
-        `UPDATE analyses
-         SET status = 'processing', started_at = COALESCE(started_at, NOW())
-         WHERE status IN ('pending', 'processing')
-         RETURNING ${ANALYSIS_RECORD_COLUMNS}`,
-      );
-      return result.rows.map(toAnalysisRecord);
-    });
+  recoverStale(
+    owner: string = this.owner,
+    leaseMs: number = this.leaseMs,
+  ): Promise<AnalysisRecord[]> {
+    return withDatabaseError('analysis_stale_recover', () => inTransaction(
+      this.pool,
+      async (client) => {
+        const locked = await client.query<{ id: string }>(
+          `SELECT id FROM analyses
+           WHERE status IN ('pending', 'processing')
+             AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
+           ORDER BY created_at ASC, id ASC
+           FOR UPDATE SKIP LOCKED`,
+        );
+        const ids = locked.rows.map(({ id }) => id);
+        if (ids.length === 0) return [];
+        const recovered = await client.query<AnalysisRecordRow>(
+          `UPDATE analyses
+           SET status = 'processing',
+               lease_owner = $1::uuid,
+               lease_expires_at = NOW() + ($3::bigint * INTERVAL '1 millisecond'),
+               started_at = COALESCE(started_at, NOW())
+           WHERE id = ANY($2::uuid[])
+           RETURNING ${ANALYSIS_RECORD_COLUMNS}`,
+          [owner, ids, leaseMs],
+        );
+        return recovered.rows.map(toAnalysisRecord);
+      },
+    ));
   }
 }
 

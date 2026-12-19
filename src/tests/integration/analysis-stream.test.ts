@@ -35,7 +35,7 @@ describe('analysis SSE endpoint', () => {
 
   beforeAll(async () => {
     const repository: AnalysisRepository = {
-      createAndStart: jest.fn().mockResolvedValue({ record, created: true }),
+      createAndStart: jest.fn().mockResolvedValue({ outcome: 'created', record, created: true }),
       markCancelled: jest.fn(),
       markFailed: jest.fn(),
       complete: jest.fn().mockResolvedValue('2026-01-03T10:16:00.000Z'),

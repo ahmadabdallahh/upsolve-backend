@@ -47,7 +47,7 @@ export const twoFactorLoginSchema = z.strictObject({
 
 export const twoFactorResendSchema = z.strictObject({
   email: emailSchema,
-  challengeToken: z.string().max(2048).optional(),
+  challengeToken: z.string().min(1).max(2048),
 });
 
 export const forgotPasswordSchema = emailSchemaBody;

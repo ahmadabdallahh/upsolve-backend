@@ -1,5 +1,6 @@
 import type { NormalizedSubmission } from '../../codeforces/normalizer';
 import type { PerformanceMetrics, TopicStatistic } from './analysis.types';
+import { compareCodePoints } from './compare';
 import { mean, median, ratio } from './numeric';
 import type { ProblemRecord } from './problem-index';
 
@@ -56,7 +57,7 @@ export function calculateTopics(submissions: NormalizedSubmission[]): TopicStati
     }
   }
 
-  return [...byTag.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([tag, stats]) => ({
+  return [...byTag.entries()].sort(([left], [right]) => compareCodePoints(left, right)).map(([tag, stats]) => ({
     tag,
     submissionCount: stats.submissionCount,
     acceptedSubmissionCount: stats.acceptedSubmissionCount,

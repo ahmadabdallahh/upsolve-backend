@@ -1,8 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import type { GoogleGenAI } from '@google/genai';
-import { runCleanup } from '../../modules/ops/cleanup';
+import { cleanupIfDue, resetCleanupScheduleForTests, runCleanup } from '../../modules/ops/cleanup';
 import { processMailOutbox, outboxBackoffSeconds } from '../../modules/mail/outbox-mail.service';
-import { renderMetrics } from '../../modules/ops/metrics';
+import { escapeLabelValue, metricsMiddleware, normalizeMethod, renderMetrics } from '../../modules/ops/metrics';
 import { GeminiJsonGeneratorAdapter } from '../../modules/ai/gemini-json-generator';
 import { InMemoryGeminiBudget, PostgresGeminiBudget } from '../../modules/ai/gemini-budget';
 
@@ -20,13 +20,44 @@ describe('ops modules', () => {
 
     const counts = await runCleanup(pool, 30, () => new Date('2026-02-01T00:00:00.000Z'));
 
-    expect(counts).toEqual({ verifications: 1, sessions: 1, analyses: 1, geminiUsage: 1 });
+    expect(counts).toEqual({
+      verifications: 1,
+      sessions: 1,
+      analyses: 1,
+      geminiUsage: 1,
+      mailOutbox: 1,
+      authEvents: 1,
+    });
     expect(queries.find((query) => query.text.includes('FROM email_verifications'))?.values?.[0])
       .toEqual(new Date('2026-02-01T00:00:00.000Z'));
     expect(queries.find((query) => query.text.includes('FROM session'))?.values?.[0])
       .toEqual(new Date('2026-02-01T00:00:00.000Z'));
-    expect(queries.find((query) => query.text.includes('FROM analyses'))?.values?.[0])
-      .toEqual(new Date('2026-01-02T00:00:00.000Z'));
+    const analysesQuery = queries.find((query) => query.text.includes('FROM analyses'));
+    expect(analysesQuery?.values?.[0]).toEqual(new Date('2026-01-02T00:00:00.000Z'));
+    expect(analysesQuery?.text).toContain('COALESCE(completed_at, created_at)');
+    expect(queries.find((query) => query.text.includes('FROM mail_outbox'))?.values)
+      .toEqual([new Date('2026-01-02T00:00:00.000Z'), 1_000]);
+    expect(queries.find((query) => query.text.includes('FROM auth_events'))?.values)
+      .toEqual([new Date('2025-11-03T00:00:00.000Z'), 1_000]);
+  });
+
+  it('runs scheduled cleanup at most once per interval and retries after a day', async () => {
+    resetCleanupScheduleForTests();
+    const client = {
+      query: jest.fn(async () => ({ rows: [], rowCount: 0 })),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    const start = new Date('2026-02-01T00:00:00.000Z');
+
+    await expect(cleanupIfDue(pool, () => start)).resolves.toMatchObject({ analyses: 0 });
+    await expect(cleanupIfDue(pool, () => new Date(start.getTime() + 60_000))).resolves.toBeUndefined();
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+
+    await expect(cleanupIfDue(pool, () => new Date(start.getTime() + 24 * 60 * 60 * 1_000)))
+      .resolves.toMatchObject({ analyses: 0 });
+    expect(pool.connect).toHaveBeenCalledTimes(2);
+    resetCleanupScheduleForTests();
   });
 
   it('retries failed outbox mail with backoff until max attempts', async () => {
@@ -37,7 +68,7 @@ describe('ops modules', () => {
     const updates: Array<{ text: string; values?: unknown[] }> = [];
     const pool = {
       query: jest.fn(async (text: string, values?: unknown[]) => {
-        if (text.includes('SELECT id, recipient')) {
+        if (text.includes('FOR UPDATE SKIP LOCKED')) {
           return { rows: [{ id: 'm1', recipient: 'a@example.com', subject: 's', body: 'b', attempts: 0 }] };
         }
         updates.push({ text, values });
@@ -48,6 +79,40 @@ describe('ops modules', () => {
 
     await expect(processMailOutbox(pool, transport, 'from@example.com')).resolves.toBe(1);
     expect(updates[0]?.values?.slice(0, 3)).toEqual(['m1', 'pending', 1]);
+    expect(updates[0]?.text).toContain('claimed_at = NULL');
+    const claim = (pool.query as jest.Mock).mock.calls[0]?.[0] as string;
+    expect(claim).toContain('FOR UPDATE SKIP LOCKED');
+    expect(claim).toContain("interval '10 minutes'");
+    expect(claim).toContain('ORDER BY next_attempt_at, created_at');
+    expect((pool.query as jest.Mock).mock.calls[0]?.[1]).toEqual([
+      expect.any(Date),
+      20,
+    ]);
+  });
+
+  it('redacts the body after successful delivery and on terminal failure', async () => {
+    const updates: Array<{ text: string; values?: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        if (text.includes('FOR UPDATE SKIP LOCKED')) {
+          return { rows: [{ id: 'm3', recipient: 'a@example.com', subject: 's', body: 'otp=123456', attempts: 4 }] };
+        }
+        updates.push({ text, values });
+        return { rows: [], rowCount: 1 };
+      }),
+    } as unknown as Pool;
+
+    await expect(processMailOutbox(pool, { sendMail: jest.fn().mockResolvedValue(undefined) }, 'from@example.com'))
+      .resolves.toBe(1);
+    expect(updates[0]?.text).toContain("body = ''");
+    expect(updates[0]?.text).toContain('claimed_at = NULL');
+    expect(updates[0]?.values?.[0]).toBe('m3');
+
+    updates.length = 0;
+    await expect(processMailOutbox(pool, { sendMail: jest.fn().mockRejectedValue(new Error('smtp')) }, 'from@example.com'))
+      .resolves.toBe(1);
+    expect(updates[0]?.values?.slice(0, 3)).toEqual(['m3', 'failed', 5]);
+    expect(updates[0]?.text).toContain("body = CASE WHEN $2 = 'failed' THEN '' ELSE body END");
   });
 
   it('prevents overlapping outbox processor runs from double-sending', async () => {
@@ -55,7 +120,7 @@ describe('ops modules', () => {
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const pool = {
       query: jest.fn(async (text: string) => {
-        if (text.includes('SELECT id, recipient')) {
+        if (text.includes('FOR UPDATE SKIP LOCKED')) {
           return { rows: [{ id: 'm2', recipient: 'a@example.com', subject: 's', body: 'b', attempts: 0 }] };
         }
         return { rows: [], rowCount: 1 };
@@ -72,6 +137,24 @@ describe('ops modules', () => {
 
   it('renders prometheus metrics', () => {
     expect(renderMetrics()).toContain('cfai_process_uptime_seconds');
+  });
+
+  it('whitelists metric methods and escapes prometheus label values', () => {
+    expect(normalizeMethod('get')).toBe('GET');
+    expect(normalizeMethod('BREW')).toBe('OTHER');
+    expect(escapeLabelValue('a"b\\c\nd')).toBe('a\\"b\\\\c\\nd');
+    let finish: (() => void) | undefined;
+    const response = {
+      statusCode: 204,
+      on: jest.fn((event: string, callback: () => void) => {
+        if (event === 'finish') finish = callback;
+      }),
+    };
+    const next = jest.fn();
+    metricsMiddleware({ method: 'BREW' } as never, response as never, next);
+    finish?.();
+    expect(next).toHaveBeenCalled();
+    expect(renderMetrics()).toContain('cfai_http_requests_total{method="OTHER",status="204"} 1');
   });
 
   it('enforces the daily Gemini request budget in memory', async () => {

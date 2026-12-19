@@ -35,6 +35,11 @@ export interface CreateAnalysisResult {
   created: boolean;
 }
 
+export type CreateAnalysisOutcome =
+  | { outcome: 'created'; record: AnalysisRecord; created: boolean }
+  | { outcome: 'unverified' }
+  | { outcome: 'state_conflict' };
+
 export interface AnalysisShareRecord {
   analysisId: string;
   token: string;
@@ -53,10 +58,11 @@ export interface AnalysisRepository {
     codeforcesUsername: string,
     idempotencyKey?: string,
     selection?: AnalysisSelection,
-  ): Promise<CreateAnalysisResult | null>;
+    owner?: string,
+  ): Promise<CreateAnalysisOutcome>;
   markCancelled(analysisId: string, userId: string): Promise<void>;
-  markFailed(analysisId: string, userId: string, errorCode: string): Promise<void>;
-  complete(analysisId: string, userId: string, report: AnalysisReportV1, signal?: AbortSignal): Promise<string>;
+  markFailed(analysisId: string, userId: string, errorCode: string): Promise<boolean>;
+  complete(analysisId: string, userId: string, report: AnalysisReportV1, signal?: AbortSignal): Promise<string | null>;
   listOwned(
     userId: string,
     limit: number,
@@ -66,9 +72,9 @@ export interface AnalysisRepository {
   findOwned(analysisId: string, userId: string): Promise<AnalysisRecord | null>;
   deleteOwned(analysisId: string, userId: string): Promise<'deleted' | 'not_found' | 'processing'>;
   bulkDeleteOwned(userId: string, analysisIds: string[]): Promise<BulkDeleteOutcome>;
-  createRetry(userId: string, original: AnalysisRecord, idempotencyKey?: string): Promise<CreateAnalysisResult | null>;
+  createRetry(userId: string, original: AnalysisRecord, idempotencyKey?: string): Promise<CreateAnalysisOutcome>;
   cancelActive(analysisId: string, userId: string): Promise<'cancelled' | 'not_found' | 'conflict'>;
   findOwnerEmail(userId: string): Promise<string | null>;
   findSavedHandle(userId: string): Promise<string | null>;
-  recoverStale(): Promise<AnalysisRecord[]>;
+  recoverStale(owner?: string, leaseMs?: number): Promise<AnalysisRecord[]>;
 }

@@ -7,6 +7,11 @@ import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 export const ANALYSIS_RECORD_COLUMNS = `id, user_id, codeforces_username, selection, status, full_content,
   error_code, started_at, completed_at, created_at`;
 export const RECORD_COLUMNS = ANALYSIS_RECORD_COLUMNS;
+export const DEFAULT_ANALYSIS_LEASE_MS = 5 * 60_000;
+
+export function userEligibleSql(): string {
+  return 'SELECT id FROM users WHERE id = $1 AND is_verified = true AND deactivated_at IS NULL';
+}
 
 export async function findByIdempotencyKey(
   client: PoolClient,
@@ -25,12 +30,18 @@ export async function startInserted(
   client: PoolClient,
   id: string,
   userId: string,
+  owner: string,
+  leaseMs: number,
 ): Promise<AnalysisRecord | null> {
   const started = await client.query<AnalysisRecordRow>(
-    `UPDATE analyses SET status = 'processing', started_at = NOW()
+    `UPDATE analyses
+     SET status = 'processing',
+         started_at = NOW(),
+         lease_owner = $3::uuid,
+         lease_expires_at = NOW() + ($4::bigint * INTERVAL '1 millisecond')
      WHERE id = $1 AND user_id = $2 AND status = 'pending'
      RETURNING ${RECORD_COLUMNS}`,
-    [id, userId],
+    [id, userId, owner, leaseMs],
   );
   return started.rows[0] ? toAnalysisRecord(started.rows[0]) : null;
 }
@@ -43,7 +54,8 @@ export async function updateCompleted(
 ) {
   return client.query<{ completed_at: Date | string }>(
     `UPDATE analyses
-     SET status = 'completed', full_content = $3::jsonb, completed_at = NOW()
+     SET status = 'completed', full_content = $3::jsonb, completed_at = NOW(),
+       lease_owner = NULL, lease_expires_at = NULL
      WHERE id = $1 AND user_id = $2 AND status = 'processing'
      RETURNING completed_at`,
     [analysisId, userId, JSON.stringify(report)],
