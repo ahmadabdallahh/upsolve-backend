@@ -94,6 +94,7 @@ RBAC persistence and mutations are summarized in [DATABASE_SCHEMA.md](DATABASE_S
 - Do not persist Google access/refresh tokens. Store only provider + subject and the verified email on the user.
 - Never auto-link by matching email. A logged-in user can link only a Google identity with the same verified email; duplicate Google subjects are rejected.
 - OAuth callback routes are GET redirects, not API bearer-token endpoints. The server regenerates the session on login and redirects to a fixed path on configured `FRONTEND_URL`; never redirect to a user-provided URL.
+- Deployed OAuth client registration (Google Auth Platform project `skilled-adapter-464420-t5`): authorized redirect URIs `https://upsolve-backend.vercel.app/api/v1/auth/google/callback` and `http://localhost:8000/api/v1/auth/google/callback`; authorized JavaScript origins `https://upsolve.xyz`, `https://upsolve-front-end.vercel.app`, `http://localhost:3001`. Backend `FRONTEND_URL` is `https://upsolve.xyz`; `CORS_ORIGINS` allows the other origins. Keep these values in sync with the client registration and `.env`.
 - Keep OAuth state, nonce, and PKCE verifier in the session for one callback, expiring after 10 minutes; consume them before token exchange to prevent replay.
 
 ## Sessions and CSRF
