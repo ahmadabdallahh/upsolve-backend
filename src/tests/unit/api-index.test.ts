@@ -376,6 +376,8 @@ describe('api/index Vercel handler', () => {
     expect(apiIndex.shouldRunRuntimeMigrations({})).toBe(true);
     expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'false' })).toBe(false);
     expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'true', VERCEL_ENV: 'preview' })).toBe(true);
+    expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'true', VERCEL_ENV: 'production' })).toBe(false);
+    expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'true', VERCEL: '1' })).toBe(false);
 
     expect(apiIndex.shouldRunBackgroundMaintenance({ VERCEL_ENV: 'preview' })).toBe(false);
     expect(apiIndex.shouldRunBackgroundMaintenance({ VERCEL_ENV: 'development' })).toBe(false);
@@ -416,10 +418,18 @@ describe('api/index Vercel handler', () => {
     process.env.RUN_BACKGROUND_MAINTENANCE = 'false';
     process.env.RUN_RUNTIME_MIGRATIONS = 'true';
     runPendingMigrationsMock.mockClear();
+    assertSchemaCurrentMock.mockClear();
     processMailOutboxMock.mockClear();
     await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, emptyResponse());
-    expect(runPendingMigrationsMock).toHaveBeenCalledTimes(1);
+    // Production Vercel never runs runtime DDL even when the flag is inherited as true.
+    expect(runPendingMigrationsMock).not.toHaveBeenCalled();
+    expect(assertSchemaCurrentMock).toHaveBeenCalledTimes(1);
     expect(processMailOutboxMock).not.toHaveBeenCalled();
+
+    apiIndex.resetMigrationsForTests();
+    process.env.VERCEL_ENV = 'preview';
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, emptyResponse());
+    expect(runPendingMigrationsMock).toHaveBeenCalledTimes(1);
   });
 
   it('fails closed with 500 when schema verification finds missing migrations', async () => {

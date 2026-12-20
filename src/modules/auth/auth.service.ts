@@ -51,11 +51,12 @@ export class AuthService {
   async signup(input: SignupRequest, context?: AuditContext): Promise<void> {
     const userId = randomUUID();
     const code = generateVerificationCode();
+    const passwordHash = await this.passwords.hash(input.password, this.config.bcryptRounds);
     const account = await this.repository.createLocalAccount({
       id: userId,
       username: input.username,
       email: input.email,
-      passwordHash: await this.passwords.hash(input.password, this.config.bcryptRounds),
+      passwordHash,
       verificationHash: this.protectedToken('email_verification', userId, code),
       expiresAt: this.expiresAt(this.verificationLifetimeMs),
     });
@@ -64,8 +65,8 @@ export class AuthService {
       await this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
       return;
     }
-    // Why: an unverified local account may be a squatter; on collision issue a fresh
-    // code that clears its password on confirm, invalidating the squatter's password.
+    // Why: an unverified local account may be a squatter; on collision move the
+    // pending password to the latest signup and issue a claim code after cooldown.
     const existing = await this.repository.findByEmail(input.email);
     if (!existing || existing.isVerified || !existing.passwordHash) return;
     const claimCode = generateVerificationCode();
@@ -76,7 +77,8 @@ export class AuthService {
       codeHash: this.protectedToken('email_verification', existing.id, claimCode),
       expiresAt: this.expiresAt(this.verificationLifetimeMs),
       clearPasswordOnConfirm: true,
-      forceNew: true,
+      forceNew: false,
+      pendingPasswordHash: passwordHash,
     });
     if (issued) {
       await this.deliver(() => this.mailer.sendVerification(input.email, claimCode), 'email_verification');
@@ -113,16 +115,29 @@ export class AuthService {
   }
 
   async login(input: LoginRequest, context?: AuditContext): Promise<LoginOutcome> {
+    const now = this.now();
     const account = await this.repository.findByIdentifier(input.identifier);
+    if (account?.lockedUntil && new Date(account.lockedUntil).getTime() > now.getTime()) {
+      await this.audit?.record(account.id, 'login_failed', context);
+      throw new HttpError(429, 'ACCOUNT_LOCKED', 'Too many failed login attempts. Try again later.');
+    }
     if (!account?.passwordHash) {
       await this.passwords.hash(input.password, this.config.bcryptRounds);
       if (account) await this.audit?.record(account.id, 'login_failed', context);
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
     }
     if (!await this.passwords.compare(input.password, account.passwordHash)) {
+      const failure = await this.repository.recordLoginFailure?.(account.id, now);
       await this.audit?.record(account.id, 'login_failed', context);
+      if (failure?.lockoutTriggered) {
+        await this.audit?.record(account.id, 'account_locked', context);
+        if (this.mailer.sendAccountLocked) {
+          await this.deliver(() => this.mailer.sendAccountLocked!(account.email), 'account_locked');
+        }
+      }
       throw new HttpError(401, 'INVALID_CREDENTIALS', 'The supplied credentials are invalid.');
     }
+    await this.repository.clearLoginFailures?.(account.id);
     if (account.deactivatedAt) {
       await this.audit?.record(account.id, 'login_failed', context);
       throw new HttpError(403, 'ACCOUNT_DEACTIVATED', 'This account is deactivated. Reactivate it to log in.');
@@ -190,10 +205,10 @@ export class AuthService {
     const account = await this.repository.findByEmail(email);
     const token = generateResetToken();
     if (!account) {
-      // Decoy work keeps response timing and mail-enqueue cost comparable to known accounts.
+      // Decoy hash work + timing delay keep responses comparable without mailing a real
+      // token to an address that has no account (avoiding backscatter/reset spam).
       this.protectedToken('password_reset', UNKNOWN_USER_ID, token);
       await this.delayUnknownAccount();
-      await this.deliver(() => this.mailer.sendPasswordReset(email, token), 'password_reset');
       return;
     }
     const issued = await this.repository.issueVerification({

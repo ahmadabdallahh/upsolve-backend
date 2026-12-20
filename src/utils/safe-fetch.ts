@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { Agent, fetch as undiciFetch } from 'undici';
-import { env } from '../config/env';
+import { env, isProductionRuntime } from '../config/env';
 
 export interface HostAddress {
   address: string;
@@ -22,7 +22,7 @@ export class SafeFetchValidationError extends Error {
 }
 
 export function isProduction(): boolean {
-  return process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
+  return isProductionRuntime() || process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production';
 }
 
 export function isPrivateIp(address: string): boolean {

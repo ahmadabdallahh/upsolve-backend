@@ -3,49 +3,13 @@
 require('dotenv').config();
 
 const { spawnSync } = require('node:child_process');
+const { resolveTestDatabaseUrl } = require('./test-db-guards.cjs');
 
-const explicitTestUrl = process.env.PG_TEST_DATABASE_URL?.trim();
-const fallbackUrl = process.env.DATABASE_URL?.trim();
-const databaseUrl = explicitTestUrl || fallbackUrl;
-if (!databaseUrl) {
-    console.error('Set PG_TEST_DATABASE_URL before running npm run test:db.');
-    process.exit(1);
-}
-function normalizeHost(host) {
-    return host
-        .trim()
-        .toLowerCase()
-        .replace(/^\[|\]$/g, '');
-}
-function isLocalHost(host) {
-    return (
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host === '::1' ||
-        host === '0.0.0.0' ||
-        host.endsWith('.localhost')
-    );
-}
-function isLocalUrl(value) {
-    try {
-        const parsed = new URL(value);
-        if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) return false;
-        const hosts = [parsed.hostname, ...parsed.searchParams.getAll('host').flatMap((entry) => entry.split(','))]
-            .map(normalizeHost)
-            .filter(Boolean);
-        return hosts.length > 0 && hosts.every(isLocalHost);
-    } catch {
-        return false;
-    }
-}
-if (
-    !explicitTestUrl &&
-    !isLocalUrl(databaseUrl) &&
-    !['true', '1', 'yes'].includes((process.env.TEST_DB_ALLOW_REMOTE || '').toLowerCase())
-) {
-    console.error(
-        'Refusing to use non-local DATABASE_URL for test:db. Set PG_TEST_DATABASE_URL or TEST_DB_ALLOW_REMOTE=true explicitly.',
-    );
+let databaseUrl;
+try {
+    databaseUrl = resolveTestDatabaseUrl(process.env);
+} catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
 }
 

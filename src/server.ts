@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { createApp } from './app';
-import { env } from './config/env';
+import { env, isProductionRuntime } from './config/env';
 import { pool } from './config/database';
 import { createSessionMiddleware } from './config/session';
 import { mailer, mailFrom } from './config/mailer';
@@ -68,6 +68,7 @@ import { PostgresCoachRepository } from './modules/rbac/coach.repository';
 import { CoachService } from './modules/rbac/coach.service';
 import { createCoachRouter } from './modules/rbac/coach.routes';
 import { createRequireRole } from './middlewares/require-role.middleware';
+import { setAccountIdentityResolver } from './middlewares/endpoint-rate-limit.middleware';
 import { genai } from './config/genai';
 import { GeminiAnalysisInterpreter } from './modules/ai/analysis-interpreter';
 import { GeminiJsonGeneratorAdapter } from './modules/ai/gemini-json-generator';
@@ -87,8 +88,10 @@ import { runPendingMigrations } from './database/auto-migrate';
 
 const outboxMailer = new OutboxMailService(pool);
 const auditService = new AuthAuditService(new PostgresAuthAuditRepository(pool));
+const authRepository = new PostgresAuthRepository(pool);
+setAccountIdentityResolver(async (identifier) => (await authRepository.findByIdentifier(identifier))?.email);
 const authService = new AuthService(
-  new PostgresAuthRepository(pool),
+  authRepository,
   outboxMailer,
   bcryptPasswordHasher,
   {
@@ -148,7 +151,7 @@ const analysisRepository = new PostgresAnalysisRepository(pool, runtimeId);
 const geminiBudget = new PostgresGeminiBudget(pool, env.GEMINI_DAILY_REQUEST_BUDGET);
 const userAiQuota = new PostgresUserAiQuota(
   pool,
-  resolvePerUserDailyBudget(env.GEMINI_DAILY_REQUEST_BUDGET),
+  resolvePerUserDailyBudget(env.GEMINI_DAILY_REQUEST_BUDGET, env.GEMINI_PER_USER_DAILY_BUDGET),
 );
 const aiSettingsService = new AiSettingsService(
   new PostgresAiSettingsRepository(pool),
@@ -226,7 +229,12 @@ const rbacRepository = new PostgresRbacRepository(pool);
 const requireRole = createRequireRole(rbacRepository);
 const roleBootstrapService = new RoleBootstrapService(rbacRepository, env.INITIAL_ADMIN_EMAIL);
 const adminAuditRepository = new PostgresAdminAuditRepository(pool);
-const adminService = new AdminService(new PostgresAdminRepository(pool, adminAuditRepository));
+const adminService = new AdminService(new PostgresAdminRepository(pool, adminAuditRepository), {
+  reauth: {
+    findAccount: (userId) => accountRepository.findAccount(userId),
+    passwords: bcryptPasswordHasher,
+  },
+});
 const coachService = new CoachService(new PostgresCoachRepository(pool), analysisHistoryService);
 const initialAdminMiddleware: RequestHandler = async (_request, _response, next) => {
   try {
@@ -238,9 +246,10 @@ const initialAdminMiddleware: RequestHandler = async (_request, _response, next)
 };
 
 export function createRuntimeApp() {
+  const production = env.NODE_ENV === 'production' || isProductionRuntime();
   const sessionCookie = {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: production,
     sameSite: env.SESSION_COOKIE_SAME_SITE,
     path: '/',
   } as const;
@@ -251,7 +260,7 @@ export function createRuntimeApp() {
     sessionMiddleware: createSessionMiddleware(pool, env),
     sessionCookie,
     metrics: {
-      production: env.NODE_ENV === 'production',
+      production,
       token: env.METRICS_TOKEN,
     },
     readinessCheck: async () => { await pool.query('SELECT 1'); },

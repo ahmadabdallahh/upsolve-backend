@@ -54,6 +54,10 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '028_share_expiry.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '029_prehijack_backfill.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '033_mail_outbox_headers.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '034_pending_signup_password.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '035_login_lockout.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '036_demo_account_password_hash.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '037_share_token_compat.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '021_perf_indexes.sql')).toBe(true);
   });
 
@@ -105,5 +109,26 @@ describe('migration file discovery', () => {
     expect(sql).toContain('CREATE TABLE demo_accounts');
     expect(sql).not.toMatch(/\bINSERT\b/i);
     expect(sql).not.toContain('DemoPass123!');
+  });
+});
+
+describe('hardening migrations', () => {
+  it('036 renames the demo_accounts plaintext-looking column to password_hash', async () => {
+    const sql = await readFile(
+      join(__dirname, '../../database/migrations/036_demo_account_password_hash.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('RENAME COLUMN password TO password_hash');
+  });
+
+  it('037 restores nullable legacy share columns for deploy/rollback compatibility', async () => {
+    const sql = await readFile(
+      join(__dirname, '../../database/migrations/037_share_token_compat.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS token varchar(64)');
+    expect(sql).toContain('ALTER COLUMN token_ciphertext DROP NOT NULL');
+    expect(sql).toContain('ALTER COLUMN token_hash DROP NOT NULL');
+    expect(sql).toContain('analysis_shares_token_uidx');
   });
 });

@@ -1,4 +1,4 @@
-import { AnalysisPipeline } from '../../modules/analysis/analysis.pipeline';
+import { ANALYSIS_MAX_SUBMISSION_PAGES, AnalysisPipeline } from '../../modules/analysis/analysis.pipeline';
 import { AnalysisSectionRunner } from '../../modules/analysis/analysis.section-runner';
 import type { AnalysisRecord } from '../../modules/analysis/analysis.types';
 import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
@@ -151,6 +151,36 @@ describe('AnalysisPipeline recommendations', () => {
       expect.any(AbortSignal),
     );
     expect(report.recommendedProblems).toEqual([recommended]);
+  });
+
+  it('caps analysis user.status pages to keep analysis loads bounded', async () => {
+    const getUserStatus = jest.fn().mockResolvedValue([{
+      id: 1,
+      creationTimeSeconds: 1_700_000_000,
+      contestId: 1900,
+      problemIndex: 'A',
+      problemIdentity: '1900:A',
+      rating: 800,
+      tags: ['math'],
+      verdict: 'accepted',
+      language: 'GNU C++20',
+      participantType: 'CONTESTANT',
+    }]);
+    const boundedClient: CodeforcesClient = { ...codeforces, getUserStatus };
+
+    await createPipeline(undefined, { codeforcesClient: boundedClient }).run(
+      record,
+      new AbortController().signal,
+      events,
+      () => undefined,
+    );
+
+    expect(ANALYSIS_MAX_SUBMISSION_PAGES).toBeLessThanOrEqual(6);
+    expect(getUserStatus).toHaveBeenCalledWith(
+      'tourist',
+      expect.any(AbortSignal),
+      { maxPages: ANALYSIS_MAX_SUBMISSION_PAGES },
+    );
   });
 
   it('keeps full-history solved identities when the analysis is scoped', async () => {

@@ -90,7 +90,7 @@ export class AuthController {
     const userId = request.auth?.userId ?? request.session.userId;
     if (userId) await this.service.logout(userId, requestAuditContext(request));
     await destroySession(request);
-    response.clearCookie('cfai.sid', {
+    response.clearCookie('cfai.sid', request.app.locals.sessionCookie ?? {
       httpOnly: true,
       path: '/',
       secure: this.config.cookieSecure,

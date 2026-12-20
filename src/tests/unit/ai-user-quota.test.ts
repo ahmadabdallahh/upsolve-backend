@@ -6,12 +6,12 @@ import {
 } from '../../modules/ai/ai-user-quota';
 
 describe('AI user daily quota', () => {
-  it('derives a per-user cap capped by the global budget', () => {
-    expect(resolvePerUserDailyBudget(1000, undefined)).toBe(50);
-    expect(resolvePerUserDailyBudget(20, undefined)).toBe(20);
-    expect(resolvePerUserDailyBudget(1000, '10')).toBe(10);
-    expect(resolvePerUserDailyBudget(5, '10')).toBe(5);
-    expect(resolvePerUserDailyBudget(1000, 'bogus')).toBe(50);
+  it('derives a per-user cap capped by the global budget from the validated env value', () => {
+    expect(resolvePerUserDailyBudget(1000)).toBe(50);
+    expect(resolvePerUserDailyBudget(20)).toBe(20);
+    expect(resolvePerUserDailyBudget(1000, 10)).toBe(10);
+    expect(resolvePerUserDailyBudget(5, 10)).toBe(5);
+    expect(resolvePerUserDailyBudget(1000, 0)).toBe(50);
   });
 
   it('increments per-user usage atomically only below the limit', async () => {

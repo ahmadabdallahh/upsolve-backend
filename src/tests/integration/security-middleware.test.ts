@@ -294,4 +294,24 @@ describe('endpoint rate limits', () => {
     const limited = await request(app).post('/analyses').set('X-Forwarded-For', '198.51.100.13');
     expect(limited.status).toBe(429);
   });
+
+  it('applies a per-email signup bucket independently of IP and NAT-friendly auth limits', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    const limiters = createEndpointRateLimiters();
+    app.post('/signup', ...limiters.signup, (_req, res) => res.status(202).end());
+
+    for (let index = 0; index < 5; index += 1) {
+      expect((await request(app).post('/signup')
+        .set('X-Forwarded-For', `198.51.100.${41 + index}`)
+        .send({ email: '  Victim@Example.com ' })).status).toBe(202);
+    }
+    const limited = await request(app).post('/signup')
+      .set('X-Forwarded-For', '198.51.100.46')
+      .send({ email: 'victim@example.com' });
+    expect(limited.status).toBe(429);
+    expect(limited.headers['ratelimit-policy']).toContain('30-in-15min');
+    expect(limited.headers['ratelimit-policy']).toContain('5-in-15min');
+  });
 });

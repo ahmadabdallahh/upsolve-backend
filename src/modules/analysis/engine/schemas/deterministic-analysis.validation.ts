@@ -4,6 +4,7 @@ import {
   classifyTopicStrengthState,
   compareTopicStrengthEntries,
 } from '../topic-strength';
+import { classifyEvidenceSignal, SIGNAL_SAMPLE_MINIMUM } from '../evidence-signals';
 
 type DeterministicAnalysisFields = z.infer<typeof deterministicAnalysisFieldsSchema>;
 type Topic = DeterministicAnalysisFields['topicStatistics'][number];
@@ -42,8 +43,18 @@ export function validateDeterministicAnalysis(analysis: DeterministicAnalysisFie
   validateDifficultyRates(analysis.difficultyStatistics, context);
   validateLanguageRates(analysis.languageStatistics, context);
   validateRatingChanges(analysis.ratingProgression, context);
-  validateSignals(analysis.strengths, 'relative_strength', context);
-  validateSignals(analysis.weaknesses, 'growth_area', context);
+  validateSignals(
+    analysis.strengths,
+    'relative_strength',
+    activity.uniqueProblemsAttempted,
+    context,
+  );
+  validateSignals(
+    analysis.weaknesses,
+    'growth_area',
+    activity.uniqueProblemsAttempted,
+    context,
+  );
 }
 
 function assert(
@@ -163,16 +174,22 @@ function validateRatingChanges(points: RatingPoint[], context: z.RefinementCtx):
 function validateSignals(
   signals: EvidenceSignal[],
   classification: 'relative_strength' | 'growth_area',
+  totalProblems: number,
   context: z.RefinementCtx,
 ): void {
   for (const [index, signal] of signals.entries()) {
     const { attemptedProblems, topicSolveRate, overallSolveRate, differenceFromOverall } = signal.evidence;
     const expectedDifference = overallSolveRate === null ? null : topicSolveRate - overallSolveRate;
-    const thresholdMet = classification === 'relative_strength'
-      ? expectedDifference !== null && expectedDifference >= 0.15
-      : expectedDifference !== null && expectedDifference <= -0.15;
-    assert(context, signal.classification === classification && attemptedProblems >= 5
-      && differenceFromOverall === expectedDifference && thresholdMet,
+    const expectedClassification = classifyEvidenceSignal(
+      attemptedProblems,
+      topicSolveRate,
+      overallSolveRate,
+      totalProblems,
+    );
+    assert(context, signal.classification === classification
+      && expectedClassification === classification
+      && attemptedProblems >= SIGNAL_SAMPLE_MINIMUM
+      && differenceFromOverall === expectedDifference,
     [classification === 'relative_strength' ? 'strengths' : 'weaknesses', index],
     'Signal does not meet its evidence threshold.');
   }

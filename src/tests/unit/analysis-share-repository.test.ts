@@ -53,6 +53,62 @@ describe('PostgresAnalysisShareRepository expiry and deactivation checks', () =>
     expect(sql).not.toContain(', token,');
   });
 
+  it('degrades to null when stored share ciphertext cannot be decrypted after secret rotation', async () => {
+    const oldCiphertext = encryptShareToken(token, 'old-share-secret-at-least-32-chars!!!');
+    const query = jest.fn().mockResolvedValue({
+      rows: [{
+        analysis_id: analysisId,
+        token_ciphertext: oldCiphertext,
+        created_at: '2026-01-03T10:16:00.000Z',
+        expires_at: '2026-04-03T10:16:00.000Z',
+      }],
+    });
+    const repository = new PostgresAnalysisShareRepository({ query } as unknown as Pool);
+
+    await expect(repository.findByAnalysisId(analysisId)).resolves.toBeNull();
+  });
+
+  it('regenerates an undecryptable existing share instead of failing with 500', async () => {
+    const oldCiphertext = encryptShareToken(token, 'old-share-secret-at-least-32-chars!!!');
+    const createdAt = '2026-01-03T10:16:00.000Z';
+    const expiresAt = '2026-04-03T10:16:00.000Z';
+    let call = 0;
+    const query = jest.fn(async (_sql: string, values?: unknown[]) => {
+      call += 1;
+      if (call === 1) return { rows: [] };
+      if (call === 2) {
+        return {
+          rows: [{
+            analysis_id: analysisId,
+            token_ciphertext: oldCiphertext,
+            created_at: createdAt,
+            expires_at: expiresAt,
+          }],
+        };
+      }
+      return {
+        rows: [{
+          analysis_id: analysisId,
+          token_ciphertext: values?.[1] as string,
+          created_at: createdAt,
+          expires_at: expiresAt,
+        }],
+      };
+    });
+    const repository = new PostgresAnalysisShareRepository({ query } as unknown as Pool);
+    const newToken = 'fresh-share-token';
+
+    await expect(repository.createOrGet(analysisId, newToken)).resolves.toMatchObject({
+      analysisId,
+      token: newToken,
+    });
+    const update = query.mock.calls[2] as [string, unknown[]];
+    expect(update[0]).toContain('UPDATE analysis_shares');
+    expect(update[0]).toContain('token_ciphertext = $2');
+    expect(update[1]?.[0]).toBe(analysisId);
+    expect(decryptShareToken(update[1]?.[1] as string)).toBe(newToken);
+  });
+
   it('looks up public shares by hash with expiry and active-owner predicates', async () => {
     const query = jest.fn().mockResolvedValue({ rows: [] });
     const repository = new PostgresAnalysisShareRepository({ query } as unknown as Pool);

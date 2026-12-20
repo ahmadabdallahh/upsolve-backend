@@ -130,7 +130,9 @@ describe('VerificationRepository lock ordering and deadlock retry', () => {
     expect(queries[userLock]?.text).toContain('FOR UPDATE');
     const update = queries.find((query) => query.text.includes('is_verified = true'));
     expect(update?.values).toEqual([baseInput.userId, false]);
-    expect(update?.text).toContain('CASE WHEN $2::boolean THEN NULL ELSE password_hash END');
+    expect(update?.text).toContain('CASE WHEN $2::boolean THEN NULL');
+    expect(update?.text).toContain('COALESCE(pending_password_hash, password_hash)');
+    expect(update?.text).toContain('pending_password_hash = NULL');
   });
 
   it('retries a transaction once when PostgreSQL reports 40P01', async () => {
@@ -162,5 +164,67 @@ describe('VerificationRepository lock ordering and deadlock retry', () => {
     expect(pool.connect).toHaveBeenCalledTimes(2);
     expect(failedQueries).toContain('ROLLBACK');
     expect(retryClient.release).toHaveBeenCalledWith(false);
+  });
+
+  it('updates the pending password even when claim issuance is throttled by the cooldown', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: baseInput.userId }] };
+        if (text.includes('created_at > now() - interval')) return { rows: [{ '?column?': 1 }] };
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    const repository = new VerificationRepository(pool);
+
+    await expect(repository.issue({
+      ...baseInput,
+      purpose: 'email_verification',
+      pendingPasswordHash: 'victim-pending-hash',
+      forceNew: false,
+    })).resolves.toBe(false);
+
+    const pendingUpdate = queries.find((query) => query.text.includes('SET pending_password_hash'));
+    expect(pendingUpdate?.values).toEqual([baseInput.userId, 'victim-pending-hash']);
+    expect(queries.some((query) => query.text.includes('SET consumed_at = now()'))).toBe(false);
+    expect(queries.some((query) => query.text.includes('INSERT INTO email_verifications'))).toBe(false);
+  });
+
+  it('clears pending password and login lockout state on password reset', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const codeHash = 'a'.repeat(64);
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: baseInput.userId }] };
+        if (text.includes('FROM email_verifications ev')) {
+          return {
+            rows: [{
+              id: 'verification-id',
+              user_id: baseInput.userId,
+              code_hash: codeHash,
+              expires_at: new Date(Date.now() + 60_000),
+              attempts: 0,
+            }],
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    await expect(new VerificationRepository(pool).resetPassword({
+      email: baseInput.email,
+      userId: baseInput.userId,
+      codeHash,
+      passwordHash: 'new-password-hash',
+    })).resolves.toBe(true);
+    const update = queries.find((query) => query.text.includes('pending_password_hash = NULL'));
+    expect(update?.text).toContain('failed_login_attempts = 0');
+    expect(update?.text).toContain('locked_until = NULL');
+    expect(update?.values).toEqual(['new-password-hash', baseInput.userId]);
   });
 });

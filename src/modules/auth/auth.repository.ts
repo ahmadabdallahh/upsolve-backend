@@ -5,6 +5,7 @@ import type {
   AuthRepository as AuthRepositoryContract,
   AuthAccount,
   CreateLocalAccountInput,
+  LoginFailureState,
   TwoFactorChallengeInput,
   TwoFactorChallengeRef,
   UserAccount,
@@ -29,9 +30,11 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
     return withDatabaseError('auth_account_create', async () => {
       try {
         return await inTransaction(this.pool, async (client) => {
+          // Why: the password is pending until the email is confirmed so a
+          // squatter's chosen password is never active before verification.
           const result = await client.query<UserRow>(
-            `INSERT INTO users (id, username, email, password_hash, is_verified)
-             VALUES ($1, $2, $3, $4, false)
+            `INSERT INTO users (id, username, email, password_hash, pending_password_hash, is_verified)
+             VALUES ($1, $2, $3, NULL, $4, false)
              RETURNING ${USER_COLUMNS}`,
             [input.id, input.username, input.email, input.passwordHash],
           );
@@ -53,8 +56,13 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
 
   async findByIdentifier(identifier: string): Promise<AuthAccount | null> {
     return withDatabaseError('auth_account_lookup', async () => {
-      const result = await this.pool.query<UserRow>(
-        `SELECT ${USER_COLUMNS}, password_hash, deactivated_by_admin
+      const result = await this.pool.query<UserRow & {
+        deactivated_by_admin?: boolean | null;
+        failed_login_attempts?: number | null;
+        locked_until?: Date | string | null;
+      }>(
+        `SELECT ${USER_COLUMNS}, COALESCE(password_hash, pending_password_hash) AS password_hash,
+                deactivated_by_admin, failed_login_attempts, locked_until
          FROM users
          WHERE username = lower($1) OR lower(email) = lower($1)
          LIMIT 1`,
@@ -66,6 +74,8 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
             ...toUserAccount(row),
             passwordHash: row.password_hash ?? null,
             deactivatedByAdmin: Boolean(row.deactivated_by_admin),
+            failedLoginAttempts: row.failed_login_attempts ?? 0,
+            lockedUntil: toOptionalIso(row.locked_until),
           }
         : null;
     });
@@ -86,7 +96,8 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
         two_factor_enabled: boolean;
         deactivated_at: Date | string | null;
       }>(
-        `SELECT id, is_verified, password_hash, two_factor_enabled, deactivated_at
+        `SELECT id, is_verified, COALESCE(password_hash, pending_password_hash) AS password_hash,
+                two_factor_enabled, deactivated_at
          FROM users WHERE lower(email) = lower($1) LIMIT 1`,
         [email],
       );
@@ -165,4 +176,49 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
       return result.rowCount === 1;
     });
   }
+
+  recordLoginFailure(userId: string, now: Date): Promise<LoginFailureState> {
+    return withDatabaseError('auth_login_failure_record', async () => {
+      const result = await this.pool.query<{
+        failed_login_attempts: number;
+        locked_until: Date | string | null;
+      }>(
+        `UPDATE users
+         SET failed_login_attempts = failed_login_attempts + 1,
+             locked_until = CASE
+               WHEN failed_login_attempts + 1 >= 25 THEN $2::timestamptz + interval '24 hours'
+               WHEN failed_login_attempts + 1 >= 10 THEN $2::timestamptz + interval '15 minutes'
+               WHEN failed_login_attempts + 1 >= 5 THEN $2::timestamptz + interval '1 minute'
+               ELSE locked_until
+             END,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING failed_login_attempts, locked_until`,
+        [userId, now.toISOString()],
+      );
+      const row = result.rows[0];
+      const failedAttempts = row?.failed_login_attempts ?? 0;
+      return {
+        failedAttempts,
+        lockedUntil: toOptionalIso(row?.locked_until),
+        lockoutTriggered: failedAttempts === 25,
+      };
+    });
+  }
+
+  clearLoginFailures(userId: string): Promise<void> {
+    return withDatabaseError('auth_login_failure_clear', async () => {
+      await this.pool.query(
+        `UPDATE users
+         SET failed_login_attempts = 0, locked_until = NULL, updated_at = now()
+         WHERE id = $1 AND (failed_login_attempts <> 0 OR locked_until IS NOT NULL)`,
+        [userId],
+      );
+    });
+  }
+}
+
+function toOptionalIso(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }

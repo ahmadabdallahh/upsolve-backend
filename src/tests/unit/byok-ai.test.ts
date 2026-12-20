@@ -112,6 +112,59 @@ describe('BYOK helpers', () => {
     })).toBe('sk-rotating-secret');
   });
 
+  it('maps configured versions deterministically and decrypts after removing the previous key', () => {
+    const key1 = Buffer.alloc(32, 11);
+    const key2 = Buffer.alloc(32, 12);
+    const key3 = Buffer.alloc(32, 13);
+    process.env.BYOK_ENCRYPTION_KEY = key1.toString('base64');
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.BYOK_ENCRYPTION_KEY_VERSION;
+    delete process.env.BYOK_ENCRYPTION_KEYS;
+    const oldEncrypted = encryptApiKey('sk-map-rotation', { userId: 'user-m', provider: 'gemini' });
+
+    process.env.BYOK_ENCRYPTION_KEY = key2.toString('base64');
+    process.env.BYOK_ENCRYPTION_KEY_PREVIOUS = key1.toString('base64');
+    const midEncrypted = encryptApiKey('sk-map-rotation', { userId: 'user-m', provider: 'gemini' });
+    expect(midEncrypted.keyVersion).toBe(oldEncrypted.keyVersion + 1);
+    expect(decryptApiKey(oldEncrypted.encryptedKey, {
+      keyVersion: oldEncrypted.keyVersion,
+      userId: 'user-m',
+      provider: 'gemini',
+    })).toBe('sk-map-rotation');
+
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    process.env.BYOK_ENCRYPTION_KEY = key3.toString('base64');
+    process.env.BYOK_ENCRYPTION_KEY_PREVIOUS = key2.toString('base64');
+    // A mid-rotation row shares the inferred version with the new key; fallback keys still decrypt it.
+    expect(decryptApiKey(midEncrypted.encryptedKey, {
+      keyVersion: midEncrypted.keyVersion,
+      userId: 'user-m',
+      provider: 'gemini',
+    })).toBe('sk-map-rotation');
+
+    process.env.BYOK_ENCRYPTION_KEY = key3.toString('base64');
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    process.env.BYOK_ENCRYPTION_KEYS = JSON.stringify({
+      '1': key1.toString('base64'),
+      '2': key2.toString('base64'),
+    });
+    expect(getCurrentKeyVersion()).toBe(3);
+    const mappedEncrypted = encryptApiKey('sk-map-rotation', { userId: 'user-m', provider: 'gemini' });
+    expect(mappedEncrypted.keyVersion).toBe(3);
+    expect(decryptApiKey(mappedEncrypted.encryptedKey, {
+      keyVersion: mappedEncrypted.keyVersion,
+      userId: 'user-m',
+      provider: 'gemini',
+    })).toBe('sk-map-rotation');
+
+    process.env.BYOK_ENCRYPTION_KEY = key2.toString('base64');
+    process.env.BYOK_ENCRYPTION_KEYS = JSON.stringify({
+      '1': key1.toString('base64'),
+      '2': key2.toString('base64'),
+    });
+    expect(getCurrentKeyVersion()).toBe(2);
+  });
+
   it('skips credentials changed concurrently during rotation via CAS', async () => {
     process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString('base64');
     delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;

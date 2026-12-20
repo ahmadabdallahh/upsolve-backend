@@ -21,7 +21,7 @@ Per-user quotas exist now to stop one user or a busy day from exhausting the sha
 | Control | Default | Configuration |
 |---------|---------|---------------|
 | Shared server-wide Gemini section-request budget per UTC day | 1,000 | `GEMINI_DAILY_REQUEST_BUDGET` |
-| Per-account Gemini section-request budget per UTC day | 50 (~10 full analyses at 5 section requests each; capped by global budget) | `GEMINI_PER_USER_DAILY_BUDGET` (optional, read by the AI quota service; default 50) |
+| Per-account Gemini section-request budget per UTC day | 50 (~10 full analyses at 5 section requests each; capped by global budget) | `GEMINI_PER_USER_DAILY_BUDGET` (validated once in `src/config/env.ts` by the schema and passed into the AI quota service; default 50) |
 | New analysis creation rate | Up to 10/hour/user (20/hour/IP) | `analysis-create` endpoint rate limit |
 
 - Each full analysis makes 5 Gemini section requests (performance, topics, difficulty, consistency, recommendations), so 50 section requests/account/day allows about 10 complete server-key analyses; the quota is counted in **section requests**, not analyses.

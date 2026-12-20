@@ -7,7 +7,11 @@ import type { CodeforcesClient } from '../codeforces/codeforces.client';
 import type { NormalizedProblem } from '../codeforces/normalizer';
 import type { ProblemsetCache } from '../recommendations/problemset-cache';
 import { selectWeakTags } from '../recommendations/recommendation.reason';
-import { TRAINING_PLAN_TARGET_ITEMS, selectTrainingProblems } from './training.selector';
+import {
+  TRAINING_PLAN_TARGET_ITEMS,
+  deriveMissedOpportunityPriorities,
+  selectTrainingProblems,
+} from './training.selector';
 import type {
   TrainingPlan,
   TrainingPlanGenerator,
@@ -316,8 +320,8 @@ export class TrainingService implements TrainingPlanGenerator {
       if (!analysis) throw new NotFoundError();
       const savedHandle = await this.repository.findSavedHandle(userId);
       if (
-        !savedHandle
-        || analysis.codeforcesUsername.toLowerCase() !== savedHandle.toLowerCase()
+        savedHandle
+        && analysis.codeforcesUsername.toLowerCase() !== savedHandle.toLowerCase()
       ) {
         logger.warn('training.plan_skipped_handle_mismatch', { analysisId });
         await this.completeGenerationJob(userId, analysisId, claimToken);
@@ -407,7 +411,12 @@ export class TrainingService implements TrainingPlanGenerator {
       }
       throw error;
     }
-    const selected = selectTrainingProblems({ report, submissions, catalog });
+    const selected = selectTrainingProblems({
+      report,
+      submissions,
+      catalog,
+      missedOpportunities: deriveMissedOpportunityPriorities(report, submissions),
+    });
     if (selected.length < TRAINING_PLAN_TARGET_ITEMS) {
       if (options.mode === 'manual') {
         throw new HttpError(

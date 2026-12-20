@@ -319,7 +319,7 @@ describe('ops modules', () => {
     expect(budget.refund).toHaveBeenCalledTimes(2);
   });
 
-  it('refunds global and user quota exactly once when the request aborts before provider return', async () => {
+  it('keeps quota consumed when the client aborts after provider dispatch', async () => {
     const globalRefund = jest.fn().mockResolvedValue(undefined);
     const userRefund = jest.fn().mockResolvedValue(undefined);
     const quota = {
@@ -354,9 +354,8 @@ describe('ops modules', () => {
     controller.abort(reason);
 
     await expect(pending).rejects.toBe(reason);
-    expect(globalRefund).toHaveBeenCalledTimes(1);
-    expect(userRefund).toHaveBeenCalledTimes(1);
-    expect(userRefund).toHaveBeenCalledWith('user-1');
+    expect(globalRefund).not.toHaveBeenCalled();
+    expect(userRefund).not.toHaveBeenCalled();
   });
 
   it('persists optional headers through the outbox and includes them in delivery', async () => {

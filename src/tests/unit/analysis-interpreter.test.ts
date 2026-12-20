@@ -132,6 +132,52 @@ describe('GeminiAnalysisInterpreter', () => {
     expect(generator.generateJson).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
   });
+  it('does not refund quota when the client aborts after provider dispatch', async () => {
+    const refund = jest.fn().mockResolvedValue(undefined);
+    const generator: GeminiJsonGenerator = {
+      generateJson: jest.fn().mockImplementation(
+        (_prompt: string, _schema: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      ),
+      refund,
+    };
+    const interpreter = new GeminiAnalysisInterpreter(generator, {
+      sleep: jest.fn().mockResolvedValue(undefined),
+    });
+    const controller = new AbortController();
+    const reason = new Error('client disconnected');
+
+    const pending = interpreter.generateSection('performance', input, controller.signal);
+    await Promise.resolve();
+    controller.abort(reason);
+
+    await expect(pending).rejects.toBe(reason);
+    expect(generator.generateJson).toHaveBeenCalledTimes(1);
+    expect(refund).not.toHaveBeenCalled();
+  });
+
+  it('still refunds quota on provider timeout after dispatch', async () => {
+    const refund = jest.fn().mockResolvedValue(undefined);
+    const generator: GeminiJsonGenerator = {
+      generateJson: jest.fn().mockImplementation(
+        (_prompt: string, _schema: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }),
+      ),
+      refund,
+    };
+    const interpreter = new GeminiAnalysisInterpreter(generator, {
+      timeoutMs: 5,
+      sleep: jest.fn().mockResolvedValue(undefined),
+      random: () => 0,
+    });
+
+    await expect(interpreter.generateSection('performance', input, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'AI_PROVIDER_TIMEOUT' });
+    expect(refund).toHaveBeenCalledTimes(2);
+  });
+
   it('refunds the generator quota on provider errors and invalid output', async () => {
     const failingRefund = jest.fn().mockResolvedValue(undefined);
     const failingGenerator: GeminiJsonGenerator = {

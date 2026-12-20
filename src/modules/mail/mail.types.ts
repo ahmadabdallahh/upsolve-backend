@@ -6,6 +6,7 @@ export interface MailDelivery {
   sendTwoFactorCode(email: string, code: string): Promise<void>;
   sendAnalysisCompleted(email: string, analysisId: string): Promise<void>;
   sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void>;
+  sendAccountLocked?(email: string): Promise<void>;
 }
 
 export interface MailTransport {

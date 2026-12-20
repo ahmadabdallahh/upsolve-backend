@@ -23,13 +23,16 @@ export interface WeeklyDigestConfig {
   hmacSecret: string;
   frontendUrl: string;
   batchSize?: number;
+  maxUsers?: number;
   intervalMs?: number;
 }
 
 export const WEEKLY_DIGEST_BATCH_SIZE = 500;
+export const WEEKLY_DIGEST_MAX_USERS_PER_RUN = 2_000;
 export const WEEKLY_DIGEST_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 export const WEEKLY_DIGEST_NEW_USER_DAYS = 30;
 let lastDigestRunAt: number | undefined;
+let nextDigestCursor: string | null = null;
 
 export interface WeeklyDigestMessage {
   to: string;
@@ -96,10 +99,15 @@ export async function enqueueWeeklyTrainingDigests(
   );
   const frontendUrl = config.frontendUrl.replace(/\/+$/, '');
   const batchSize = Math.max(1, config.batchSize ?? WEEKLY_DIGEST_BATCH_SIZE);
+  const maxUsers = Math.max(1, config.maxUsers ?? WEEKLY_DIGEST_MAX_USERS_PER_RUN);
   return withDatabaseError('training_weekly_digest', async () => {
     let enqueued = 0;
-    let cursor: string | null = null;
+    let cursor: string | null = nextDigestCursor;
+    let scanned = 0;
     for (;;) {
+      const remaining = maxUsers - scanned;
+      if (remaining <= 0) break;
+      const limit = Math.min(batchSize, remaining);
       const candidates: { rows: DigestCandidateRow[] } = await pool.query<DigestCandidateRow>(
         `SELECT u.id AS user_id, u.email,
            tp.week_start::text AS week_start,
@@ -112,15 +120,19 @@ export async function enqueueWeeklyTrainingDigests(
          LEFT JOIN training_plan_items tpi ON tpi.plan_id = tp.id
          WHERE u.is_verified = true
            AND u.deactivated_at IS NULL
-           AND COALESCE((up.notifications->>'weeklySummary')::boolean, true) = true
+           AND LOWER(COALESCE(up.notifications->>'weeklySummary', 'true'))
+             NOT IN ('false', '0', 'off', 'no')
            AND (tp.id IS NOT NULL OR u.created_at >= $3)
            AND ($1::uuid IS NULL OR u.id > $1::uuid)
          GROUP BY u.id, u.email, tp.id, tp.week_start, tp.summary
          ORDER BY u.id
          LIMIT $2`,
-        [cursor, batchSize, recentCutoff],
+        [cursor, limit, recentCutoff],
       );
-      if (candidates.rows.length === 0) break;
+      if (candidates.rows.length === 0) {
+        cursor = null;
+        break;
+      }
       for (const row of candidates.rows) {
         const token = createUnsubscribeToken(config.hmacSecret, row.user_id, current);
         const message = buildWeeklyDigestMessage(row.email, {
@@ -133,7 +145,7 @@ export async function enqueueWeeklyTrainingDigests(
         }, {
           trainingUrl: `${frontendUrl}/training`,
           reportUrl: `${frontendUrl}/dashboard`,
-          unsubscribeUrl: `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`,
+          unsubscribeUrl: `${frontendUrl}/unsubscribe#token=${encodeURIComponent(token)}`,
           oneClickUnsubscribeUrl:
             `${frontendUrl}/api/v1/preferences/unsubscribe/one-click?token=${encodeURIComponent(token)}`,
         });
@@ -158,9 +170,14 @@ export async function enqueueWeeklyTrainingDigests(
         );
         enqueued += inserted.rowCount ?? 0;
       }
+      scanned += candidates.rows.length;
       cursor = candidates.rows[candidates.rows.length - 1]!.user_id;
-      if (candidates.rows.length < batchSize) break;
+      if (candidates.rows.length < limit) {
+        cursor = null;
+        break;
+      }
     }
+    nextDigestCursor = cursor;
     return enqueued;
   });
 }
@@ -190,4 +207,5 @@ export async function enqueueWeeklyTrainingDigestsIfDue(
 
 export function resetWeeklyDigestScheduleForTests(): void {
   lastDigestRunAt = undefined;
+  nextDigestCursor = null;
 }

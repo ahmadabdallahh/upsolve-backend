@@ -1,10 +1,17 @@
 import connectPgSimple from 'connect-pg-simple';
 import session from 'express-session';
 import type { Pool } from 'pg';
-import type { Environment } from './env';
+import { isProductionRuntime, type Environment } from './env';
 import { AUTHENTICATED_SESSION_MAX_AGE_MS } from '../modules/auth/session-lifetime';
 
 export const SESSION_MAX_AGE_MS = AUTHENTICATED_SESSION_MAX_AGE_MS;
+
+export function isSecureSessionCookie(
+  config: Pick<Environment, 'NODE_ENV'>,
+  input: Record<string, string | undefined> = process.env,
+): boolean {
+  return config.NODE_ENV === 'production' || isProductionRuntime(input);
+}
 
 export function createSessionMiddleware(pool: Pool, config: Environment) {
   const PostgreSqlStore = connectPgSimple(session);
@@ -26,7 +33,7 @@ export function createSessionMiddleware(pool: Pool, config: Environment) {
     rolling: false,
     cookie: {
       httpOnly: true,
-      secure: config.NODE_ENV === 'production',
+      secure: isSecureSessionCookie(config),
       sameSite: config.SESSION_COOKIE_SAME_SITE,
       maxAge: SESSION_MAX_AGE_MS,
       path: '/',

@@ -100,4 +100,26 @@ describe('PostgresAuthRepository email index usage', () => {
     expect(calls[0]?.text).toContain('lower(email) = lower($1)');
     expect(calls[1]?.text).toContain('lower(email) = lower($1)');
   });
+
+  it('records progressive failed-login lockouts and clears them', async () => {
+    const now = new Date('2026-01-03T10:00:00.000Z');
+    const { repository, calls } = createRepository((text) => {
+      if (text.includes('UPDATE users') && text.includes('failed_login_attempts = failed_login_attempts + 1')) {
+        return { rows: [{ failed_login_attempts: 25, locked_until: '2026-01-04T10:00:00.000Z' }] };
+      }
+      return { rowCount: 1 };
+    });
+    await expect(repository.recordLoginFailure(userId, now)).resolves.toEqual({
+      failedAttempts: 25,
+      lockedUntil: '2026-01-04T10:00:00.000Z',
+      lockoutTriggered: true,
+    });
+    const update = calls.find((call) => call.text.includes('failed_login_attempts = failed_login_attempts + 1'));
+    expect(update?.text).toContain("interval '1 minute'");
+    expect(update?.text).toContain("interval '15 minutes'");
+    expect(update?.text).toContain("interval '24 hours'");
+    expect(update?.values).toEqual([userId, now.toISOString()]);
+    await repository.clearLoginFailures(userId);
+    expect(calls.some((call) => call.text.includes('failed_login_attempts = 0'))).toBe(true);
+  });
 });

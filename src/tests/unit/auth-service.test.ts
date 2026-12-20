@@ -26,6 +26,12 @@ function createService(
     confirmEmail: jest.fn().mockResolvedValue(true),
     resetPassword: jest.fn().mockResolvedValue(true),
     reactivateAccount: jest.fn().mockResolvedValue(true),
+    recordLoginFailure: jest.fn().mockResolvedValue({
+      failedAttempts: 1,
+      lockedUntil: null,
+      lockoutTriggered: false,
+    }),
+    clearLoginFailures: jest.fn().mockResolvedValue(undefined),
     ...repositoryOverrides,
   };
   const mailer: MailDelivery = {
@@ -132,7 +138,8 @@ describe('AuthService', () => {
       codeHash: createProtectedToken(SECRET, 'email_verification', existingId, sentCode),
       expiresAt: expect.any(Date),
       clearPasswordOnConfirm: true,
-      forceNew: true,
+      forceNew: false,
+      pendingPasswordHash: 'new-hash',
     });
     expect(mailer.sendVerification).toHaveBeenCalledWith('coder@example.com', sentCode);
   });
@@ -196,7 +203,8 @@ describe('AuthService', () => {
       await jest.advanceTimersByTimeAsync(5);
       await expect(forgot).resolves.toBeUndefined();
       await expect(resend).resolves.toBeUndefined();
-      expect(mailer.sendPasswordReset).toHaveBeenCalledWith('missing@example.com', expect.any(String));
+      expect(mailer.sendPasswordReset).not.toHaveBeenCalled();
+      expect(mailer.sendVerification).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
@@ -341,5 +349,112 @@ describe('AuthService', () => {
       ),
     });
     expect(disabled.mailer.sendTwoFactorCode).not.toHaveBeenCalled();
+  });
+
+  it('progressively locks accounts after repeated failed logins, audits lockout, emails once, and clears on success', async () => {
+    const recordLoginFailure = jest.fn()
+      .mockResolvedValueOnce({ failedAttempts: 4, lockedUntil: null, lockoutTriggered: false })
+      .mockResolvedValueOnce({ failedAttempts: 5, lockedUntil: '2026-01-03T10:01:00.000Z', lockoutTriggered: false });
+    const clearLoginFailures = jest.fn().mockResolvedValue(undefined);
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const sendAccountLocked = jest.fn().mockResolvedValue(undefined);
+    const passwords: PasswordHasher = {
+      hash: jest.fn().mockResolvedValue('hash'),
+      compare: jest.fn().mockResolvedValue(false),
+    };
+    const repository = {
+      createLocalAccount: jest.fn(),
+      findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
+      findByEmail: jest.fn(),
+      issueVerification: jest.fn(),
+      verifyTwoFactor: jest.fn(),
+      createTwoFactorChallenge: jest.fn(),
+      consumeTwoFactorChallenge: jest.fn(),
+      hasActiveTwoFactorChallenge: jest.fn(),
+      confirmEmail: jest.fn(),
+      resetPassword: jest.fn(),
+      reactivateAccount: jest.fn(),
+      recordLoginFailure,
+      clearLoginFailures,
+    } as unknown as AuthRepository;
+    const mailer: MailDelivery = {
+      sendVerification: jest.fn(),
+      sendPasswordReset: jest.fn(),
+      sendEmailChangeVerification: jest.fn(),
+      sendEmailChanged: jest.fn(),
+      sendTwoFactorCode: jest.fn(),
+      sendAnalysisCompleted: jest.fn(),
+      sendAnalysisFailed: jest.fn(),
+      sendAccountLocked,
+    };
+    const now = new Date('2026-01-03T10:00:00.000Z');
+    const service = new AuthService(repository, mailer, passwords, {
+      hmacSecret: SECRET,
+      bcryptRounds: 12,
+      now: () => now,
+    }, audit as never);
+    await expect(service.login({ identifier: user.email, password: 'bad' }))
+      .rejects.toMatchObject({ status: 401 });
+    await expect(service.login({ identifier: user.email, password: 'bad' }))
+      .rejects.toMatchObject({ status: 401 });
+    expect(recordLoginFailure).toHaveBeenNthCalledWith(1, user.id, now);
+    expect(recordLoginFailure).toHaveBeenNthCalledWith(2, user.id, now);
+
+    (repository.findByIdentifier as jest.Mock).mockResolvedValueOnce({
+      ...user,
+      passwordHash: 'stored-hash',
+      lockedUntil: '2026-01-03T10:01:00.000Z',
+    });
+    await expect(service.login({ identifier: user.email, password: 'good' }))
+      .rejects.toMatchObject({ status: 429, code: 'ACCOUNT_LOCKED' });
+    expect(passwords.compare).toHaveBeenCalledTimes(2);
+
+    const lockoutService = new AuthService(
+      {
+        ...repository,
+        findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: 'stored-hash' }),
+        recordLoginFailure: jest.fn().mockResolvedValue({
+          failedAttempts: 25,
+          lockedUntil: '2026-01-04T10:00:00.000Z',
+          lockoutTriggered: true,
+        }),
+      } as unknown as AuthRepository,
+      mailer,
+      passwords,
+      { hmacSecret: SECRET, bcryptRounds: 12, now: () => now },
+      audit as never,
+    );
+    await expect(lockoutService.login({ identifier: user.email, password: 'bad' }))
+      .rejects.toMatchObject({ status: 401 });
+    expect(audit.record).toHaveBeenCalledWith(user.id, 'account_locked', undefined);
+    expect(sendAccountLocked).toHaveBeenCalledWith(user.email);
+
+    (repository.findByIdentifier as jest.Mock).mockResolvedValueOnce({ ...user, passwordHash: 'stored-hash' });
+    (passwords.compare as jest.Mock).mockResolvedValueOnce(true);
+    await expect(service.login({ identifier: user.email, password: 'good' }))
+      .resolves.toMatchObject({ twoFactorRequired: false });
+    expect(clearLoginFailures).toHaveBeenCalledWith(user.id);
+  });
+
+  it('sends at most one claim mail within the cooldown when collisions repeat', async () => {
+    const { service, repository, mailer } = createService({
+      createLocalAccount: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue({
+        id: user.id,
+        isVerified: false,
+        passwordHash: 'squatter-hash',
+      }),
+      issueVerification: jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false),
+    });
+    const input = { username: 'coder_17', email: 'coder@example.com', password: 'a secure passphrase' };
+    await service.signup(input);
+    await service.signup(input);
+    expect(repository.issueVerification).toHaveBeenCalledTimes(2);
+    expect(repository.issueVerification).toHaveBeenLastCalledWith(expect.objectContaining({
+      forceNew: false,
+      pendingPasswordHash: 'new-hash',
+      clearPasswordOnConfirm: true,
+    }));
+    expect(mailer.sendVerification).toHaveBeenCalledTimes(1);
   });
 });

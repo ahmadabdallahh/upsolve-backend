@@ -1,4 +1,5 @@
 import {
+  accountLockedMessage,
   analysisCompletedMessage,
   analysisFailedMessage,
   emailChangeVerificationMessage,
@@ -38,6 +39,10 @@ export abstract class MessageMailDelivery implements MailDelivery {
 
   sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void> {
     return this.deliver(analysisFailedMessage(email, analysisId, errorCode, this.frontendUrl));
+  }
+
+  sendAccountLocked(email: string): Promise<void> {
+    return this.deliver(accountLockedMessage(email));
   }
 
   protected abstract deliver(message: MailMessage): Promise<void>;

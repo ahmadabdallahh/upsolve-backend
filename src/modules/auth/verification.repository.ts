@@ -47,6 +47,14 @@ export class VerificationRepository {
           [input.userId, input.email, verified],
         );
         if (!account.rows[0]) return false;
+        if (input.pendingPasswordHash !== undefined && input.purpose === 'email_verification') {
+          await client.query(
+            `UPDATE users SET pending_password_hash = $2, updated_at = now() WHERE id = $1`,
+            [input.userId, input.pendingPasswordHash],
+          );
+        }
+        // Collision claims keep an existing unconsumed code confirmable during the
+        // cooldown: the pending password above still moves to the latest signup.
         if (!input.forceNew && await hasRecentVerification(client, input.userId, input.purpose, false)) {
           return false;
         }
@@ -77,7 +85,9 @@ export class VerificationRepository {
         await client.query(
           `UPDATE users
            SET is_verified = true,
-               password_hash = CASE WHEN $2::boolean THEN NULL ELSE password_hash END,
+               password_hash = CASE WHEN $2::boolean THEN NULL
+                 ELSE COALESCE(pending_password_hash, password_hash) END,
+               pending_password_hash = NULL,
                password_cleared_reason = CASE WHEN $2::boolean THEN 'email_verification_claim'
                  ELSE password_cleared_reason END,
                updated_at = now()
@@ -119,7 +129,12 @@ export class VerificationRepository {
         if (!record) return false;
         await client.query(
           `UPDATE users
-           SET password_hash = $1, password_cleared_reason = NULL, updated_at = now()
+           SET password_hash = $1,
+               pending_password_hash = NULL,
+               failed_login_attempts = 0,
+               locked_until = NULL,
+               password_cleared_reason = NULL,
+               updated_at = now()
            WHERE id = $2`,
           [input.passwordHash, record.user_id],
         );

@@ -10,6 +10,9 @@ import {
   type AnalysisVisualizations,
 } from '../analysis/analysis-report-access';
 import type { AnalysisStatus } from '../analysis/analysis.types';
+import type { PasswordHasher } from '../auth/auth.types';
+import { assertAccountReauth } from '../users/account.helpers';
+import type { ReauthProof } from '../users/account.types';
 import type {
   AdminAnalysisStatus,
   AdminAnalysisSummary,
@@ -61,8 +64,33 @@ export interface AdminCoachStudentsResult {
   nextCursor: string | null;
 }
 
+export interface AdminReauth {
+  findAccount(userId: string): Promise<{ passwordHash: string | null } | null>;
+  passwords: PasswordHasher;
+}
+
+export interface AdminServiceDeps {
+  reauth?: AdminReauth;
+}
+
 export class AdminService {
-  constructor(private readonly repository: AdminRepository) {}
+  constructor(
+    private readonly repository: AdminRepository,
+    private readonly deps: AdminServiceDeps = {},
+  ) {}
+
+  private async assertReauth(actorUserId: string, proof?: ReauthProof): Promise<void> {
+    const reauth = this.deps.reauth;
+    if (!reauth) return;
+    const account = await reauth.findAccount(actorUserId);
+    if (!account) throw new NotFoundError();
+    await assertAccountReauth(
+      reauth.passwords,
+      account.passwordHash,
+      proof ?? { recentReauth: false },
+      'Re-enter your password or sign in with Google again before changing admin settings.',
+    );
+  }
 
   async listUsers(options: AdminListUsersOptions): Promise<{
     users: AdminUserSummary[];
@@ -102,7 +130,9 @@ export class AdminService {
     targetUserId: string,
     role: UserRole,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<AdminUserSummary> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.changeRole({
       actorUserId,
       targetUserId,
@@ -116,7 +146,9 @@ export class AdminService {
     actorUserId: string,
     targetUserId: string,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<AdminUserSummary> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.deactivateUser({
       actorUserId,
       targetUserId,
@@ -129,7 +161,9 @@ export class AdminService {
     actorUserId: string,
     targetUserId: string,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<AdminUserSummary> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.reactivateUser({
       actorUserId,
       targetUserId,
@@ -142,7 +176,9 @@ export class AdminService {
     actorUserId: string,
     targetUserId: string,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<{ userId: string; revokedSessions: number }> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.revokeSessions({
       actorUserId,
       targetUserId,
@@ -182,7 +218,9 @@ export class AdminService {
     coachId: string,
     studentId: string,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<CoachLinkRecord> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.assignCoachLink({
       actorUserId,
       coachId,
@@ -205,7 +243,9 @@ export class AdminService {
     coachId: string,
     studentId: string,
     context: RequestAuditContext,
+    proof?: ReauthProof,
   ): Promise<void> {
+    await this.assertReauth(actorUserId, proof);
     const outcome = await this.repository.unassignCoachLink({
       actorUserId,
       coachId,

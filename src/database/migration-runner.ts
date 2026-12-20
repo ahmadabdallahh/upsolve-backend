@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { inTransaction } from './transaction';
+import { logger } from '../utils/logger';
 
 const MIGRATION_LOCK_ID = 1_129_257_289;
 const MIGRATION_NAME_PATTERN = /^\d{3}_[a-z0-9_]+\.sql$/;
@@ -99,7 +100,12 @@ async function verifyAppliedChecksums(
 ): Promise<void> {
   for (const row of rows) {
     const expected = checksums.get(row.filename);
-    if (!expected) continue;
+    if (!expected) {
+      // Why: legacy production rows were renamed/deleted; warn loudly but do not
+      // fail deploys for historical orphan records (including null checksums).
+      logger.warn('database.migration_file_missing', { migration: row.filename });
+      continue;
+    }
     if (row.checksum === null) {
       if (options.backfill) {
         await client.query(
@@ -234,8 +240,17 @@ export async function assertAppliedMigrations(
   const checksums = checksumMap(ordered);
   const client = await pool.connect();
   try {
-    await ensureSchemaMigrationsTable(client);
-    const rows = await loadAppliedMigrations(client);
+    // Why: assert/readiness path must be read-only (no CREATE/ALTER DDL).
+    let rows: AppliedMigrationRow[];
+    try {
+      rows = await loadAppliedMigrations(client);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === '42P01' || code === '42703') {
+        throw new Error('Database schema is behind: schema_migrations table or checksum column is missing.', { cause: error });
+      }
+      throw error;
+    }
     await verifyAppliedChecksums(client, rows, checksums, { backfill: false });
     const appliedNames = new Set(rows.map(({ filename }) => filename));
     const missing = ordered.filter((migration) => !appliedNames.has(migration.name));

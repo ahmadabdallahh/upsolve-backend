@@ -368,4 +368,65 @@ describe('AdminService', () => {
     expect(result.events).toHaveLength(1);
     expect(result.nextCursor).not.toBeNull();
   });
+
+  it('requires step-up reauthentication for every admin mutation when configured', async () => {
+    const repository = createRepository();
+    repository.changeRole.mockResolvedValue({ status: 'changed', user });
+    repository.deactivateUser.mockResolvedValue({ status: 'changed', user });
+    repository.reactivateUser.mockResolvedValue({ status: 'changed', user });
+    repository.revokeSessions.mockResolvedValue({ status: 'revoked', revokedSessions: 1 });
+    repository.assignCoachLink.mockResolvedValue({
+      status: 'linked',
+      link: { coachId: adminId, studentId: targetId, createdBy: adminId, createdAt: user.createdAt },
+    });
+    repository.unassignCoachLink.mockResolvedValue({ status: 'removed' });
+    const passwords = {
+      hash: jest.fn(),
+      compare: jest.fn(async (password: string) => password === 'current-password'),
+    };
+    const reauth = {
+      findAccount: jest.fn(async () => ({ passwordHash: 'stored-hash' })),
+      passwords,
+    };
+    const service = new AdminService(repository, { reauth });
+
+    const mutations = [
+      () => service.changeRole(adminId, targetId, 'coach', context),
+      () => service.changeRole(adminId, targetId, 'coach', context, { recentReauth: true }),
+      () => service.deactivateUser(adminId, targetId, context),
+      () => service.deactivateUser(adminId, targetId, context, { password: 'wrong', recentReauth: false }),
+      () => service.reactivateUser(adminId, targetId, context),
+      () => service.revokeSessions(adminId, targetId, context),
+      () => service.assignCoachStudent(adminId, adminId, targetId, context),
+      () => service.unassignCoachStudent(adminId, adminId, targetId, context),
+    ];
+    await expect(mutations[0]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[1]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[2]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[3]!()).rejects.toMatchObject({ status: 403, code: 'INVALID_CURRENT_PASSWORD' });
+    await expect(mutations[4]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[5]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[6]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(mutations[7]!()).rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+
+    const proof = { password: 'current-password', recentReauth: false };
+    await expect(service.changeRole(adminId, targetId, 'coach', context, proof)).resolves.toEqual(user);
+    await expect(service.deactivateUser(adminId, targetId, context, proof)).resolves.toEqual(user);
+    await expect(service.reactivateUser(adminId, targetId, context, proof)).resolves.toEqual(user);
+    await expect(service.revokeSessions(adminId, targetId, context, proof))
+      .resolves.toEqual({ userId: targetId, revokedSessions: 1 });
+    await expect(service.assignCoachStudent(adminId, adminId, targetId, context, proof)).resolves.toMatchObject({
+      coachId: adminId,
+      studentId: targetId,
+    });
+    await expect(service.unassignCoachStudent(adminId, adminId, targetId, context, proof)).resolves.toBeUndefined();
+
+    const googleService = new AdminService(repository, {
+      reauth: { findAccount: jest.fn(async () => ({ passwordHash: null })), passwords },
+    });
+    await expect(googleService.revokeSessions(adminId, targetId, context, { recentReauth: false }))
+      .rejects.toMatchObject({ status: 403, code: 'REAUTH_REQUIRED' });
+    await expect(googleService.revokeSessions(adminId, targetId, context, { recentReauth: true }))
+      .resolves.toEqual({ userId: targetId, revokedSessions: 1 });
+  });
 });

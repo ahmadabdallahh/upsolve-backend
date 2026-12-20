@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { formatEnvErrors, parseEnv, SECRET_ENV_FIELDS } from '../../config/env';
+import { formatEnvErrors, isProductionRuntime, parseEnv, SECRET_ENV_FIELDS } from '../../config/env';
 
 const productionEnv: Record<string, string> = {
   NODE_ENV: 'production',
@@ -263,5 +263,38 @@ describe('environment parsing', () => {
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.NODE_ENV).toBe('production');
     expect(issuePaths({ ...withoutNodeEnv, VERCEL: '1', REDIS_URL: '' })).toContain('REDIS_URL');
+  });
+
+  it('treats Vercel production as production even when NODE_ENV=development', () => {
+    expect(isProductionRuntime({ NODE_ENV: 'development', VERCEL_ENV: 'production' })).toBe(true);
+    expect(isProductionRuntime({ NODE_ENV: 'development', VERCEL: '1' })).toBe(true);
+    expect(isProductionRuntime({ NODE_ENV: 'development' })).toBe(false);
+    expect(isProductionRuntime({ NODE_ENV: 'test', VERCEL: '1' })).toBe(false);
+
+    const prodWithDev = parseEnv({
+      ...productionEnv,
+      NODE_ENV: 'development',
+      VERCEL_ENV: 'production',
+    });
+    expect(prodWithDev.success).toBe(true);
+    if (prodWithDev.success) expect(prodWithDev.data.NODE_ENV).toBe('production');
+    expect(issuePaths({
+      ...productionEnv,
+      NODE_ENV: 'development',
+      VERCEL_ENV: 'production',
+      REDIS_URL: '',
+    })).toContain('REDIS_URL');
+    expect(issuePaths({
+      ...productionEnv,
+      NODE_ENV: 'development',
+      VERCEL_ENV: 'production',
+      SESSION_SECRET: 'replace-with-secret-0123456789abcdef',
+    })).toContain('SESSION_SECRET');
+    expect(issuePaths({
+      ...productionEnv,
+      NODE_ENV: 'development',
+      VERCEL: '1',
+      DATABASE_URL: 'postgresql://u:p@db.example.com/app',
+    })).toContain('DATABASE_URL');
   });
 });

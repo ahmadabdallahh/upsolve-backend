@@ -28,13 +28,12 @@ export interface UserAiQuota {
 
 export function resolvePerUserDailyBudget(
   globalLimit: number,
-  raw = process.env.GEMINI_PER_USER_DAILY_BUDGET,
+  configured: number = DEFAULT_PER_USER_DAILY_AI_BUDGET,
 ): number {
-  const parsed = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
-  const configured = Number.isInteger(parsed) && parsed > 0
-    ? parsed
+  const parsed = Number.isInteger(configured) && configured > 0
+    ? configured
     : DEFAULT_PER_USER_DAILY_AI_BUDGET;
-  return Math.max(1, Math.min(globalLimit, configured));
+  return Math.max(1, Math.min(globalLimit, parsed));
 }
 
 function utcDay(now: Date): string {

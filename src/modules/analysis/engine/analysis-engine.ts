@@ -27,7 +27,11 @@ export class DeterministicAnalysisEngine {
     const problems = indexProblems(submissions);
     const topicStatistics = calculateTopics(submissions);
     const activity = calculateActivity(submissions, problems.size, countSolved(problems));
-    const signals = calculateSignals(topicStatistics, activity.activityMetrics.uniqueProblemSolveRate);
+    const signals = calculateSignals(
+      topicStatistics,
+      activity.activityMetrics.uniqueProblemSolveRate,
+      activity.activityMetrics.uniqueProblemsAttempted,
+    );
     const topicStrengthMap = calculateTopicStrength(
       topicStatistics,
       signals.strengths,
@@ -55,7 +59,11 @@ export class DeterministicAnalysisEngine {
     const activity = calculateActivity(submissions, problems.size, countSolved(problems));
     await yieldFn();
     options.signal?.throwIfAborted();
-    const signals = calculateSignals(topicStatistics, activity.activityMetrics.uniqueProblemSolveRate);
+    const signals = calculateSignals(
+      topicStatistics,
+      activity.activityMetrics.uniqueProblemSolveRate,
+      activity.activityMetrics.uniqueProblemsAttempted,
+    );
     const topicStrengthMap = calculateTopicStrength(
       topicStatistics,
       signals.strengths,

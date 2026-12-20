@@ -26,6 +26,7 @@ export interface LogFields {
   configuredFromDomain?: string;
   smtpUserDomain?: string;
   selectedCount?: number;
+  migration?: string;
 }
 
 const MAX_ERROR_MESSAGE_LENGTH = 500;

@@ -383,6 +383,66 @@ describe('TrainingService', () => {
     expect(result.plan).toEqual(plan);
   });
 
+  it('auto-generates a plan from the completed analysis when no profile handle is saved', async () => {
+    const repository = makeRepository({
+      findSavedHandle: jest.fn().mockResolvedValue(null),
+      findCompletedAnalysis: jest.fn().mockResolvedValue(
+        sourceAnalysis(makeBaseReport(), 'new_user_handle'),
+      ),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.generateForAnalysis(userId, analysisId)).resolves.toBeUndefined();
+
+    expect(repository.findSavedHandle).toHaveBeenCalledWith(userId);
+    expect(repository.createActivePlan).toHaveBeenCalledWith(expect.objectContaining({
+      userId,
+      analysisId,
+      handle: 'new_user_handle',
+      items: expect.any(Array),
+    }), { onlyIfNewer: true });
+  });
+
+  it('wires derived missed-opportunity priorities into training selection', async () => {
+    const report = makeBaseReport();
+    report.ratingProgression = [{
+      contestId: 2000,
+      contestName: 'Round 2000',
+      date: '2026-01-01T00:00:00.000Z',
+      ratingBefore: 1500,
+      ratingAfter: 1600,
+      change: 100,
+    }];
+    const failedContestSubmission: NormalizedSubmission = {
+      ...solvedSubmission,
+      id: 99,
+      contestId: 2000,
+      problemIndex: 'A',
+      problemIdentity: '2000:A',
+      rating: 1400,
+      verdict: 'failed',
+      participantType: 'CONTESTANT',
+    };
+    const repository = makeRepository({
+      findSavedHandle: jest.fn().mockResolvedValue('tourist'),
+      findCompletedAnalysis: jest.fn().mockResolvedValue(sourceAnalysis(report)),
+    });
+    const { service } = makeService(repository, { submissions: [failedContestSubmission] });
+
+    await service.generateForAnalysis(userId, analysisId);
+
+    const items = (repository.createActivePlan as jest.Mock).mock.calls[0]?.[0].items as Array<{
+      problemIdentity: string;
+      origin: string;
+      reason: string;
+    }>;
+    expect(items[0]).toMatchObject({
+      problemIdentity: '2000:A',
+      origin: 'missed_contest',
+    });
+    expect(items[0]?.reason.startsWith('Missed contest problem (high priority):')).toBe(true);
+  });
+
   it('generates for a specific analysis and throws NotFoundError when it is missing', async () => {
     const repository = makeRepository();
     const { service } = makeService(repository);

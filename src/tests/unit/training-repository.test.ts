@@ -615,6 +615,7 @@ describe('PostgresTrainingRepository generation job fencing', () => {
     await repo.completeGenerationJob(userId, analysisId, 'token-1');
     let [sql, values] = (pool.query as jest.Mock).mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('claim_token = $3::uuid');
+    expect(sql).toContain('claim_token IS NULL');
     expect(values).toEqual([userId, analysisId, 'token-1']);
 
     await repo.completeGenerationJob(userId, analysisId);
@@ -625,6 +626,7 @@ describe('PostgresTrainingRepository generation job fencing', () => {
     await repo.rescheduleGenerationJob(userId, analysisId, 2, nextAttemptAt, 'token-1');
     [sql, values] = (pool.query as jest.Mock).mock.calls[2] as [string, unknown[]];
     expect(sql).toContain('claim_token = $5::uuid');
+    expect(sql).toContain('claim_token IS NULL');
     expect(sql).toContain('SET attempts = GREATEST(attempts, $3)');
     expect(values).toEqual([userId, analysisId, 2, nextAttemptAt, 'token-1']);
 

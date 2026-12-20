@@ -1,6 +1,8 @@
 import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
 import { deterministicAnalysisSchema } from '../../modules/analysis/engine/schemas/deterministic-analysis.schema';
 import type { NormalizedRatingChange, NormalizedSubmission, NormalizedProfile } from '../../modules/codeforces/normalizer';
+import { calculateSignals } from '../../modules/analysis/engine/evidence-signals';
+import type { TopicStatistic } from '../../modules/analysis/engine/analysis.types';
 
 const profile: NormalizedProfile = {
   handle: 'tourist',
@@ -205,6 +207,62 @@ describe('DeterministicAnalysisEngine', () => {
 
     expect(report.topicStatistics.map(({ tag }) => tag)).toEqual(['Zeta', 'alpha', 'beta']);
     expect(report.languageStatistics.map(({ language }) => language)).toEqual(['Python', 'Zig', 'rust']);
+  });
+
+  it('keeps strengths reachable at high overall solve rates and requires larger weakness samples', () => {
+    const topic = (tag: string, attempted: number, solved: number): TopicStatistic => ({
+      tag,
+      submissionCount: attempted,
+      acceptedSubmissionCount: solved,
+      uniqueProblemsAttempted: attempted,
+      uniqueProblemsSolved: solved,
+      solveRate: attempted ? solved / attempted : null,
+    });
+    const signals = calculateSignals([
+      topic('mastered', 30, 30),
+      topic('small_gap', 7, 4),
+      topic('real_gap', 100, 40),
+    ], 0.95, 1_000);
+
+    expect(signals.strengths.map(({ tag }) => tag)).toEqual(['mastered']);
+    expect(signals.weaknesses.map(({ tag }) => tag)).toEqual(['real_gap']);
+    expect(signals.weaknesses.some(({ tag }) => tag === 'small_gap')).toBe(false);
+  });
+
+  it('keeps strengths and the topic strength map coherent for high overall solve rates', () => {
+    const highRateSubmissions: NormalizedSubmission[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      highRateSubmissions.push(submission(
+        100 + index,
+        `40:${String.fromCharCode(65 + index)}`,
+        1_704_067_200 + index,
+        'accepted',
+        1200,
+        ['mastered'],
+        'GNU C++20',
+      ));
+    }
+    for (let index = 0; index < 10; index += 1) {
+      highRateSubmissions.push(submission(
+        200 + index,
+        `41:${String.fromCharCode(65 + index)}`,
+        1_704_067_200 + index,
+        index < 9 ? 'accepted' : 'failed',
+        1200,
+        ['solid'],
+        'GNU C++20',
+      ));
+    }
+    const report = new DeterministicAnalysisEngine().analyze({
+      profile,
+      submissions: highRateSubmissions,
+      ratingChanges: [],
+    });
+
+    expect(report.activityMetrics.uniqueProblemSolveRate).toBe(0.95);
+    expect(report.strengths.length).toBeGreaterThan(0);
+    expect(report.topicStrengthMap?.filter(({ state }) => state === 'strong').map(({ tag }) => tag))
+      .toEqual(expect.arrayContaining(report.strengths.map(({ tag }) => tag)));
   });
 
   it('rejects deterministic reports whose aggregate invariants do not hold', () => {

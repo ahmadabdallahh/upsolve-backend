@@ -83,17 +83,18 @@ export class AnalysisSectionRunner {
         // Discard primary outputs/checkpoints/SSE state so report metadata and events match the fallback.
         resetForFallback(state);
         try {
+          await checkpoint?.onCheckpoint?.({ outputs: {} });
           return await this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
         } catch (fallbackError) {
           if (signal.aborted || !(fallbackError instanceof AIProviderError)) throw fallbackError;
           if (!isQuotaExhausted(fallbackError)) throw fallbackError;
           await onSection(undefined);
-          return emitDeterministicFallback(deterministic, progressEvents, state);
+          return emitDeterministicFallback(deterministic, progressEvents, state, checkpoint);
         }
       }
       if (!isQuotaExhausted(error)) throw error;
       await onSection(undefined);
-      return emitDeterministicFallback(deterministic, progressEvents, state);
+      return emitDeterministicFallback(deterministic, progressEvents, state, checkpoint);
     }
   }
 
@@ -210,16 +211,18 @@ function resetForFallback(state: SectionRunState): void {
   state.provider = undefined;
 }
 
-function emitDeterministicFallback(
+async function emitDeterministicFallback(
   deterministic: DeterministicAnalysis,
   events: Pick<AnalysisEvents, 'progress' | 'section'>,
   state: SectionRunState,
-): SectionRunResult {
+  checkpoint?: SectionRunnerCheckpointOptions,
+): Promise<SectionRunResult> {
   resetForFallback(state);
   const result = deterministicFallback(deterministic);
   state.model = result.model;
   state.provider = result.provider;
   for (const { section, started, completed } of SECTION_ORDER) {
+    state.outputs[section] = result.interpretations[section];
     state.completed.add(section);
     state.started.add(section);
     state.completedProgress.add(section);
@@ -238,6 +241,11 @@ function emitDeterministicFallback(
     });
     events.section(section, result.interpretations[section]);
   }
+  await checkpoint?.onCheckpoint?.({
+    outputs: { ...state.outputs },
+    model: result.model,
+    provider: result.provider,
+  });
   return result;
 }
 

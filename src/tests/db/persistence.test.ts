@@ -171,6 +171,80 @@ describeDb('real PostgreSQL persistence', () => {
         expect(cleared.rows[0]?.password_cleared_reason).toBe('email_verification_claim');
     });
 
+    it('keeps the original signup code confirmable during cooldown and binds the latest pending password', async () => {
+        const id = randomUUID();
+        createdUserIds.push(id);
+        const username = `db_pre_${randomUUID().slice(0, 8)}`;
+        const email = `${username}@example.test`;
+        const originalCode = `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+        await authRepository.createLocalAccount({
+            id,
+            username,
+            email,
+            passwordHash: 'squatter-password-hash',
+            verificationHash: originalCode,
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+        // Victim signup collision during the 60s cooldown: no new code, pending password moves.
+        const claimHash = `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+        await expect(
+            authRepository.issueVerification({
+                email,
+                userId: id,
+                purpose: 'email_verification',
+                codeHash: claimHash,
+                expiresAt: new Date(Date.now() + 60_000),
+                clearPasswordOnConfirm: true,
+                forceNew: false,
+                pendingPasswordHash: 'victim-pending-hash',
+            }),
+        ).resolves.toBe(false);
+        // Original code still confirms and promotes the victim's pending password.
+        await expect(
+            authRepository.confirmEmail({
+                email,
+                userId: id,
+                codeHash: originalCode,
+            }),
+        ).resolves.toBe(true);
+        await expect(authRepository.findByIdentifier(email)).resolves.toMatchObject({
+            id,
+            isVerified: true,
+            passwordHash: 'victim-pending-hash',
+        });
+        const pending = await pool.query<{ pending_password_hash: string | null }>(
+            'SELECT pending_password_hash FROM users WHERE id = $1',
+            [id],
+        );
+        expect(pending.rows[0]?.pending_password_hash).toBeNull();
+    });
+
+    it('persists progressive login lockout counters and clears them through the repository', async () => {
+        const account = await createVerifiedAccount('lockout');
+        const now = new Date('2026-01-03T10:00:00.000Z');
+        let state;
+        for (let attempt = 1; attempt <= 25; attempt += 1) {
+            state = await authRepository.recordLoginFailure(account.id, now);
+        }
+        expect(state).toMatchObject({ failedAttempts: 25, lockoutTriggered: true });
+        expect(state?.lockedUntil).not.toBeNull();
+        const locked = await authRepository.findByIdentifier(account.email);
+        expect(locked?.failedLoginAttempts).toBe(25);
+        expect(locked?.lockedUntil).not.toBeNull();
+        await authRepository.clearLoginFailures(account.id);
+        const cleared = await authRepository.findByIdentifier(account.email);
+        expect(cleared).toMatchObject({ failedLoginAttempts: 0, lockedUntil: null });
+    });
+
+    it('renames demo_accounts.password to password_hash', async () => {
+        const columns = await pool.query<{ column_name: string }>(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'demo_accounts'`,
+        );
+        const names = columns.rows.map(({ column_name }) => column_name);
+        expect(names).toContain('password_hash');
+        expect(names).not.toContain('password');
+    });
     it('persists profile updates and enforces username availability', async () => {
         const first = await createVerifiedAccount('profile');
         const second = await createVerifiedAccount('profile');

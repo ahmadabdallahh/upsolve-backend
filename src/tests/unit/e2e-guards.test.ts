@@ -1,5 +1,6 @@
 import {
     DEMO_ACCOUNTS,
+    assertDemoAccountsAllowed,
     assertSafeE2eDatabase,
     cleanupDemoAccounts,
     databaseUrlHost,
@@ -78,5 +79,13 @@ describe('E2E database and seed guards', () => {
         expect(calls.find((call) => call.sql.includes('DELETE FROM users'))?.values).toEqual([usernames]);
         expect(calls.find((call) => call.sql.includes('DELETE FROM demo_accounts'))?.values).toEqual([usernames]);
         expect(client.release).toHaveBeenCalled();
+    });
+
+    it('refuses demo account seeding in production runtimes', () => {
+        expect(() => assertDemoAccountsAllowed({ NODE_ENV: 'development' })).not.toThrow();
+        expect(() => assertDemoAccountsAllowed({ NODE_ENV: 'production' }))
+            .toThrow('Demo accounts may only be seeded outside production');
+        expect(() => assertDemoAccountsAllowed({ NODE_ENV: 'development', VERCEL_ENV: 'production' }))
+            .toThrow('Demo accounts may only be seeded outside production');
     });
 });

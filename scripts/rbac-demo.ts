@@ -4,7 +4,7 @@ import bcrypt from 'bcrypt';
 import request from 'supertest';
 import { pool } from '../src/config/database';
 import { env } from '../src/config/env';
-import { assertSafeE2eDatabase, resolveDemoPassword, shouldPrintDemoPassword } from './e2e-guards';
+import { assertDemoAccountsAllowed, assertSafeE2eDatabase, resolveDemoPassword, shouldPrintDemoPassword } from './e2e-guards';
 
 process.env.VERCEL = '1';
 
@@ -28,12 +28,12 @@ const DEMO_ACCOUNTS: DemoAccount[] = [
 async function seedDemoAccounts(passwordHash: string): Promise<void> {
   for (const account of DEMO_ACCOUNTS) {
     await pool.query(
-      `INSERT INTO demo_accounts (role, username, email, password)
+      `INSERT INTO demo_accounts (role, username, email, password_hash)
        VALUES ($1, $2, $3, $4)
        ON CONFLICT (role) DO UPDATE SET
          username = EXCLUDED.username,
          email = EXCLUDED.email,
-         password = EXCLUDED.password`,
+         password_hash = EXCLUDED.password_hash`,
       [account.role, account.username, account.email, passwordHash],
     );
   }
@@ -84,7 +84,11 @@ async function login(agent: ReturnType<typeof request.agent>, email: string, pas
 
 async function main() {
   assert.notEqual(env.NODE_ENV, 'production', 'Run demo accounts only outside production.');
-  assertSafeE2eDatabase(process.env);
+  assertDemoAccountsAllowed(process.env);
+  const target = assertSafeE2eDatabase(process.env);
+  if (target.remote) {
+    console.warn('E2E_ALLOW_REMOTE_DB=true: seeding demo admin/coach/user accounts into a remote database.');
+  }
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
   await seedDemoAccounts(passwordHash);
   const seededAccounts = await loadDemoAccounts();
@@ -108,7 +112,8 @@ async function main() {
     const link = await adminAgent
       .put(`/api/v1/admin/coaches/${coach.id}/students/${student.id}`)
       .set('Origin', env.FRONTEND_URL)
-      .set('X-CSRF-Token', adminLogin.csrf);
+      .set('X-CSRF-Token', adminLogin.csrf)
+      .send({ password: admin.password });
     assert.equal(link.status, 200, JSON.stringify(link.body));
 
     const adminMe = await adminAgent.get('/api/v1/users/me');

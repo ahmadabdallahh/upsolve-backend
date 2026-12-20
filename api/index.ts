@@ -74,7 +74,16 @@ function isVercelRuntime(input: Record<string, string | undefined>): boolean {
   return Boolean(input.VERCEL_ENV?.trim()) || input.VERCEL?.trim() === '1';
 }
 
+function isVercelProduction(input: Record<string, string | undefined>): boolean {
+  const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
+  if (vercelEnv) return vercelEnv === 'production';
+  return input.VERCEL?.trim() === '1';
+}
+
 export function shouldRunRuntimeMigrations(input: Record<string, string | undefined> = process.env): boolean {
+  // Why: production DDL must come from the explicit deploy migration job; even an
+  // inherited RUN_RUNTIME_MIGRATIONS=true cannot re-enable DDL inside prod requests.
+  if (isVercelProduction(input)) return false;
   const explicit = explicitBooleanFlag(input.RUN_RUNTIME_MIGRATIONS);
   if (explicit !== undefined) return explicit;
   // Default: assert-only on Vercel (production and preview); local dev/test may migrate.

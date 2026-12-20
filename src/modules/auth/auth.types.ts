@@ -27,9 +27,17 @@ export interface UserAccount {
   hasLocalPassword?: boolean;
 }
 
+export interface LoginFailureState {
+  failedAttempts: number;
+  lockedUntil: string | null;
+  lockoutTriggered: boolean;
+}
+
 export interface AuthAccount extends UserAccount {
   passwordHash: string | null;
   deactivatedByAdmin?: boolean;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
 }
 
 export interface CreateLocalAccountInput {
@@ -49,6 +57,8 @@ export interface IssueVerificationInput {
   expiresAt: Date;
   clearPasswordOnConfirm?: boolean;
   forceNew?: boolean;
+  /** Pending signup password bound to the account only after email verification. */
+  pendingPasswordHash?: string;
 }
 
 export interface VerifyCodeInput {
@@ -101,6 +111,8 @@ export interface AuthRepository {
   confirmEmail(input: ConfirmEmailInput): Promise<boolean>;
   resetPassword(input: ResetPasswordCommand): Promise<boolean>;
   reactivateAccount(userId: string): Promise<boolean>;
+  recordLoginFailure?(userId: string, now: Date): Promise<LoginFailureState>;
+  clearLoginFailures?(userId: string): Promise<void>;
 }
 
 export interface PasswordHasher {

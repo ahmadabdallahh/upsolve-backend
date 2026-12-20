@@ -12,6 +12,7 @@ import {
   adminCoachStudentParamsSchema,
   adminCoachStudentsQuerySchema,
   adminExportQuerySchema,
+  adminReauthSchema,
   adminRoleUpdateSchema,
   adminUserIdParamsSchema,
   adminUsersQuerySchema,
@@ -54,6 +55,7 @@ export function createAdminRouter(service: AdminService, requireAdmin: RequestHa
     requireAdmin,
     ...write,
     validateParams(adminUserIdParamsSchema),
+    validateBody(adminReauthSchema),
     controller.deactivateUser,
   );
   router.post(
@@ -62,6 +64,7 @@ export function createAdminRouter(service: AdminService, requireAdmin: RequestHa
     requireAdmin,
     ...write,
     validateParams(adminUserIdParamsSchema),
+    validateBody(adminReauthSchema),
     controller.reactivateUser,
   );
   router.delete(
@@ -70,6 +73,7 @@ export function createAdminRouter(service: AdminService, requireAdmin: RequestHa
     requireAdmin,
     ...write,
     validateParams(adminUserIdParamsSchema),
+    validateBody(adminReauthSchema),
     controller.revokeSessions,
   );
   router.get(
@@ -87,6 +91,7 @@ export function createAdminRouter(service: AdminService, requireAdmin: RequestHa
     requireAdmin,
     ...write,
     validateParams(adminCoachStudentParamsSchema),
+    validateBody(adminReauthSchema),
     controller.assignCoachStudent,
   );
   router.delete(
@@ -95,6 +100,7 @@ export function createAdminRouter(service: AdminService, requireAdmin: RequestHa
     requireAdmin,
     ...write,
     validateParams(adminCoachStudentParamsSchema),
+    validateBody(adminReauthSchema),
     controller.unassignCoachStudent,
   );
   router.get(

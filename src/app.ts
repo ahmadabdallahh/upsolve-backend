@@ -53,6 +53,7 @@ export const CORS_ALLOWED_HEADERS = [
   'Idempotency-Key',
   'X-CSRF-Token',
   'X-Request-Id',
+  'X-Unsubscribe-Token',
   'traceparent',
 ];
 export const CORS_EXPOSED_HEADERS = [
@@ -80,6 +81,8 @@ export function createApp(dependencies: AppDependencies): express.Express {
     allowedHeaders: CORS_ALLOWED_HEADERS,
     exposedHeaders: CORS_EXPOSED_HEADERS,
   }));
+  app.use(express.json({ limit: '100kb', strict: true }));
+  app.use(dependencies.sessionMiddleware);
   app.use(globalRateLimit);
   app.get('/healthz', (_request, response) => {
     response.status(200).json({ status: 'ok' });
@@ -120,8 +123,6 @@ export function createApp(dependencies: AppDependencies): express.Express {
     const health = await dependencies.healthCheck?.().catch(() => undefined);
     response.status(200).set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(renderMetrics(health));
   });
-  app.use(express.json({ limit: '100kb', strict: true }));
-  app.use(dependencies.sessionMiddleware);
   app.use(createSessionTrackingMiddleware(dependencies.sessionTracker));
   // API responses can include per-user data and CSRF tokens; routes may override
   // this header (for example SSE streaming).

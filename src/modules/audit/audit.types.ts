@@ -2,6 +2,7 @@ export const AUTH_EVENT_TYPES = [
   'signup',
   'login',
   'login_failed',
+  'account_locked',
   'logout',
   'password_changed',
   'password_reset',

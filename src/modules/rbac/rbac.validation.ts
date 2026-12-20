@@ -8,8 +8,24 @@ export const adminUserIdParamsSchema = z.strictObject({
   userId: z.string().uuid(),
 });
 
+const reauthPasswordSchema = z.string().min(1).superRefine((password, context) => {
+  if (Buffer.byteLength(password, 'utf8') > 72) {
+    context.addIssue({
+      code: 'custom',
+      message: 'Password must not exceed 72 UTF-8 bytes.',
+    });
+  }
+});
+
+export const adminReauthSchema = z.strictObject({
+  password: reauthPasswordSchema.optional(),
+  currentPassword: reauthPasswordSchema.optional(),
+});
+
 export const adminRoleUpdateSchema = z.strictObject({
   role: z.enum(USER_ROLES),
+  password: reauthPasswordSchema.optional(),
+  currentPassword: reauthPasswordSchema.optional(),
 });
 
 export const adminUsersQuerySchema = z.strictObject({

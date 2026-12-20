@@ -32,7 +32,7 @@ export function createAuthRouter(
   const router = Router();
   const controller = new AuthController(service, { ...config, sessionTracker });
 
-  router.post('/signup', ...endpointRateLimiters.auth, validateBody(signupSchema), controller.signup);
+  router.post('/signup', ...endpointRateLimiters.signup, validateBody(signupSchema), controller.signup);
   router.post(
     '/email-verifications/confirm',
     ...endpointRateLimiters.verification,

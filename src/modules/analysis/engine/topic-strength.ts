@@ -2,9 +2,10 @@ import type { NormalizedSubmission } from '../../codeforces/normalizer';
 import type { EvidenceSignal, TopicStatistic, TopicStrengthEntry } from './analysis.types';
 import { compareCodePoints } from './compare';
 import { compareSubmissions } from './problem-index';
+import { SIGNAL_ABSOLUTE_STRENGTH_RATE, SIGNAL_SAMPLE_MINIMUM } from './evidence-signals';
 
-const STRONG_ATTEMPT_MINIMUM = 5;
-const STRONG_SOLVE_RATE = 0.6;
+const STRONG_ATTEMPT_MINIMUM = SIGNAL_SAMPLE_MINIMUM;
+const STRONG_SOLVE_RATE = SIGNAL_ABSOLUTE_STRENGTH_RATE;
 const IMPROVING_DELTA = 0.1;
 const IMPROVING_EPSILON = 1e-12;
 const IMPROVING_RECENT_MINIMUM = 3;

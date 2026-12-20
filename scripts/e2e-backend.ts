@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import {
     DEMO_ACCOUNTS,
+    assertDemoAccountsAllowed,
     assertSafeE2eDatabase,
     resolveDemoPassword,
     shouldPrintDemoPassword,
@@ -13,12 +14,12 @@ async function seedDemoAccounts(pool: Pool, password: string): Promise<void> {
     const passwordHash = await bcrypt.hash(password, 10);
     for (const account of DEMO_ACCOUNTS) {
         await pool.query(
-            `INSERT INTO demo_accounts (role, username, email, password)
+            `INSERT INTO demo_accounts (role, username, email, password_hash)
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (role) DO UPDATE SET
                 username = EXCLUDED.username,
                 email = EXCLUDED.email,
-                password = EXCLUDED.password`,
+                password_hash = EXCLUDED.password_hash`,
             [account.role, account.username, account.email, passwordHash],
         );
         await pool.query(
@@ -42,7 +43,9 @@ async function main(): Promise<void> {
     // Refuse remote databases (for example a production Supabase DATABASE_URL from .env) unless explicitly allowed.
     const target = assertSafeE2eDatabase(process.env);
     if (target.remote) {
-        console.warn('E2E_ALLOW_REMOTE_DB=true: E2E backend may write to a remote database.');
+        console.warn(
+            'E2E_ALLOW_REMOTE_DB=true: E2E backend may write to a remote database (including demo admin/coach/user rows when seeded).',
+        );
     }
     const seedDemo = shouldSeedDemo(process.env);
     const demoPassword = seedDemo ? resolveDemoPassword(process.env) : undefined;
@@ -58,6 +61,7 @@ async function main(): Promise<void> {
         console.log(`Applied migrations: ${applied.join(', ')}`);
     }
     if (seedDemo && demoPassword) {
+        assertDemoAccountsAllowed(process.env);
         await seedDemoAccounts(pool, demoPassword);
     }
 

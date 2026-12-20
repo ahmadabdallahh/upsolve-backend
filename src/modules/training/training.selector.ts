@@ -32,6 +32,34 @@ export interface MissedOpportunityPriorityInput {
   priority: 'high' | 'medium';
 }
 
+export function deriveMissedOpportunityPriorities(
+  report: Pick<DeterministicAnalysis, 'ratingProgression'>,
+  submissions: NormalizedSubmission[],
+): MissedOpportunityPriorityInput[] {
+  const ratingBeforeByContest = new Map(
+    report.ratingProgression.map((contest) => [contest.contestId, contest.ratingBefore]),
+  );
+  const solved = collectSolvedIdentities(submissions, undefined);
+  const priorities = new Map<string, 'high' | 'medium'>();
+  for (const submission of submissions) {
+    const identity = submission.problemIdentity;
+    if (!identity || solved.has(identity)) continue;
+    if (submission.verdict === 'accepted') continue;
+    if (submission.contestId === null) continue;
+    if (submission.participantType !== 'CONTESTANT' && submission.participantType !== null) continue;
+    const ratingBefore = ratingBeforeByContest.get(submission.contestId);
+    if (ratingBefore === undefined) continue;
+    const priority = submission.rating !== null && submission.rating <= ratingBefore
+      ? 'high'
+      : 'medium';
+    if (priority === 'high' || !priorities.has(identity)) priorities.set(identity, priority);
+  }
+  return [...priorities.entries()].map(([problemIdentity, priority]) => ({
+    problemIdentity,
+    priority,
+  }));
+}
+
 export interface SelectTrainingProblemsInput {
   report: import('../analysis/engine/analysis.types').DeterministicAnalysis;
   submissions: import('../codeforces/normalizer').NormalizedSubmission[];

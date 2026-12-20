@@ -7,6 +7,7 @@ import {
   orderMigrations,
 } from '../../database/migration-runner';
 import type { SqlMigration } from '../../database/migration-runner';
+import { logger } from '../../utils/logger';
 
 describe('database migration runner', () => {
   const migrations: SqlMigration[] = [
@@ -196,7 +197,34 @@ describe('database migration runner', () => {
     expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(false);
   });
 
-  it('verifies expected migrations are applied without mutating them', async () => {
+  it('warns loudly about applied migration rows with no matching file without failing', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      const { pool, calls } = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+        ? {
+            rows: [
+              { filename: '001_initial_schema.sql', checksum: migrationChecksum(migrations[1]!.sql) },
+              { filename: '002_google_oauth.sql', checksum: migrationChecksum(migrations[0]!.sql) },
+              { filename: '019_byok_audit_and_security.sql', checksum: null },
+              { filename: '019_perf_indexes.sql', checksum: null },
+              { filename: '020_training_loop_security.sql', checksum: null },
+            ],
+          }
+        : {});
+      await expect(applyMigrations(pool, migrations)).resolves.toEqual([]);
+      expect(warn).toHaveBeenCalledWith('database.migration_file_missing', {
+        migration: '019_byok_audit_and_security.sql',
+      });
+      expect(warn).toHaveBeenCalledWith('database.migration_file_missing', {
+        migration: '020_training_loop_security.sql',
+      });
+      expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('verifies expected migrations are applied without mutating them or running DDL', async () => {
     const ordered = orderMigrations(migrations);
     const applied = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
       ? {
@@ -207,7 +235,7 @@ describe('database migration runner', () => {
         }
       : {});
     await expect(assertAppliedMigrations(applied.pool, migrations)).resolves.toBeUndefined();
-    expect(applied.calls.some((call) => call.sql.includes('UPDATE schema_migrations'))).toBe(false);
+    expect(applied.calls.some((call) => /^(CREATE|ALTER|UPDATE|INSERT|DELETE)\b/i.test(call.sql.trim()))).toBe(false);
 
     const behind = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
       ? { rows: [{ filename: '001_initial_schema.sql', checksum: migrationChecksum(migrations[1]!.sql) }] }
@@ -220,5 +248,24 @@ describe('database migration runner', () => {
       : {});
     await expect(assertAppliedMigrations(drifted.pool, migrations))
       .rejects.toThrow('Migration checksum mismatch');
+
+    const missingTable = mockPool((sql) => {
+      if (sql.includes('SELECT filename, checksum FROM schema_migrations')) {
+        throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+      }
+      return {};
+    });
+    await expect(assertAppliedMigrations(missingTable.pool, migrations))
+      .rejects.toThrow('Database schema is behind');
+  });
+
+  it('supports explicit deployment rollouts with new migrations in name order', () => {
+    expect(orderMigrations([
+      { name: '037_share_token_compat.sql', sql: 'SELECT 1;' },
+      { name: '034_pending_signup_password.sql', sql: 'SELECT 1;' },
+    ]).map(({ name }) => name)).toEqual([
+      '034_pending_signup_password.sql',
+      '037_share_token_compat.sql',
+    ]);
   });
 });

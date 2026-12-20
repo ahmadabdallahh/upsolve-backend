@@ -74,6 +74,14 @@ export function shouldSeedDemo(input: Record<string, string | undefined> = proce
     return input.E2E_SEED_DEMO?.trim().toLowerCase() === 'true';
 }
 
+export function assertDemoAccountsAllowed(input: Record<string, string | undefined> = process.env): void {
+    const nodeEnv = input.NODE_ENV?.trim().toLowerCase();
+    const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
+    if (nodeEnv === 'production' || vercelEnv === 'production') {
+        throw new Error('Demo accounts may only be seeded outside production (NODE_ENV/VERCEL_ENV != production).');
+    }
+}
+
 export function resolveDemoPassword(input: Record<string, string | undefined> = process.env): string {
     const override = input.E2E_DEMO_PASSWORD?.trim();
     if (override) {

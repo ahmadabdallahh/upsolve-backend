@@ -44,7 +44,7 @@ describe('training digest outbox', () => {
     const links = {
       trainingUrl: 'https://app.example.com/training',
       reportUrl: 'https://app.example.com/dashboard',
-      unsubscribeUrl: 'https://app.example.com/unsubscribe?token=abc',
+      unsubscribeUrl: 'https://app.example.com/unsubscribe#token=abc',
       oneClickUnsubscribeUrl: 'https://app.example.com/api/v1/preferences/unsubscribe/one-click?token=abc',
     };
     const active = buildWeeklyDigestMessage('a@example.com', {
@@ -118,13 +118,58 @@ describe('training digest outbox', () => {
     const body = insert?.values?.[4] as string;
     expect(body).toContain('https://app.example.com/training');
     expect(body).toContain('https://app.example.com/dashboard');
-    expect(body).toMatch(/Unsubscribe from weekly digests: https:\/\/app\.example\.com\/unsubscribe\?token=/);
+    expect(body).toMatch(/Unsubscribe from weekly digests: https:\/\/app\.example\.com\/unsubscribe#token=/);
     const headers = JSON.parse(insert?.values?.[5] as string) as Record<string, string>;
     expect(headers['List-Unsubscribe']).toMatch(
       /^<https:\/\/app\.example\.com\/api\/v1\/preferences\/unsubscribe\/one-click\?token=/,
     );
     expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   });
+  it('bounds users scanned per run, resumes from the cursor, and avoids malformed preference casts', async () => {
+    resetWeeklyDigestScheduleForTests();
+    const candidateValues: unknown[][] = [];
+    const candidateSql: string[] = [];
+    const inserted: unknown[][] = [];
+    const pool = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        if (text.includes('FROM users u')) {
+          candidateSql.push(text);
+          candidateValues.push(values ?? []);
+          return {
+            rows: [{
+              user_id: `00000000-0000-4000-8000-00000000000${candidateValues.length}`,
+              email: `u${candidateValues.length}@example.com`,
+              week_start: null,
+              summary: null,
+              total_items: 0,
+              pending_items: 0,
+            }],
+          };
+        }
+        inserted.push(values ?? []);
+        return { rows: [], rowCount: 1 };
+      }),
+    } as unknown as Pool;
+    const config = {
+      hmacSecret: 'test-hmac-secret-with-32-characters-minimum',
+      frontendUrl: 'https://app.example.com',
+      batchSize: 1,
+      maxUsers: 1,
+    };
+    const now = () => new Date('2026-01-07T12:00:00Z');
+
+    await expect(enqueueWeeklyTrainingDigests(pool, config, now)).resolves.toBe(1);
+    expect(candidateValues).toEqual([[null, 1, new Date('2025-12-08T12:00:00.000Z')]]);
+    expect(inserted).toHaveLength(1);
+
+    await expect(enqueueWeeklyTrainingDigests(pool, config, now)).resolves.toBe(1);
+    expect(candidateValues[1]?.[0]).toBe('00000000-0000-4000-8000-000000000001');
+    expect(inserted).toHaveLength(2);
+    expect(candidateSql[0]).not.toContain("notifications->>'weeklySummary')::boolean");
+    expect(candidateSql[0]).toContain("LOWER(COALESCE(up.notifications->>'weeklySummary', 'true'))");
+    resetWeeklyDigestScheduleForTests();
+  });
+
   it('batches candidates with keyset pagination and throttles repeated scans', async () => {
     resetWeeklyDigestScheduleForTests();
     const candidateQueries: Array<{ text: string; values?: unknown[] }> = [];
@@ -365,7 +410,8 @@ describe('auth pre-hijacking hardening', () => {
     })).resolves.toBe(true);
     const update = queries.find((query) => query.text.includes('is_verified = true'));
     expect(update?.values?.[1]).toBe(false);
-    expect(update?.text).toContain('CASE WHEN $2::boolean THEN NULL ELSE password_hash END');
+    expect(update?.text).toContain('COALESCE(pending_password_hash, password_hash)');
+    expect(update?.text).toContain('pending_password_hash = NULL');
   });
 
   it('clears the pre-set password only when the verification is flagged as a claim', async () => {

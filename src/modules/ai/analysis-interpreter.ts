@@ -80,7 +80,8 @@ export class GeminiAnalysisInterpreter implements AnalysisInterpreter {
           throw error;
         }
       } catch (error) {
-        await refundOnce();
+        // Why: abort-farming: a client abort after dispatch must not refund consumed provider quota.
+        if (!signal.aborted) await refundOnce();
         if (signal.aborted) throw signal.reason ?? error;
         const failure = timeout.aborted
           ? new AIProviderError('AI_PROVIDER_TIMEOUT', 502, true)

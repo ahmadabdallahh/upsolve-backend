@@ -21,6 +21,7 @@ import { logger } from '../../utils/logger';
 import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 
 export const ANALYSIS_ENGINE_MAX_CONCURRENCY = 4;
+export const ANALYSIS_MAX_SUBMISSION_PAGES = 6;
 
 interface EngineWaiter {
   resolve: () => void;
@@ -111,7 +112,9 @@ export class AnalysisPipeline implements AnalysisPipelinePort {
       [profile, ratingChanges, submissions] = await Promise.all([
         this.codeforces.getUserInfo(handle, fetchSignal),
         this.codeforces.getUserRating(handle, fetchSignal),
-        this.codeforces.getUserStatus(handle, fetchSignal),
+        this.codeforces.getUserStatus(handle, fetchSignal, {
+          maxPages: ANALYSIS_MAX_SUBMISSION_PAGES,
+        }),
       ]);
     } catch (error) {
       controller.abort(error);

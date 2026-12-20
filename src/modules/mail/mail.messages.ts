@@ -77,3 +77,11 @@ export function analysisFailedMessage(
         text: `Analysis ${analysisId} failed with code ${errorCode}. Retry it from your dashboard: ${link}`,
     };
 }
+
+export function accountLockedMessage(email: string): MailMessage {
+    return {
+        to: email,
+        subject: 'Your Upsolve account was locked',
+        text: 'Too many failed login attempts locked your account. Reset your password or try again later.',
+    };
+}

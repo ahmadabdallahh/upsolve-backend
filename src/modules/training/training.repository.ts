@@ -490,7 +490,7 @@ export class PostgresTrainingRepository implements TrainingRepository {
       await this.pool.query(
         `DELETE FROM training_generation_jobs
          WHERE user_id = $1 AND analysis_id = $2
-           AND ($3::uuid IS NULL OR claim_token = $3::uuid)`,
+           AND (($3::uuid IS NULL AND claim_token IS NULL) OR claim_token = $3::uuid)`,
         [userId, analysisId, claimToken ?? null],
       );
     });
@@ -508,7 +508,7 @@ export class PostgresTrainingRepository implements TrainingRepository {
         `UPDATE training_generation_jobs
          SET attempts = GREATEST(attempts, $3), next_attempt_at = $4, claimed_at = NULL, claim_token = NULL
          WHERE user_id = $1 AND analysis_id = $2
-           AND ($5::uuid IS NULL OR claim_token = $5::uuid)`,
+           AND (($5::uuid IS NULL AND claim_token IS NULL) OR claim_token = $5::uuid)`,
         [userId, analysisId, attempts, nextAttemptAt, claimToken ?? null],
       );
     });

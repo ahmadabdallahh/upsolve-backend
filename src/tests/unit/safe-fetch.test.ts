@@ -1,4 +1,5 @@
 import { Agent } from 'undici';
+import { isProduction } from '../../utils/safe-fetch';
 import {
   createPinnedDispatcher,
   createPinnedLookup,
@@ -99,5 +100,20 @@ describe('pinned safe fetch', () => {
     expect(resolveHost).not.toHaveBeenCalled();
     const init = (fetchImpl.mock.calls[0] as unknown as [string, Record<string, unknown>])[1];
     expect(init.dispatcher).toBeUndefined();
+  });
+
+  it('treats Vercel production as production even under NODE_ENV=development', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+    const originalVercelEnv = process.env.VERCEL_ENV;
+    process.env.NODE_ENV = 'development';
+    process.env.VERCEL_ENV = 'production';
+    try {
+      expect(isProduction()).toBe(true);
+    } finally {
+      if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = originalNodeEnv;
+      if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = originalVercelEnv;
+    }
   });
 });

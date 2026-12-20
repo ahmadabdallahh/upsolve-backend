@@ -26,9 +26,22 @@ export class PreferencesController {
     response.status(200).json({ data: { preferences } });
   };
 
-  readonly validateUnsubscribe: RequestHandler = async (_request, response) => {
-    const { token } = unsubscribeQuerySchema.parse(response.locals.validatedQuery);
-    const result = this.service.validateUnsubscribe(token);
+  readonly validateUnsubscribe: RequestHandler = async (request, response) => {
+    const { token: queryToken } = unsubscribeQuerySchema.parse(response.locals.validatedQuery);
+    const headerToken = request.get('X-Unsubscribe-Token');
+    const parsed = unsubscribeTokenSchema.safeParse(headerToken ?? queryToken);
+    if (!parsed.success) {
+      throw new HttpError(
+        422,
+        'VALIDATION_ERROR',
+        'Unsubscribe token is missing or invalid.',
+        parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          code: issue.code,
+        })),
+      );
+    }
+    const result = this.service.validateUnsubscribe(parsed.data);
     response.status(200).json({ data: result });
   };
 

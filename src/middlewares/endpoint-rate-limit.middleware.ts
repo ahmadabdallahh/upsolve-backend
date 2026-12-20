@@ -4,6 +4,7 @@ import { createRateLimitStore } from './rate-limit-store';
 
 type RateLimitCategory =
   | 'auth'
+  | 'signup'
   | 'login'
   | 'two-factor'
   | 'oauth'
@@ -24,7 +25,7 @@ interface RateLimitPolicy {
   windowMs: number;
   ipLimit: number;
   identityLimit?: number;
-  identityKey?: (request: Request) => string;
+  identityKey?: (request: Request) => string | Promise<string>;
   failClosed?: boolean;
   ipFailClosed?: boolean;
   identityFailClosed?: boolean;
@@ -42,19 +43,26 @@ export interface RateLimitOverride {
 }
 
 const policies: Record<RateLimitCategory, RateLimitPolicy> = {
-  // Campus NAT friendly IP buckets; in-memory fallback keeps auth usable during a
-  // Redis blip while identity buckets still cap per-account brute force.
+  // Auth-sensitive categories fail closed when Redis is configured: an outage
+  // must not multiply brute-force/signup budgets across serverless instances.
   auth: {
     windowMs: 60_000,
     ipLimit: 30,
-    failClosed: false,
+    failClosed: true,
+  },
+  signup: {
+    windowMs: 15 * 60_000,
+    ipLimit: 30,
+    identityLimit: 5,
+    identityKey: accountKey,
+    failClosed: true,
   },
   login: {
     windowMs: 60_000,
     ipLimit: 30,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: false,
+    failClosed: true,
     skipSuccessfulRequests: true,
   },
   'two-factor': {
@@ -62,25 +70,25 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
     ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: false,
+    failClosed: true,
     skipSuccessfulRequests: true,
   },
-  oauth: { windowMs: 15 * 60_000, ipLimit: 30, failClosed: false },
+  oauth: { windowMs: 15 * 60_000, ipLimit: 30, failClosed: true },
   verification: {
     windowMs: 15 * 60_000,
     ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: false,
+    failClosed: true,
   },
   recovery: {
     windowMs: 15 * 60_000,
     ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: false,
+    failClosed: true,
   },
-  csrf: { windowMs: 60_000, ipLimit: 60, failClosed: false },
+  csrf: { windowMs: 60_000, ipLimit: 60, failClosed: true },
   'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'profile-write': { windowMs: 60_000, ipLimit: 20, identityLimit: 20, identityKey: userKey },
   'account-export': { windowMs: 60 * 60_000, ipLimit: 20, identityLimit: 10, identityKey: userKey },
@@ -97,6 +105,7 @@ export function createEndpointRateLimiters(
 ): Record<RateLimitCategory, RequestHandler[]> {
   return {
     auth: createCategoryLimiters('auth', overrides),
+    signup: createCategoryLimiters('signup', overrides),
     login: createCategoryLimiters('login', overrides),
     'two-factor': createCategoryLimiters('two-factor', overrides),
     oauth: createCategoryLimiters('oauth', overrides),
@@ -155,7 +164,7 @@ function createLimiter(
   prefix: string,
   windowMs: number,
   limit: number,
-  keyGenerator?: (request: Request) => string,
+  keyGenerator?: (request: Request) => string | Promise<string>,
   storeOptions: { failClosed?: boolean; skipSuccessfulRequests?: boolean } = {},
 ): RequestHandler {
   return rateLimit({
@@ -177,14 +186,33 @@ function createLimiter(
   });
 }
 
-function accountKey(request: Request): string {
+let accountIdentityResolver: ((identifier: string) => Promise<string | undefined>) | undefined;
+
+/** Optional DB-backed canonicalizer so login by username and email share one identity bucket. */
+export function setAccountIdentityResolver(
+  resolver: ((identifier: string) => Promise<string | undefined>) | undefined,
+): void {
+  accountIdentityResolver = resolver;
+}
+
+async function accountKey(request: Request): Promise<string> {
   const body = isRecord(request.body) ? request.body : {};
   // Pre-auth we only have the submitted identifier; normalize case/whitespace so
-  // username/email casing variants share one bucket (DB resolution is not available here).
+  // casing variants share one bucket, and resolve username/email to one canonical value.
   const value = typeof body.email === 'string'
     ? body.email
     : typeof body.identifier === 'string' ? body.identifier : '';
-  return `account:${value.trim().toLowerCase() || 'missing'}`;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return 'account:missing';
+  if (accountIdentityResolver) {
+    try {
+      const canonical = await accountIdentityResolver(normalized);
+      if (canonical?.trim()) return `account:${canonical.trim().toLowerCase()}`;
+    } catch {
+      // Fail back to the normalized submitted value if lookup is unavailable.
+    }
+  }
+  return `account:${normalized}`;
 }
 
 function userKey(request: Request): string {

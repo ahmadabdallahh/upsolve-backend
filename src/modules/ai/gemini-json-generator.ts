@@ -58,9 +58,13 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
         refund: refundOnce,
       };
     } catch (error) {
+      if (signal.aborted) {
+        // Why: an abort after dispatch may still consume provider work; the interpreter decides whether to refund.
+        this.lastRefund = refundOnce;
+        throw signal.reason ?? error;
+      }
       this.lastRefund = undefined;
       await refundOnce();
-      if (signal.aborted) throw signal.reason ?? error;
       if (error instanceof AIProviderError) throw error;
       if (isRateLimited(error)) throw new AIProviderError('AI_RATE_LIMITED', 429, false);
       if (isConfigurationFailure(error)) {

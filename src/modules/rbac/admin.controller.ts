@@ -4,6 +4,18 @@ import { adminAnalysisParamsSchema, adminAnalysesQuerySchema, adminAuditEventsQu
 import type { AdminService } from './admin.service';
 import type { RequestAuditContext } from './rbac.types';
 import { requestAuditContext } from '../../utils/request-context';
+import type { ReauthProof } from '../users/account.types';
+
+const RECENT_REAUTH_MS = 15 * 60_000;
+
+function proof(request: Request): ReauthProof {
+  const body = request.body as { password?: string; currentPassword?: string } | undefined;
+  const authenticatedAt = request.session.authenticatedAt;
+  return {
+    password: body?.password ?? body?.currentPassword,
+    recentReauth: typeof authenticatedAt === 'number' && Date.now() - authenticatedAt <= RECENT_REAUTH_MS,
+  };
+}
 
 export class AdminController {
   constructor(private readonly service: AdminService) {}
@@ -28,6 +40,7 @@ export class AdminController {
       userId,
       role,
       auditContext(request),
+      proof(request),
     );
     response.status(200).json({ data: { user } });
   };
@@ -38,6 +51,7 @@ export class AdminController {
       getUserId(request),
       userId,
       auditContext(request),
+      proof(request),
     );
     response.status(200).json({ data: { user } });
   };
@@ -48,6 +62,7 @@ export class AdminController {
       getUserId(request),
       userId,
       auditContext(request),
+      proof(request),
     );
     response.status(200).json({ data: { user } });
   };
@@ -58,6 +73,7 @@ export class AdminController {
       getUserId(request),
       userId,
       auditContext(request),
+      proof(request),
     );
     response.status(200).json({ data });
   };
@@ -78,6 +94,7 @@ export class AdminController {
       coachId,
       studentId,
       auditContext(request),
+      proof(request),
     );
     response.status(200).json({ data: { link } });
   };
@@ -91,6 +108,7 @@ export class AdminController {
       coachId,
       studentId,
       auditContext(request),
+      proof(request),
     );
     response.status(204).end();
   };

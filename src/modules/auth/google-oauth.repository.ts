@@ -114,6 +114,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
                  password_cleared_reason = CASE WHEN password_hash IS NOT NULL THEN 'google_claim'
                    ELSE password_cleared_reason END,
                  password_hash = NULL,
+                 pending_password_hash = NULL,
                  updated_at = now()
              WHERE id = $1 AND deactivated_at IS NULL
              RETURNING ${USER_COLUMNS}`,

@@ -40,6 +40,28 @@ export function getCurrentKeyVersion(): number {
     const parsed = Number(explicit);
     if (Number.isInteger(parsed) && parsed >= 1) return parsed;
   }
+  const mapped = versionKeyMap();
+  if (mapped.size > 0) {
+    const currentRaw = envValue('BYOK_ENCRYPTION_KEY');
+    if (currentRaw) {
+      try {
+        const current = decodeKey(currentRaw);
+        const matchingVersions = [...mapped.entries()]
+          .filter(([, value]) => {
+            try {
+              return decodeKey(value).equals(current);
+            } catch {
+              return false;
+            }
+          })
+          .map(([version]) => version);
+        if (matchingVersions.length > 0) return Math.max(...matchingVersions);
+      } catch {
+        // Invalid current key is surfaced by encrypt/decrypt; fall back to map ordering.
+      }
+    }
+    return Math.max(...mapped.keys()) + 1;
+  }
   return previousKeyValue() ? CURRENT_KEY_VERSION + 1 : CURRENT_KEY_VERSION;
 }
 
@@ -77,6 +99,31 @@ function keyForVersion(version: number): Buffer {
     if (previous) return decodeKey(previous);
   }
   return current;
+}
+
+function candidateKeysForVersion(version: number): Buffer[] {
+  const keys: Buffer[] = [];
+  const seen = new Set<string>();
+  const add = (key: Buffer): void => {
+    const id = key.toString('hex');
+    if (!seen.has(id)) {
+      seen.add(id);
+      keys.push(key);
+    }
+  };
+  try { add(keyForVersion(version)); } catch { /* fall through to configured keys */ }
+  const current = envValue('BYOK_ENCRYPTION_KEY');
+  if (current) {
+    try { add(decodeKey(current)); } catch { /* ignore invalid current key */ }
+  }
+  const previous = previousKeyValue();
+  if (previous) {
+    try { add(decodeKey(previous)); } catch { /* ignore invalid previous key */ }
+  }
+  for (const mapped of versionKeyMap().values()) {
+    try { add(decodeKey(mapped)); } catch { /* ignore invalid mapped key */ }
+  }
+  return keys;
 }
 
 function resolveEncryptContext(
@@ -148,14 +195,23 @@ export function decryptApiKey(
 
   const [ivPart, tagPart, ciphertextPart] = encryptedKey.split('.');
   if (!ivPart || !tagPart || !ciphertextPart) throw new Error('Encrypted API key is malformed.');
-  const decipher = createDecipheriv(ALGORITHM, keyForVersion(keyVersion), Buffer.from(ivPart, 'base64url'));
-  // Why: v1 rows were encrypted before AAD binding existed; v2+ binds ciphertext to user+provider.
-  if (keyVersion >= 2 && aad.length > 0) decipher.setAAD(aad);
-  decipher.setAuthTag(Buffer.from(tagPart, 'base64url'));
-  return Buffer.concat([
-    decipher.update(Buffer.from(ciphertextPart, 'base64url')),
-    decipher.final(),
-  ]).toString('utf8');
+  const iv = Buffer.from(ivPart, 'base64url');
+  const tag = Buffer.from(tagPart, 'base64url');
+  const ciphertext = Buffer.from(ciphertextPart, 'base64url');
+  const keys = candidateKeysForVersion(keyVersion);
+  let firstError: unknown;
+  for (const key of keys) {
+    try {
+      const decipher = createDecipheriv(ALGORITHM, key, iv);
+      // Why: v1 rows were encrypted before AAD binding existed; v2+ binds ciphertext to user+provider.
+      if (keyVersion >= 2 && aad.length > 0) decipher.setAAD(aad);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  throw firstError ?? new Error('No BYOK encryption key is configured.');
 }
 
 export function maskKeyLast4(apiKey: string): string {

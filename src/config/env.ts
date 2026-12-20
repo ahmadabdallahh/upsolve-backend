@@ -127,9 +127,12 @@ const optionalTrimmedStringSchema = z.preprocess(
 );
 
 export function isProductionRuntime(input: Record<string, string | undefined> = process.env): boolean {
-    const nodeEnv = input.NODE_ENV?.trim();
-    if (nodeEnv) return nodeEnv === 'production';
-    return input.VERCEL_ENV?.trim() === 'production' || input.VERCEL?.trim() === '1';
+    const nodeEnv = input.NODE_ENV?.trim().toLowerCase();
+    if (nodeEnv === 'production') return true;
+    // Why: test runners set VERCEL=1 as a listener guard while NODE_ENV=test.
+    if (nodeEnv === 'test') return false;
+    if (input.VERCEL_ENV?.trim().toLowerCase() === 'production') return true;
+    return input.VERCEL?.trim() === '1';
 }
 
 export const PLACEHOLDER_SECRET_PATTERN = /replace-with|example|change-me/i;
@@ -260,10 +263,16 @@ const baseEnvSchema = z.object({
     METRICS_TOKEN: optionalStrongSecretSchema,
 });
 
-function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
+function createEnvSchema(nodeEnv: 'development' | 'test' | 'production', production: boolean) {
     return baseEnvSchema.extend({
         NODE_ENV: z.preprocess(
-            (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+            (value) => {
+                const normalized = typeof value === 'string' && value.trim() === '' ? undefined : value;
+                // Why: Vercel production overrides NODE_ENV=development; normalize the
+                // effective runtime mode so downstream env consumers stay production.
+                if (production && normalized === 'development') return 'production';
+                return normalized;
+            },
             z.enum(['development', 'test', 'production']).default(nodeEnv),
         ),
     }).superRefine((config, context) => {
@@ -276,7 +285,7 @@ function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
         }
 
         // Test runs load production-style .env values while Jest sets NODE_ENV=test.
-        if (config.SESSION_COOKIE_SAME_SITE === 'none' && config.NODE_ENV === 'development') {
+        if (config.SESSION_COOKIE_SAME_SITE === 'none' && config.NODE_ENV === 'development' && !production) {
             context.addIssue({
                 code: 'custom',
                 path: ['SESSION_COOKIE_SAME_SITE'],
@@ -284,7 +293,7 @@ function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
             });
         }
 
-        if (config.NODE_ENV !== 'production') return;
+        if (!production) return;
 
         for (const field of SECRET_ENV_FIELDS) {
             const value = config[field];
@@ -372,7 +381,9 @@ function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
 }
 
 export function parseEnv(input: Record<string, string | undefined> = process.env) {
-    return createEnvSchema(defaultNodeEnv(input)).safeParse(input);
+    const production = isProductionRuntime(input)
+        || input.NODE_ENV?.trim().toLowerCase() === 'production';
+    return createEnvSchema(defaultNodeEnv(input), production).safeParse(input);
 }
 
 export function formatEnvErrors(

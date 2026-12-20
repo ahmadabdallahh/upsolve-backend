@@ -32,7 +32,22 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
       );
       const row = result.rows[0];
       if (!row) throw new Error('Share insert did not return a row.');
-      return toShareRecord(row);
+      try {
+        return toShareRecord(row);
+      } catch {
+        // Why: a rotated TOKEN_HMAC_SECRET makes old ciphertext undecryptable; regenerate it instead of 500ing forever.
+        const regenerated = await this.pool.query<ShareRow>(
+          `UPDATE analysis_shares
+           SET token_ciphertext = $2, token_hash = $3, created_at = now(),
+             expires_at = now() + interval '90 days'
+           WHERE analysis_id = $1
+           RETURNING analysis_id, token_ciphertext, created_at, expires_at`,
+          [analysisId, tokenCiphertext, tokenHash],
+        );
+        const updated = regenerated.rows[0];
+        if (!updated) throw new Error('Share regeneration did not return a row.');
+        return toShareRecord(updated);
+      }
     });
   }
 
@@ -44,7 +59,13 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
         [analysisId],
       );
       const row = result.rows[0];
-      return row ? toShareRecord(row) : null;
+      if (!row) return null;
+      try {
+        return toShareRecord(row);
+      } catch {
+        // Why: owner GET degrades to "not shared" so a secret rotation never permanently breaks the endpoint.
+        return null;
+      }
     });
   }
 

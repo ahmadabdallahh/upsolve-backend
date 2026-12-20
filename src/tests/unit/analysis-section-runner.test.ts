@@ -176,6 +176,86 @@ describe('AnalysisSectionRunner provider fallback', () => {
     ]);
   });
 
+  it('clears and rewrites the persisted checkpoint on provider fallback', async () => {
+    const primaryCalls: AnalysisSectionName[] = [];
+    const fallbackCalls: AnalysisSectionName[] = [];
+    const onCheckpoint = jest.fn();
+    const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
+
+    const result = await runner.run(
+      deterministic,
+      new AbortController().signal,
+      { progress: jest.fn(), section: jest.fn() },
+      jest.fn(),
+      {
+        primary: interpreter('primary-model', 'topics', primaryCalls),
+        fallback: interpreter('fallback-model', undefined, fallbackCalls, true),
+      },
+      {
+        initial: {
+          outputs: { performance: sections.performance },
+          model: 'primary-model',
+          provider: 'google-genai',
+        },
+        onCheckpoint,
+      },
+    );
+
+    expect(onCheckpoint.mock.calls[0]?.[0]).toEqual({ outputs: {} });
+    const lastCheckpoint = onCheckpoint.mock.calls.at(-1)?.[0] as {
+      outputs: Record<string, unknown>;
+      model: string;
+      provider: string;
+    };
+    expect(lastCheckpoint.model).toBe('fallback-model');
+    expect(lastCheckpoint.provider).toBe('google-genai');
+    expect(Object.keys(lastCheckpoint.outputs).sort()).toEqual([
+      'consistency', 'difficulty', 'performance', 'recommendations', 'topics',
+    ]);
+    expect(lastCheckpoint.outputs.performance).toMatchObject({ summary: 'fallback-model:performance' });
+    expect(result.model).toBe('fallback-model');
+  });
+
+  it('resets the persisted checkpoint and stores deterministic outputs on quota fallback', async () => {
+    const onCheckpoint = jest.fn();
+    const quotaInterpreter: AnalysisInterpreter = {
+      async generateSection(section, input, signal) {
+        if (section === 'performance') {
+          return interpreter('model', 'topics', []).generateSection(section, input, signal);
+        }
+        throw new AIProviderError('AI_USER_BUDGET_EXCEEDED', 429, false);
+      },
+    };
+
+    const result = await new AnalysisSectionRunner(quotaInterpreter).run(
+      deterministic,
+      new AbortController().signal,
+      { progress: jest.fn(), section: jest.fn() },
+      jest.fn(),
+      undefined,
+      {
+        initial: {
+          outputs: { performance: sections.performance },
+          model: 'model',
+          provider: 'google-genai',
+        },
+        onCheckpoint,
+      },
+    );
+
+    const lastCheckpoint = onCheckpoint.mock.calls.at(-1)?.[0] as {
+      outputs: Record<string, unknown>;
+      model: string;
+      provider: string;
+    };
+    expect(lastCheckpoint.provider).toBe('deterministic');
+    expect(lastCheckpoint.model).toBe('deterministic-fallback');
+    expect(Object.keys(lastCheckpoint.outputs).sort()).toEqual([
+      'consistency', 'difficulty', 'performance', 'recommendations', 'topics',
+    ]);
+    expect(lastCheckpoint.outputs.recommendations).toEqual(result.interpretations.recommendations);
+  });
+
   it('falls back to deterministic sections when AI quota is exhausted', async () => {
     const runner = new AnalysisSectionRunner(interpreter('model', 'topics', ['topics']));
     const quotaInterpreter: AnalysisInterpreter = {
