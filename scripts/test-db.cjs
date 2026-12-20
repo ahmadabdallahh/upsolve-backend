@@ -11,10 +11,29 @@ if (!databaseUrl) {
     console.error('Set PG_TEST_DATABASE_URL before running npm run test:db.');
     process.exit(1);
 }
+function normalizeHost(host) {
+    return host
+        .trim()
+        .toLowerCase()
+        .replace(/^\[|\]$/g, '');
+}
+function isLocalHost(host) {
+    return (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host.endsWith('.localhost')
+    );
+}
 function isLocalUrl(value) {
     try {
-        const host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase();
-        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
+        const parsed = new URL(value);
+        if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) return false;
+        const hosts = [parsed.hostname, ...parsed.searchParams.getAll('host').flatMap((entry) => entry.split(','))]
+            .map(normalizeHost)
+            .filter(Boolean);
+        return hosts.length > 0 && hosts.every(isLocalHost);
     } catch {
         return false;
     }

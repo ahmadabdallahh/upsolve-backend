@@ -71,6 +71,7 @@ export class AnalysisSectionRunner {
       ...(checkpoint?.initial?.model ? { model: checkpoint.initial.model } : {}),
       ...(checkpoint?.initial?.provider ? { provider: checkpoint.initial.provider } : {}),
     };
+    emitCheckpointedSections(events, state);
     const progressEvents = clampProgress(events, state);
     try {
       return await this.runWith(primary, deterministic, signal, progressEvents, onSection, state, checkpoint);
@@ -171,6 +172,31 @@ export class AnalysisSectionRunner {
 
 function isQuotaExhausted(error: AIProviderError): boolean {
   return error.code === 'AI_BUDGET_EXCEEDED' || error.code === 'AI_USER_BUDGET_EXCEEDED';
+}
+
+function emitCheckpointedSections(
+  events: Pick<AnalysisEvents, 'progress' | 'section'>,
+  state: SectionRunState,
+): void {
+  for (const { section, started, completed } of SECTION_ORDER) {
+    if (!state.completed.has(section)) continue;
+    state.started.add(section);
+    state.completedProgress.add(section);
+    state.emitted.add(section);
+    events.progress({
+      stage: 'ai_section_started',
+      progress: started,
+      message: 'Generating an AI interpretation',
+      section,
+    });
+    events.progress({
+      stage: 'ai_section_completed',
+      progress: completed,
+      message: 'AI interpretation ready',
+      section,
+    });
+    events.section(section, state.outputs[section]);
+  }
 }
 
 function resetForFallback(state: SectionRunState): void {

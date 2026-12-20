@@ -3260,7 +3260,7 @@
                     "analysis"
                 ],
                 "summary": "Get the current share link for an owned completed analysis",
-                "description": "Returns {share: null} when not shared, or {share: {analysisId, token, path, createdAt, expiresAt}} when shared. Shares expire after 90 days; ownership-checked; non-completed owned analysis returns 409 ANALYSIS_NOT_COMPLETED.",
+                "description": "Returns {share: null} when not shared, or {share: {analysisId, token, path, createdAt, expiresAt}} when shared. Shares expire after 90 days; ownership-checked; non-completed owned analysis returns 409 ANALYSIS_NOT_COMPLETED. Tokens are stored as SHA-256 hash plus AES-256-GCM ciphertext at rest and decrypted for owner responses.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -6604,6 +6604,52 @@
                     },
                     "403": {
                         "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or invalid/expired unsubscribe token"
+                    }
+                }
+            }
+        },
+        "/api/v1/preferences/unsubscribe/one-click": {
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "RFC 8058 one-click unsubscribe from weekly digest emails",
+                "parameters": [
+                    {
+                        "name": "token",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "token": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1024
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "weeklySummary disabled ({data:{weeklySummary:false}})"
                     },
                     "422": {
                         "description": "VALIDATION_ERROR or invalid/expired unsubscribe token"

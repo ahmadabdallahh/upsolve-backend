@@ -45,9 +45,16 @@ const booleanFlagSchema = z.preprocess((value) => {
     return value;
 }, z.boolean().default(false));
 
+const variedCharacters = (value: string): boolean => new Set(value).size > 1;
+const strongSecretSchema = z.string().trim()
+    .min(32, 'Must be at least 32 characters long')
+    .refine(variedCharacters, 'Must not repeat a single character');
+
+const requiredStrongSecretSchema = strongSecretSchema;
+
 const optionalStrongSecretSchema = z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z.string().trim().min(32, 'Must be at least 32 characters long').optional(),
+    strongSecretSchema.optional(),
 );
 
 const optionalBooleanTrueByDefaultSchema = z.preprocess((value) => {
@@ -179,8 +186,8 @@ const baseEnvSchema = z.object({
         },
         'Must be a PostgreSQL connection URL',
     ),
-    SESSION_SECRET: z.string().min(32),
-    TOKEN_HMAC_SECRET: z.string().min(32),
+    SESSION_SECRET: requiredStrongSecretSchema,
+    TOKEN_HMAC_SECRET: requiredStrongSecretSchema,
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
     FRONTEND_URL: originSchema,
     CORS_ORIGINS: originListSchema,
@@ -216,6 +223,7 @@ const baseEnvSchema = z.object({
     BYOK_ENCRYPTION_KEYS: byokEncryptionKeysSchema,
     CRON_SECRET: optionalStrongSecretSchema,
     RUN_RUNTIME_MIGRATIONS: optionalBooleanTrueByDefaultSchema,
+    RUN_BACKGROUND_MAINTENANCE: optionalBooleanTrueByDefaultSchema,
     UPLOAD_DIR: z.string().trim().min(1).default('uploads'),
     REDIS_URL: z.preprocess(
         (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),

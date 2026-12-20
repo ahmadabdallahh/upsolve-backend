@@ -5,6 +5,7 @@ import {
     databaseUrlHost,
     isLocalDatabaseUrl,
     resolveDemoPassword,
+    shouldPrintDemoPassword,
     shouldSeedDemo,
 } from '../../../scripts/e2e-guards';
 
@@ -17,6 +18,11 @@ describe('E2E database and seed guards', () => {
         expect(isLocalDatabaseUrl('postgresql://u:p@aws-0-eu-west-1.pooler.supabase.com:5432/postgres')).toBe(false);
         expect(isLocalDatabaseUrl('not-a-url')).toBe(false);
         expect(databaseUrlHost('mysql://u:p@localhost/app')).toBeNull();
+        expect(isLocalDatabaseUrl('postgresql://u:p@localhost:5432/app?host=localhost')).toBe(true);
+        expect(isLocalDatabaseUrl('postgresql://u:p@localhost:5432/app?host=db.example.com')).toBe(false);
+        expect(isLocalDatabaseUrl('postgresql://u:p@db.example.com:5432/app?host=localhost')).toBe(false);
+        expect(databaseUrlHost('postgresql://u:p@localhost:5432/app?host=db.example.com'))
+            .toBe('db.example.com');
     });
 
     it('hard-fails remote databases unless E2E_ALLOW_REMOTE_DB=true', () => {
@@ -29,6 +35,12 @@ describe('E2E database and seed guards', () => {
             .toThrow('DATABASE_URL is required');
         expect(assertSafeE2eDatabase({ DATABASE_URL: 'postgresql://u:p@localhost:5432/app' }))
             .toMatchObject({ remote: false });
+        expect(() => assertSafeE2eDatabase({
+            DATABASE_URL: 'postgresql://u:p@localhost:5432/app?host=remote.example.com',
+        })).toThrow('Refusing to run the E2E backend against non-local database host');
+        expect(() => assertSafeE2eDatabase({
+            DATABASE_URL: 'postgresql://u:p@localhost:5432/app?host=localhost,remote.example.com',
+        })).toThrow('Refusing to run the E2E backend against non-local database host');
     });
 
     it('requires explicit opt-in seeding and generates a fresh password unless overridden', () => {
@@ -42,6 +54,11 @@ describe('E2E database and seed guards', () => {
         expect(first).not.toBe(second);
         expect(first.length).toBeGreaterThanOrEqual(32);
         expect(resolveDemoPassword({ E2E_DEMO_PASSWORD: 'chosen-password' })).toBe('chosen-password');
+        expect(() => resolveDemoPassword({ E2E_DEMO_PASSWORD: 'short' }))
+            .toThrow('E2E_DEMO_PASSWORD must be at least 12 characters long');
+        expect(shouldPrintDemoPassword({})).toBe(false);
+        expect(shouldPrintDemoPassword({ E2E_PRINT_DEMO_PASSWORD: 'true' })).toBe(true);
+        expect(shouldPrintDemoPassword({ E2E_PRINT_DEMO_PASSWORD: '1' })).toBe(true);
     });
 
     it('removes only known demo rows in one transaction', async () => {

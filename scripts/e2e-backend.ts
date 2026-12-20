@@ -1,7 +1,13 @@
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { DEMO_ACCOUNTS, assertSafeE2eDatabase, resolveDemoPassword, shouldSeedDemo } from './e2e-guards';
+import {
+    DEMO_ACCOUNTS,
+    assertSafeE2eDatabase,
+    resolveDemoPassword,
+    shouldPrintDemoPassword,
+    shouldSeedDemo,
+} from './e2e-guards';
 
 async function seedDemoAccounts(pool: Pool, password: string): Promise<void> {
     const passwordHash = await bcrypt.hash(password, 10);
@@ -13,7 +19,7 @@ async function seedDemoAccounts(pool: Pool, password: string): Promise<void> {
                 username = EXCLUDED.username,
                 email = EXCLUDED.email,
                 password = EXCLUDED.password`,
-            [account.role, account.username, account.email, password],
+            [account.role, account.username, account.email, passwordHash],
         );
         await pool.query(
             `INSERT INTO users (id, username, email, password_hash, role, is_verified)
@@ -61,7 +67,10 @@ async function main(): Promise<void> {
     const server = app.listen(port, () => {
         console.log(`E2E backend ready on http://localhost:${port}`);
         if (seedDemo && demoPassword) {
-            console.log(`Seeded demo accounts (one-time password for this run: ${demoPassword}):`);
+            const passwordLabel = shouldPrintDemoPassword(process.env)
+                ? `one-time password for this run: ${demoPassword}`
+                : 'password redacted; set E2E_PRINT_DEMO_PASSWORD=true to print it once';
+            console.log(`Seeded demo accounts (${passwordLabel}):`);
             for (const account of DEMO_ACCOUNTS) {
                 console.log(`  ${account.role}: ${account.email}`);
             }

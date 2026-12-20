@@ -845,6 +845,24 @@ describe('TrainingService', () => {
     expect(repository.completeGenerationJob).not.toHaveBeenCalled();
   });
 
+  it('reschedules a busy direct generation without resetting the persisted attempt budget', async () => {
+    const repository = makeRepository({
+      enqueueGenerationJob: jest.fn().mockResolvedValue(undefined),
+      rescheduleGenerationJob: jest.fn().mockResolvedValue(undefined),
+      acquireGenerationLease: jest.fn().mockResolvedValue(false),
+      releaseGenerationLease: jest.fn().mockResolvedValue(undefined),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.generateForAnalysis(userId, analysisId)).resolves.toBeUndefined();
+    expect(repository.rescheduleGenerationJob).toHaveBeenCalledWith(
+      userId,
+      analysisId,
+      0,
+      expect.any(Date),
+    );
+  });
+
   it('increments attempts only on real failures and fences terminal completion', async () => {
     const repository = makeRepository({
       claimDueGenerationJobs: jest.fn().mockResolvedValue([

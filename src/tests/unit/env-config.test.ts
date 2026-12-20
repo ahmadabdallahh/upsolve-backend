@@ -4,8 +4,8 @@ import { formatEnvErrors, parseEnv, SECRET_ENV_FIELDS } from '../../config/env';
 const productionEnv: Record<string, string> = {
   NODE_ENV: 'production',
   DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/upsolve?sslmode=require',
-  SESSION_SECRET: 'a'.repeat(32),
-  TOKEN_HMAC_SECRET: 'b'.repeat(32),
+  SESSION_SECRET: 'a1'.repeat(16),
+  TOKEN_HMAC_SECRET: 'b2'.repeat(16),
   FRONTEND_URL: 'https://upsolve.xyz',
   CORS_ORIGINS: 'https://upsolve.xyz',
   SESSION_COOKIE_SAME_SITE: 'none',
@@ -112,9 +112,13 @@ describe('environment parsing', () => {
   it('requires 32+ character CRON_SECRET and METRICS_TOKEN when set', () => {
     expect(parseEnv({ ...productionEnv, CRON_SECRET: undefined }).success).toBe(true);
     expect(issuePaths({ ...productionEnv, CRON_SECRET: 'too-short' })).toContain('CRON_SECRET');
-    expect(parseEnv({ ...productionEnv, CRON_SECRET: 'c'.repeat(32) }).success).toBe(true);
+    expect(parseEnv({ ...productionEnv, CRON_SECRET: 'c3'.repeat(16) }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, CRON_SECRET: 'c'.repeat(32) })).toContain('CRON_SECRET');
     expect(issuePaths({ ...productionEnv, METRICS_TOKEN: 'short-token' })).toContain('METRICS_TOKEN');
-    expect(parseEnv({ ...productionEnv, METRICS_TOKEN: 'm'.repeat(32) }).success).toBe(true);
+    expect(parseEnv({ ...productionEnv, METRICS_TOKEN: 'm4'.repeat(16) }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, METRICS_TOKEN: 'm'.repeat(32) })).toContain('METRICS_TOKEN');
+    expect(issuePaths({ ...productionEnv, SESSION_SECRET: 'a'.repeat(32) })).toContain('SESSION_SECRET');
+    expect(issuePaths({ ...productionEnv, TOKEN_HMAC_SECRET: 'b'.repeat(32) })).toContain('TOKEN_HMAC_SECRET');
   });
 
   it('validates BYOK_ENCRYPTION_KEYS as a JSON version map of base64 32-byte keys', () => {
@@ -146,6 +150,21 @@ describe('environment parsing', () => {
     });
     expect(issuePaths({ ...productionEnv, RUN_RUNTIME_MIGRATIONS: 'sometimes' }))
       .toContain('RUN_RUNTIME_MIGRATIONS');
+  });
+
+  it('parses RUN_BACKGROUND_MAINTENANCE as a boolean defaulting to true', () => {
+    const base = parseEnv({ ...productionEnv });
+    expect(base.success).toBe(true);
+    if (base.success) expect(base.data.RUN_BACKGROUND_MAINTENANCE).toBe(true);
+    const disabled = parseEnv({ ...productionEnv, RUN_BACKGROUND_MAINTENANCE: 'false' });
+    expect(disabled.success).toBe(true);
+    if (disabled.success) expect(disabled.data.RUN_BACKGROUND_MAINTENANCE).toBe(false);
+    expect(parseEnv({ ...productionEnv, RUN_BACKGROUND_MAINTENANCE: '1' })).toMatchObject({
+      success: true,
+      data: { RUN_BACKGROUND_MAINTENANCE: true },
+    });
+    expect(issuePaths({ ...productionEnv, RUN_BACKGROUND_MAINTENANCE: 'sometimes' }))
+      .toContain('RUN_BACKGROUND_MAINTENANCE');
   });
 
   it('requires database TLS and a non-localhost SMTP host in production', () => {

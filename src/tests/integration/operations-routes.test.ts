@@ -57,4 +57,16 @@ describe('metrics endpoint protection', () => {
     expect(ok.status).toBe(200);
     expect(ok.text).toContain('cfai_process_uptime_seconds');
   });
+
+  it('hides readyz check details in production unless a valid metrics bearer token is supplied', async () => {
+    const noToken = makeApp({ production: true }, async () => health);
+    expect((await request(noToken).get('/readyz')).body).toEqual({ status: 'ready' });
+
+    const withToken = makeApp({ production: true, token: 'metrics-secret' }, async () => health);
+    expect((await request(withToken).get('/readyz')).body).toEqual({ status: 'ready' });
+    expect((await request(withToken).get('/readyz').set('Authorization', 'Bearer wrong')).body)
+      .toEqual({ status: 'ready' });
+    expect((await request(withToken).get('/readyz').set('Authorization', 'Bearer metrics-secret')).body)
+      .toEqual({ status: 'ready', checks: health });
+  });
 });

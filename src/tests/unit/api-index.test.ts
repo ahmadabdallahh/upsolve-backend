@@ -44,6 +44,7 @@ const waitUntilMock = waitUntil as jest.Mock;
 const apiIndex = require('../../../api/index') as {
   default: (request: unknown, response: unknown) => Promise<unknown>;
   shouldRunRuntimeMigrations: (input?: Record<string, string | undefined>) => boolean;
+  shouldRunBackgroundMaintenance: (input?: Record<string, string | undefined>) => boolean;
   resetStaleRecoveryForTests: () => void;
   resetMigrationsForTests: () => void;
 };
@@ -68,12 +69,14 @@ describe('api/index Vercel handler', () => {
   const originalCronSecret = process.env.CRON_SECRET;
   const originalVercelEnv = process.env.VERCEL_ENV;
   const originalRunRuntimeMigrations = process.env.RUN_RUNTIME_MIGRATIONS;
+  const originalRunBackgroundMaintenance = process.env.RUN_BACKGROUND_MAINTENANCE;
 
   beforeEach(() => {
     process.env.FRONTEND_URL = 'https://app.example.com';
     delete process.env.CRON_SECRET;
     delete process.env.VERCEL_ENV;
     delete process.env.RUN_RUNTIME_MIGRATIONS;
+    delete process.env.RUN_BACKGROUND_MAINTENANCE;
     jest.clearAllMocks();
     runPendingMigrationsMock.mockResolvedValue([]);
     assertSchemaCurrentMock.mockResolvedValue(undefined);
@@ -93,6 +96,8 @@ describe('api/index Vercel handler', () => {
     else process.env.VERCEL_ENV = originalVercelEnv;
     if (originalRunRuntimeMigrations === undefined) delete process.env.RUN_RUNTIME_MIGRATIONS;
     else process.env.RUN_RUNTIME_MIGRATIONS = originalRunRuntimeMigrations;
+    if (originalRunBackgroundMaintenance === undefined) delete process.env.RUN_BACKGROUND_MAINTENANCE;
+    else process.env.RUN_BACKGROUND_MAINTENANCE = originalRunBackgroundMaintenance;
   });
 
   it('returns a CORS-enabled error envelope when migrations fail', async () => {
@@ -336,21 +341,29 @@ describe('api/index Vercel handler', () => {
     expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
   });
 
-  it('verifies schema but skips migrations and background maintenance when runtime migrations are disabled', async () => {
+  it('defaults Vercel runtime migrations to assert-only and previews to no maintenance', async () => {
     process.env.VERCEL_ENV = 'preview';
     expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'preview' })).toBe(false);
-    expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'production' })).toBe(true);
+    expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'production' })).toBe(false);
+    expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL: '1' })).toBe(false);
     expect(apiIndex.shouldRunRuntimeMigrations({})).toBe(true);
     expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'false' })).toBe(false);
     expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'true', VERCEL_ENV: 'preview' })).toBe(true);
 
-    const response = {
-      headersSent: false,
-      statusCode: 200,
-      setHeader: jest.fn(),
-      end: jest.fn(),
-      once: jest.fn(),
-    };
+    expect(apiIndex.shouldRunBackgroundMaintenance({ VERCEL_ENV: 'preview' })).toBe(false);
+    expect(apiIndex.shouldRunBackgroundMaintenance({ VERCEL_ENV: 'development' })).toBe(false);
+    expect(apiIndex.shouldRunBackgroundMaintenance({ VERCEL_ENV: 'production' })).toBe(true);
+    expect(apiIndex.shouldRunBackgroundMaintenance({})).toBe(true);
+    expect(apiIndex.shouldRunBackgroundMaintenance({
+      VERCEL_ENV: 'preview',
+      RUN_BACKGROUND_MAINTENANCE: 'true',
+    })).toBe(true);
+    expect(apiIndex.shouldRunBackgroundMaintenance({
+      VERCEL_ENV: 'production',
+      RUN_BACKGROUND_MAINTENANCE: 'false',
+    })).toBe(false);
+
+    const response = emptyResponse();
     await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, response);
 
     expect(runPendingMigrationsMock).not.toHaveBeenCalled();
@@ -358,15 +371,28 @@ describe('api/index Vercel handler', () => {
     expect(processMailOutboxMock).not.toHaveBeenCalled();
     expect(cleanupIfDueMock).not.toHaveBeenCalled();
     expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
+  });
 
-    apiIndex.resetMigrationsForTests();
-    assertSchemaCurrentMock.mockClear();
+  it('keeps background maintenance enabled when runtime migrations are disabled', async () => {
     process.env.VERCEL_ENV = 'production';
     process.env.RUN_RUNTIME_MIGRATIONS = 'false';
-    const verifyOnly = emptyResponse();
-    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, verifyOnly);
+    const response = emptyResponse();
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, response);
+
     expect(runPendingMigrationsMock).not.toHaveBeenCalled();
     expect(assertSchemaCurrentMock).toHaveBeenCalledTimes(1);
+    expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
+    expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
+    expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+
+    apiIndex.resetMigrationsForTests();
+    process.env.RUN_BACKGROUND_MAINTENANCE = 'false';
+    process.env.RUN_RUNTIME_MIGRATIONS = 'true';
+    runPendingMigrationsMock.mockClear();
+    processMailOutboxMock.mockClear();
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, emptyResponse());
+    expect(runPendingMigrationsMock).toHaveBeenCalledTimes(1);
+    expect(processMailOutboxMock).not.toHaveBeenCalled();
   });
 
   it('fails closed with 500 when schema verification finds missing migrations', async () => {

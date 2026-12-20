@@ -419,4 +419,36 @@ describe('account settings routes', () => {
     const extraBody = await client.post('/preferences/unsubscribe').set(headers).send({ token, extra: true });
     expect(extraBody.status).toBe(422);
   });
+
+  it('supports one-click unsubscribe without a session, Origin, or CSRF token', async () => {
+    const token = createUnsubscribeToken(HMAC_SECRET, userId);
+
+    const viaQuery = await request(app)
+      .post(`/preferences/unsubscribe/one-click?token=${encodeURIComponent(token)}`);
+    expect(viaQuery.status).toBe(200);
+    expect(viaQuery.body).toEqual({ data: { weeklySummary: false } });
+    expect(preferencesRepository.patch).toHaveBeenLastCalledWith(userId, {
+      notifications: { weeklySummary: false },
+    });
+
+    const viaBody = await request(app)
+      .post('/preferences/unsubscribe/one-click')
+      .send({ token });
+    expect(viaBody.status).toBe(200);
+    expect(viaBody.body).toEqual({ data: { weeklySummary: false } });
+
+    const invalid = await request(app).post('/preferences/unsubscribe/one-click?token=not-a-token');
+    expect(invalid.status).toBe(422);
+    expect(invalid.body).toMatchObject({ error: { code: 'INVALID_UNSUBSCRIBE_TOKEN' } });
+
+    const missing = await request(app).post('/preferences/unsubscribe/one-click');
+    expect(missing.status).toBe(422);
+    expect(missing.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+
+    const normalPostWithoutCsrf = await request(app)
+      .post('/preferences/unsubscribe')
+      .send({ token });
+    expect(normalPostWithoutCsrf.status).toBe(403);
+    expect(normalPostWithoutCsrf.body).toMatchObject({ error: { code: 'CSRF_INVALID' } });
+  });
 });

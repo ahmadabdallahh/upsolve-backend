@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import request from 'supertest';
 import { pool } from '../src/config/database';
 import { env } from '../src/config/env';
-import { assertSafeE2eDatabase } from './e2e-guards';
+import { assertSafeE2eDatabase, resolveDemoPassword, shouldPrintDemoPassword } from './e2e-guards';
 
 process.env.VERCEL = '1';
 
@@ -18,14 +18,14 @@ interface DemoAccount {
 
 
 // Demo rows are seeded explicitly by this script, not by migration 013.
-const DEMO_PASSWORD = process.env.E2E_DEMO_PASSWORD?.trim() || randomBytes(24).toString('base64url');
+const DEMO_PASSWORD = resolveDemoPassword(process.env);
 const DEMO_ACCOUNTS: DemoAccount[] = [
   { role: 'admin', username: 'rbac_demo_admin', email: 'rbac_demo_admin@example.com', password: DEMO_PASSWORD },
   { role: 'coach', username: 'rbac_demo_coach', email: 'rbac_demo_coach@example.com', password: DEMO_PASSWORD },
   { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com', password: DEMO_PASSWORD },
 ];
 
-async function seedDemoAccounts(): Promise<void> {
+async function seedDemoAccounts(passwordHash: string): Promise<void> {
   for (const account of DEMO_ACCOUNTS) {
     await pool.query(
       `INSERT INTO demo_accounts (role, username, email, password)
@@ -34,21 +34,21 @@ async function seedDemoAccounts(): Promise<void> {
          username = EXCLUDED.username,
          email = EXCLUDED.email,
          password = EXCLUDED.password`,
-      [account.role, account.username, account.email, account.password],
+      [account.role, account.username, account.email, passwordHash],
     );
   }
 }
 
 async function loadDemoAccounts(): Promise<DemoAccount[]> {
-  const result = await pool.query<DemoAccount>(
-    `SELECT role, username, email, password
+  const result = await pool.query<Omit<DemoAccount, 'password'>>(
+    `SELECT role, username, email
      FROM demo_accounts
      ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'coach' THEN 1 ELSE 2 END`,
   );
   if (result.rows.length !== 3) {
     throw new Error('Expected demo_accounts rows for admin, coach, and user. Run migrations first.');
   }
-  return result.rows;
+  return result.rows.map((row) => ({ ...row, password: DEMO_PASSWORD }));
 }
 
 async function ensureDemoUser(account: DemoAccount, passwordHash: string): Promise<DemoAccount> {
@@ -85,10 +85,11 @@ async function login(agent: ReturnType<typeof request.agent>, email: string, pas
 async function main() {
   assert.notEqual(env.NODE_ENV, 'production', 'Run demo accounts only outside production.');
   assertSafeE2eDatabase(process.env);
-  await seedDemoAccounts();
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  await seedDemoAccounts(passwordHash);
   const seededAccounts = await loadDemoAccounts();
   const accounts = await Promise.all(
-    seededAccounts.map(async (account) => ensureDemoUser(account, await bcrypt.hash(account.password, 10))),
+    seededAccounts.map(async (account) => ensureDemoUser(account, passwordHash)),
   );
   const admin = accounts.find((account) => account.role === 'admin');
   const coach = accounts.find((account) => account.role === 'coach');
@@ -137,11 +138,12 @@ async function main() {
     }
 
     const summary = {
+      ...(shouldPrintDemoPassword(process.env) ? { demoPassword: DEMO_PASSWORD } : {}),
       credentialsFromDatabase: accounts.map((account) => ({
         role: account.role,
         username: account.username,
         email: account.email,
-        passwordSource: 'demo_accounts table',
+        passwordSource: process.env.E2E_DEMO_PASSWORD?.trim() ? 'E2E_DEMO_PASSWORD override' : 'runtime generated',
       })),
       myAccount: {
         admin: {

@@ -53,7 +53,18 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '027_analysis_history_millis_index.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '028_share_expiry.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '029_prehijack_backfill.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '033_mail_outbox_headers.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '021_perf_indexes.sql')).toBe(true);
+  });
+
+  it('033 adds nullable mail_outbox headers jsonb', async () => {
+    const sql = await readFile(
+      join(__dirname, '../../database/migrations/033_mail_outbox_headers.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('ALTER TABLE mail_outbox');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS headers jsonb');
+    expect(sql).toContain("jsonb_typeof(headers) = 'object'");
   });
 
   it('026 indexes stale pending/processing lease expiry with a partial index', async () => {
@@ -75,6 +86,18 @@ describe('migration file discovery', () => {
     expect(sql).toContain(
       "ON analyses (user_id, date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC)",
     );
+  });
+
+  it('032 stores only encrypted share tokens and adds a unique token_hash index', async () => {
+    const sql = await readFile(
+      join(__dirname, '../../database/migrations/032_share_token_ciphertext.sql'),
+      'utf8',
+    );
+    expect(sql).toContain('DELETE FROM analysis_shares');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS token_ciphertext');
+    expect(sql).toContain('ALTER COLUMN token_ciphertext SET NOT NULL');
+    expect(sql).toContain('DROP COLUMN IF EXISTS token');
+    expect(sql).toContain('CREATE UNIQUE INDEX IF NOT EXISTS analysis_shares_token_hash_uidx');
   });
 
   it('migration 013 creates only the demo_accounts table without plaintext seed rows', async () => {

@@ -104,11 +104,46 @@ describe('AuthService', () => {
   it('returns the same successful signup outcome for an existing account without sending mail', async () => {
     const { service, mailer } = createService({
       createLocalAccount: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue({ id: user.id, isVerified: true, passwordHash: 'stored-hash' }),
     });
     await expect(service.signup({
       username: 'coder_17', email: 'coder@example.com', password: 'a secure passphrase',
     })).resolves.toBeUndefined();
     expect(mailer.sendVerification).not.toHaveBeenCalled();
+  });
+  it('issues a claim code on signup collision with an unverified local account', async () => {
+    const existingId = '11111111-2222-4333-8444-555555555555';
+    const { service, repository, mailer } = createService({
+      createLocalAccount: jest.fn().mockResolvedValue(null),
+      findByEmail: jest.fn().mockResolvedValue({
+        id: existingId,
+        isVerified: false,
+        passwordHash: 'squatter-password-hash',
+      }),
+    });
+    await service.signup({
+      username: 'coder_17', email: 'coder@example.com', password: 'a secure passphrase',
+    });
+    const sentCode = (mailer.sendVerification as jest.Mock).mock.calls[0]![1] as string;
+    expect(repository.issueVerification).toHaveBeenCalledWith({
+      email: 'coder@example.com',
+      userId: existingId,
+      purpose: 'email_verification',
+      codeHash: createProtectedToken(SECRET, 'email_verification', existingId, sentCode),
+      expiresAt: expect.any(Date),
+      clearPasswordOnConfirm: true,
+      forceNew: true,
+    });
+    expect(mailer.sendVerification).toHaveBeenCalledWith('coder@example.com', sentCode);
+  });
+  it('keeps the chosen password for a legitimate first signup', async () => {
+    const { service, repository, mailer } = createService();
+    await service.signup({
+      username: 'coder_17', email: 'coder@example.com', password: 'a secure passphrase',
+    });
+    expect(repository.createLocalAccount).toHaveBeenCalledTimes(1);
+    expect(repository.issueVerification).not.toHaveBeenCalled();
+    expect(mailer.sendVerification).toHaveBeenCalledWith('coder@example.com', expect.stringMatching(/^\d{6}$/));
   });
   it('awaits mail delivery and keeps success when delivery fails', async () => {
     let finishDelivery!: () => void;

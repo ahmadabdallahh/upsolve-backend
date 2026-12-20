@@ -84,12 +84,23 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.get('/healthz', (_request, response) => {
     response.status(200).json({ status: 'ok' });
   });
-  app.get('/readyz', async (_request, response) => {
+  app.get('/readyz', async (request, response) => {
+    const metrics = dependencies.metrics;
+    const includeDetail = !metrics?.production
+      || hasValidBearer(request.get('authorization'), metrics.token);
     try {
       await dependencies.readinessCheck?.();
+      if (!includeDetail) {
+        response.status(200).json({ status: 'ready' });
+        return;
+      }
       const health = await dependencies.healthCheck?.().catch(() => undefined);
       response.status(200).json({ status: 'ready', ...(health ? { checks: health } : {}) });
     } catch {
+      if (!includeDetail) {
+        response.status(503).json({ status: 'not_ready' });
+        return;
+      }
       const health = await dependencies.healthCheck?.().catch(() => undefined);
       response.status(503).json({ status: 'not_ready', ...(health ? { checks: health } : {}) });
     }
@@ -101,8 +112,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
       return;
     }
     if (metrics?.token) {
-      const supplied = request.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-      if (!safeEqual(supplied, metrics.token)) {
+      if (!hasValidBearer(request.get('authorization'), metrics.token)) {
         response.status(401).json({ error: { code: 'AUTH_REQUIRED', message: 'Authentication is required.' } });
         return;
       }
@@ -143,4 +153,10 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
+}
+
+function hasValidBearer(header: string | undefined, token: string | undefined): boolean {
+  if (!token) return false;
+  const supplied = header?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  return safeEqual(supplied, token);
 }

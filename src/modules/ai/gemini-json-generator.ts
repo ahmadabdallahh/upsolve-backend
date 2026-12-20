@@ -14,15 +14,21 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
     readonly provider: AiReportProvider = 'google-genai',
   ) {}
 
-  private pendingRefund?: () => Promise<void>;
+  private lastRefund?: () => Promise<void>;
 
   async generateJson(
     prompt: string,
     schema: Schema,
     signal: AbortSignal,
-  ): Promise<{ text: string | undefined; model: string }> {
-    this.pendingRefund = undefined;
+  ): Promise<{ text: string | undefined; model: string; refund?: () => Promise<void> }> {
+    this.lastRefund = undefined;
     let consumed = false;
+    let refunded = false;
+    const refundOnce = async (): Promise<void> => {
+      if (!consumed || refunded) return;
+      refunded = true;
+      await this.refundBudget();
+    };
     if (this.budget) {
       const allowed = await this.budget.consume();
       if (!allowed) throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
@@ -45,23 +51,15 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
       if (response.promptFeedback?.blockReason || isSafetyFinish(response.candidates?.[0]?.finishReason)) {
         throw new AIProviderError('AI_SAFETY_REJECTED', 502, false);
       }
-      if (consumed) {
-        let settled = false;
-        this.pendingRefund = async () => {
-          if (settled) return;
-          settled = true;
-          await this.refundBudget();
-        };
-      }
+      this.lastRefund = refundOnce;
       return {
         text: response.text,
         model: response.modelVersion || this.configuredModel,
+        refund: refundOnce,
       };
     } catch (error) {
-      if (consumed) {
-        this.pendingRefund = undefined;
-        await this.refundBudget();
-      }
+      this.lastRefund = undefined;
+      await refundOnce();
       if (signal.aborted) throw signal.reason ?? error;
       if (error instanceof AIProviderError) throw error;
       if (isRateLimited(error)) throw new AIProviderError('AI_RATE_LIMITED', 429, false);
@@ -73,8 +71,8 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
   }
 
   async refund(): Promise<void> {
-    const pending = this.pendingRefund;
-    this.pendingRefund = undefined;
+    const pending = this.lastRefund;
+    this.lastRefund = undefined;
     if (pending) await pending();
   }
 

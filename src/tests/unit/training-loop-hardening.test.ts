@@ -45,6 +45,7 @@ describe('training digest outbox', () => {
       trainingUrl: 'https://app.example.com/training',
       reportUrl: 'https://app.example.com/dashboard',
       unsubscribeUrl: 'https://app.example.com/unsubscribe?token=abc',
+      oneClickUnsubscribeUrl: 'https://app.example.com/api/v1/preferences/unsubscribe/one-click?token=abc',
     };
     const active = buildWeeklyDigestMessage('a@example.com', {
       weekStart: '2026-01-05',
@@ -59,6 +60,10 @@ describe('training digest outbox', () => {
     expect(active.text).toContain(`Training plan: ${links.trainingUrl}`);
     expect(active.text).toContain(`Your report: ${links.reportUrl}`);
     expect(active.text).toContain(`Unsubscribe from weekly digests: ${links.unsubscribeUrl}`);
+    expect(active.headers).toEqual({
+      'List-Unsubscribe': `<${links.oneClickUnsubscribeUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    });
 
     const stale = buildWeeklyDigestMessage('a@example.com', {
       weekStart: '2025-12-29',
@@ -99,6 +104,7 @@ describe('training digest outbox', () => {
     const candidateQuery = queries[0]?.text ?? '';
     expect(candidateQuery).toContain("notifications->>'weeklySummary'");
     expect(candidateQuery).toContain('COALESCE');
+    expect(candidateQuery).toContain('(tp.id IS NOT NULL OR u.created_at >= $3)');
     const insert = queries.find((query) => query.text.includes('INSERT INTO mail_outbox'));
     expect(insert?.text).toContain('INSERT INTO training_weekly_digests');
     expect(insert?.values).toEqual([
@@ -107,11 +113,17 @@ describe('training digest outbox', () => {
       'coder@example.com',
       'Your UpSolve weekly training digest',
       expect.stringContaining('run a new analysis'),
+      expect.stringContaining('List-Unsubscribe-Post'),
     ]);
     const body = insert?.values?.[4] as string;
     expect(body).toContain('https://app.example.com/training');
     expect(body).toContain('https://app.example.com/dashboard');
     expect(body).toMatch(/Unsubscribe from weekly digests: https:\/\/app\.example\.com\/unsubscribe\?token=/);
+    const headers = JSON.parse(insert?.values?.[5] as string) as Record<string, string>;
+    expect(headers['List-Unsubscribe']).toMatch(
+      /^<https:\/\/app\.example\.com\/api\/v1\/preferences\/unsubscribe\/one-click\?token=/,
+    );
+    expect(headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   });
   it('batches candidates with keyset pagination and throttles repeated scans', async () => {
     resetWeeklyDigestScheduleForTests();
@@ -164,14 +176,16 @@ describe('training digest outbox', () => {
       config,
       () => new Date('2026-01-07T12:00:00Z'),
     )).resolves.toBe(2);
+    const recentCutoff = new Date('2025-12-08T12:00:00.000Z');
     expect(candidateQueries.map((query) => query.values)).toEqual([
-      [null, 1],
-      ['11111111-1111-4111-8111-111111111111', 1],
-      ['22222222-2222-4222-8222-222222222222', 1],
+      [null, 1, recentCutoff],
+      ['11111111-1111-4111-8111-111111111111', 1, recentCutoff],
+      ['22222222-2222-4222-8222-222222222222', 1, recentCutoff],
     ]);
     expect(candidateQueries[0]?.text).toContain('ORDER BY u.id');
     expect(candidateQueries[0]?.text).toContain('LIMIT $2');
     expect(candidateQueries[0]?.text).toContain("notifications->>'weeklySummary'");
+    expect(candidateQueries[0]?.text).toContain('(tp.id IS NOT NULL OR u.created_at >= $3)');
     expect(inserted).toHaveLength(2);
 
     const callsBeforeSkip = (pool.query as jest.Mock).mock.calls.length;

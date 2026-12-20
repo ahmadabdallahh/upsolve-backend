@@ -7,26 +7,47 @@ export const DEMO_ACCOUNTS = [
     { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com' },
 ] as const;
 
-const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0']);
 
 function isTruthyFlag(value: string | undefined): boolean {
     return ['true', '1', 'yes'].includes(value?.trim().toLowerCase() ?? '');
 }
 
-export function databaseUrlHost(databaseUrl: string): string | null {
+function normalizeHost(host: string): string {
+    return host
+        .trim()
+        .toLowerCase()
+        .replace(/^\[|\]$/g, '');
+}
+
+function isLocalHost(host: string): boolean {
+    return LOCAL_DB_HOSTS.has(host) || host.endsWith('.localhost');
+}
+
+function databaseUrlHosts(databaseUrl: string): string[] | null {
     try {
         const parsed = new URL(databaseUrl);
         if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) return null;
-        return parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        const hosts = [parsed.hostname, ...parsed.searchParams.getAll('host').flatMap((value) => value.split(','))]
+            .map(normalizeHost)
+            .filter(Boolean);
+        return Array.from(new Set(hosts));
     } catch {
         return null;
     }
 }
 
+export function databaseUrlHost(databaseUrl: string): string | null {
+    const hosts = databaseUrlHosts(databaseUrl);
+    if (!hosts || hosts.length === 0) return null;
+    // Why: libpq-style ?host= can override the URL hostname, so surface the non-local one first.
+    return hosts.find((host) => !isLocalHost(host)) ?? hosts[0] ?? null;
+}
+
 export function isLocalDatabaseUrl(databaseUrl: string): boolean {
-    const host = databaseUrlHost(databaseUrl);
-    if (host === null) return false;
-    return LOCAL_DB_HOSTS.has(host) || host.endsWith('.localhost');
+    const hosts = databaseUrlHosts(databaseUrl);
+    if (!hosts || hosts.length === 0) return false;
+    return hosts.every(isLocalHost);
 }
 
 export function assertSafeE2eDatabase(input: Record<string, string | undefined> = process.env): {
@@ -55,8 +76,17 @@ export function shouldSeedDemo(input: Record<string, string | undefined> = proce
 
 export function resolveDemoPassword(input: Record<string, string | undefined> = process.env): string {
     const override = input.E2E_DEMO_PASSWORD?.trim();
-    if (override) return override;
+    if (override) {
+        if (override.length < 12) {
+            throw new Error('E2E_DEMO_PASSWORD must be at least 12 characters long.');
+        }
+        return override;
+    }
     return randomBytes(24).toString('base64url');
+}
+
+export function shouldPrintDemoPassword(input: Record<string, string | undefined> = process.env): boolean {
+    return isTruthyFlag(input.E2E_PRINT_DEMO_PASSWORD);
 }
 
 export async function cleanupDemoAccounts(pool: Pool): Promise<{ users: number; demoRows: number }> {

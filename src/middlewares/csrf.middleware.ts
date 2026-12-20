@@ -41,6 +41,12 @@ export function createCsrfProtection(frontendOrigins: string | readonly string[]
       return;
     }
 
+    // Mail clients (RFC 8058 one-click) POST without an Origin header or session/CSRF token.
+    if (request.path === '/preferences/unsubscribe/one-click') {
+      next();
+      return;
+    }
+
     if (!isAllowedOrigin(request, allowedOrigins, false)
       || !safeEqual(request.session.csrfToken, request.get('X-CSRF-Token'))) {
       next(csrfError());

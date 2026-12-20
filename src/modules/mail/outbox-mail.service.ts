@@ -21,9 +21,14 @@ export class OutboxMailService extends MessageMailDelivery {
   protected deliver(message: MailMessage): Promise<void> {
     return withDatabaseError('mail_outbox_enqueue', async () => {
       await this.pool.query(
-        `INSERT INTO mail_outbox (recipient, subject, body)
-         VALUES ($1, $2, $3)`,
-        [message.to, message.subject, message.text],
+        `INSERT INTO mail_outbox (recipient, subject, body, headers)
+         VALUES ($1, $2, $3, $4::jsonb)`,
+        [
+          message.to,
+          message.subject,
+          message.text,
+          message.headers ? JSON.stringify(message.headers) : null,
+        ],
       );
     });
   }
@@ -38,6 +43,7 @@ interface OutboxRow {
   recipient: string;
   subject: string;
   body: string;
+  headers: Record<string, string> | null;
   attempts: number;
 }
 
@@ -68,7 +74,7 @@ export async function processMailOutbox(
          LIMIT $2
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, recipient, subject, body, attempts`,
+       RETURNING id, recipient, subject, body, headers, attempts`,
       [now(), OUTBOX_BATCH_SIZE, claimToken],
     );
     for (const row of result.rows) await deliverRow(pool, transport, from, row, claimToken, now);
@@ -87,11 +93,17 @@ async function deliverRow(
   now: () => Date,
 ): Promise<void> {
   try {
-    await transport.sendMail({ from, to: row.recipient, subject: row.subject, text: row.body });
+    await transport.sendMail({
+      from,
+      to: row.recipient,
+      subject: row.subject,
+      text: row.body,
+      ...(row.headers ? { headers: row.headers } : {}),
+    });
     await pool.query(
       `UPDATE mail_outbox
        SET status = 'sent', sent_at = $2, attempts = attempts + 1,
-           last_error = NULL, claimed_at = NULL, claim_token = NULL, body = ''
+           last_error = NULL, claimed_at = NULL, claim_token = NULL, body = '', headers = NULL
        WHERE id = $1 AND claim_token = $3::uuid AND status = 'pending'`,
       [row.id, now(), claimToken],
     );
@@ -103,7 +115,8 @@ async function deliverRow(
       `UPDATE mail_outbox
        SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5,
            claimed_at = NULL, claim_token = NULL,
-           body = CASE WHEN $2 = 'failed' THEN '' ELSE body END
+           body = CASE WHEN $2 = 'failed' THEN '' ELSE body END,
+           headers = CASE WHEN $2 = 'failed' THEN NULL ELSE headers END
        WHERE id = $1 AND claim_token = $6::uuid AND status = 'pending'`,
       [row.id, status, attempts, nextAttempt, error instanceof Error ? error.name : 'UnknownError', claimToken],
     );

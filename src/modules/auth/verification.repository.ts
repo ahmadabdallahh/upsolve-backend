@@ -47,7 +47,9 @@ export class VerificationRepository {
           [input.userId, input.email, verified],
         );
         if (!account.rows[0]) return false;
-        if (await hasRecentVerification(client, input.userId, input.purpose, false)) return false;
+        if (!input.forceNew && await hasRecentVerification(client, input.userId, input.purpose, false)) {
+          return false;
+        }
         await consumePendingVerifications(client, input.userId, input.purpose);
         await client.query(
           `INSERT INTO email_verifications

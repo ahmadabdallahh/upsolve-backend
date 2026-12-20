@@ -37,13 +37,19 @@ export interface AnalysisInterpreter {
   ): Promise<GeneratedSection<K>>;
 }
 
+export interface GeminiJsonResult {
+  text: string | undefined;
+  model: string;
+  refund?: () => Promise<void>;
+}
+
 export interface GeminiJsonGenerator {
   readonly provider?: AiReportProvider;
   generateJson(
     prompt: string,
     schema: import('@google/genai').Schema,
     signal: AbortSignal,
-  ): Promise<{ text: string | undefined; model: string }>;
+  ): Promise<GeminiJsonResult>;
   refund?(): Promise<void>;
 }
 

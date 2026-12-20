@@ -45,11 +45,13 @@ export class GeminiAnalysisInterpreter implements AnalysisInterpreter {
       const timeout = AbortSignal.timeout(this.timeoutMs);
       const combined = AbortSignal.any([signal, timeout]);
       let refunded = false;
+      let refundCall: (() => Promise<void>) | undefined;
       const refundOnce = async (): Promise<void> => {
         if (refunded) return;
         refunded = true;
+        const refund = refundCall ?? this.generator.refund?.bind(this.generator);
         try {
-          await this.generator.refund?.();
+          await refund?.();
         } catch {
           // Best effort: quota refund failures must not mask the provider error.
         }
@@ -60,6 +62,7 @@ export class GeminiAnalysisInterpreter implements AnalysisInterpreter {
           googleOutputSchemas[section],
           combined,
         );
+        refundCall = response.refund ?? this.generator.refund?.bind(this.generator);
         try {
           if (timeout.aborted && !signal.aborted) {
             throw new AIProviderError('AI_PROVIDER_TIMEOUT', 502, true);

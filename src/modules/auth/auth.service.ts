@@ -62,6 +62,24 @@ export class AuthService {
     if (account) {
       await this.audit?.record(account.id, 'signup', context);
       await this.deliver(() => this.mailer.sendVerification(account.email, code), 'email_verification');
+      return;
+    }
+    // Why: an unverified local account may be a squatter; on collision issue a fresh
+    // code that clears its password on confirm, invalidating the squatter's password.
+    const existing = await this.repository.findByEmail(input.email);
+    if (!existing || existing.isVerified || !existing.passwordHash) return;
+    const claimCode = generateVerificationCode();
+    const issued = await this.repository.issueVerification({
+      email: input.email,
+      userId: existing.id,
+      purpose: 'email_verification',
+      codeHash: this.protectedToken('email_verification', existing.id, claimCode),
+      expiresAt: this.expiresAt(this.verificationLifetimeMs),
+      clearPasswordOnConfirm: true,
+      forceNew: true,
+    });
+    if (issued) {
+      await this.deliver(() => this.mailer.sendVerification(input.email, claimCode), 'email_verification');
     }
   }
 

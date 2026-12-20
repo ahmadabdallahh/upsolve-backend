@@ -148,7 +148,7 @@ describe('endpoint rate limits', () => {
       .send({ email: 'coder@example.com' })).status).toBe(200);
   });
 
-  it('uses NAT-friendly defaults and counts only failed login, two-factor, and recovery attempts', async () => {
+  it('uses NAT-friendly defaults, counts only failed login/two-factor attempts, and counts every recovery attempt', async () => {
     const app = express();
     app.set('trust proxy', 1);
     app.use(express.json());
@@ -192,6 +192,9 @@ describe('endpoint rate limits', () => {
         .set('X-Forwarded-For', `198.51.100.${100 + index}`);
       expect(response.status).toBe(202);
     }
+    const recoveryLocked = await request(app).post('/recovery')
+      .set('X-Forwarded-For', '198.51.100.105');
+    expect(recoveryLocked.status).toBe(429);
   });
 
   it('defines NAT-friendly two-factor and recovery defaults', async () => {

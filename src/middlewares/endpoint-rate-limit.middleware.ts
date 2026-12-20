@@ -79,7 +79,6 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
     identityLimit: 5,
     identityKey: accountKey,
     failClosed: false,
-    skipSuccessfulRequests: true,
   },
   csrf: { windowMs: 60_000, ipLimit: 60, failClosed: false },
   'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },

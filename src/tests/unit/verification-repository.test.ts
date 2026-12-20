@@ -44,6 +44,33 @@ describe('VerificationRepository.issue', () => {
     expect(accountQuery?.values).toEqual([baseInput.userId, baseInput.email, false]);
   });
 
+  it('bypasses the recent-verification throttle and consumes old pending codes when forceNew is set', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: baseInput.userId }] };
+        if (text.includes('created_at > now() - interval')) return { rows: [{ '?column?': 1 }] };
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    const repository = new VerificationRepository(pool);
+
+    await expect(repository.issue({
+      ...baseInput,
+      purpose: 'email_verification',
+      forceNew: true,
+    })).resolves.toBe(true);
+
+    expect(queries.some((query) => query.text.includes('created_at > now() - interval'))).toBe(false);
+    const consume = queries.find((query) => query.text.includes('SET consumed_at = now()'));
+    expect(consume?.text).toContain('WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL');
+    const insert = queries.find((query) => query.text.includes('INSERT INTO email_verifications'));
+    expect(insert).toBeDefined();
+  });
+
   it('persists clear_password_on_confirm when issuing a claim verification', async () => {
     const { repository, queries } = createRepository();
 

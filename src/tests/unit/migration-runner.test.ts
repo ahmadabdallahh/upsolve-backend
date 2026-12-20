@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   applyMigrations,
   assertAppliedMigrations,
+  concurrentIndexNames,
   migrationChecksum,
   orderMigrations,
 } from '../../database/migration-runner';
@@ -148,6 +149,51 @@ describe('database migration runner', () => {
       migrationChecksum('CREATE INDEX CONCURRENTLY idx_users ON users (id);'),
     ]);
     expect(client.release).toHaveBeenCalledWith(false);
+  });
+
+  it('extracts concurrent index names from migration SQL', () => {
+    expect(concurrentIndexNames(
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON t (a);\n' +
+      'CREATE UNIQUE INDEX CONCURRENTLY "idx_b" ON t (b);',
+    )).toEqual(['idx_a', 'idx_b']);
+    expect(concurrentIndexNames('CREATE INDEX CONCURRENTLY idx_c ON t (c);')).toEqual(['idx_c']);
+    expect(concurrentIndexNames('CREATE TABLE t (id int);')).toEqual([]);
+  });
+
+  it('drops an invalid leftover concurrent index before rerunning the migration', async () => {
+    const { pool, calls } = mockPool((sql) => {
+      if (sql.includes('SELECT filename, checksum FROM schema_migrations')) return { rows: [] };
+      if (sql.includes('FROM pg_index i') && sql.includes('indisvalid = false')) {
+        return { rows: [{ index_name: 'idx_users' }] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(applyMigrations(pool, [
+      { name: '001_indexes.sql', sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users ON users (id);' },
+    ])).resolves.toEqual(['001_indexes.sql']);
+
+    const dropIndex = calls.findIndex((call) => call.sql === 'DROP INDEX CONCURRENTLY IF EXISTS "idx_users"');
+    const runMigration = calls.findIndex((call) => call.sql.includes('CREATE INDEX CONCURRENTLY'));
+    expect(dropIndex).toBeGreaterThanOrEqual(0);
+    expect(dropIndex).toBeLessThan(runMigration);
+    expect(calls.some((call) => call.sql.includes('FROM unnest($1::text[])'))).toBe(true);
+    expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(true);
+  });
+
+  it('refuses to record a concurrent migration when a created index is invalid or missing', async () => {
+    const { pool, calls } = mockPool((sql) => {
+      if (sql.includes('SELECT filename, checksum FROM schema_migrations')) return { rows: [] };
+      if (sql.includes('FROM unnest($1::text[])')) {
+        return { rows: [{ index_name: 'idx_users' }] };
+      }
+      return { rows: [] };
+    });
+
+    await expect(applyMigrations(pool, [
+      { name: '001_indexes.sql', sql: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_users ON users (id);' },
+    ])).rejects.toThrow('left invalid or missing indexes: idx_users');
+    expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(false);
   });
 
   it('verifies expected migrations are applied without mutating them', async () => {

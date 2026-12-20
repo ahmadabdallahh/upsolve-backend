@@ -16,6 +16,7 @@ export interface WeeklyDigestLinks {
   trainingUrl: string;
   reportUrl: string;
   unsubscribeUrl: string;
+  oneClickUnsubscribeUrl?: string;
 }
 
 export interface WeeklyDigestConfig {
@@ -27,12 +28,14 @@ export interface WeeklyDigestConfig {
 
 export const WEEKLY_DIGEST_BATCH_SIZE = 500;
 export const WEEKLY_DIGEST_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+export const WEEKLY_DIGEST_NEW_USER_DAYS = 30;
 let lastDigestRunAt: number | undefined;
 
 export interface WeeklyDigestMessage {
   to: string;
   subject: string;
   text: string;
+  headers?: Record<string, string>;
 }
 
 export function buildWeeklyDigestMessage(
@@ -70,6 +73,14 @@ export function buildWeeklyDigestMessage(
       + `Training plan: ${resolvedLinks.trainingUrl}\n`
       + `Your report: ${resolvedLinks.reportUrl}\n`
       + `Unsubscribe from weekly digests: ${resolvedLinks.unsubscribeUrl}`,
+    ...(resolvedLinks.oneClickUnsubscribeUrl
+      ? {
+        headers: {
+          'List-Unsubscribe': `<${resolvedLinks.oneClickUnsubscribeUrl}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      }
+      : {}),
   };
 }
 
@@ -80,6 +91,9 @@ export async function enqueueWeeklyTrainingDigests(
 ): Promise<number> {
   const current = now();
   const currentWeekStart = weekStartUtc(current);
+  const recentCutoff = new Date(
+    current.getTime() - WEEKLY_DIGEST_NEW_USER_DAYS * 24 * 60 * 60 * 1_000,
+  );
   const frontendUrl = config.frontendUrl.replace(/\/+$/, '');
   const batchSize = Math.max(1, config.batchSize ?? WEEKLY_DIGEST_BATCH_SIZE);
   return withDatabaseError('training_weekly_digest', async () => {
@@ -99,11 +113,12 @@ export async function enqueueWeeklyTrainingDigests(
          WHERE u.is_verified = true
            AND u.deactivated_at IS NULL
            AND COALESCE((up.notifications->>'weeklySummary')::boolean, true) = true
+           AND (tp.id IS NOT NULL OR u.created_at >= $3)
            AND ($1::uuid IS NULL OR u.id > $1::uuid)
          GROUP BY u.id, u.email, tp.id, tp.week_start, tp.summary
          ORDER BY u.id
          LIMIT $2`,
-        [cursor, batchSize],
+        [cursor, batchSize, recentCutoff],
       );
       if (candidates.rows.length === 0) break;
       for (const row of candidates.rows) {
@@ -119,6 +134,8 @@ export async function enqueueWeeklyTrainingDigests(
           trainingUrl: `${frontendUrl}/training`,
           reportUrl: `${frontendUrl}/dashboard`,
           unsubscribeUrl: `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`,
+          oneClickUnsubscribeUrl:
+            `${frontendUrl}/api/v1/preferences/unsubscribe/one-click?token=${encodeURIComponent(token)}`,
         });
         const inserted = await pool.query(
           `WITH marker AS (
@@ -127,10 +144,17 @@ export async function enqueueWeeklyTrainingDigests(
              ON CONFLICT (user_id, week_start) DO NOTHING
              RETURNING user_id
            )
-           INSERT INTO mail_outbox (recipient, subject, body)
-           SELECT $3, $4, $5 FROM marker
+           INSERT INTO mail_outbox (recipient, subject, body, headers)
+           SELECT $3, $4, $5, $6::jsonb FROM marker
            RETURNING id`,
-          [row.user_id, currentWeekStart, message.to, message.subject, message.text],
+          [
+            row.user_id,
+            currentWeekStart,
+            message.to,
+            message.subject,
+            message.text,
+            message.headers ? JSON.stringify(message.headers) : null,
+          ],
         );
         enqueued += inserted.rowCount ?? 0;
       }

@@ -10,12 +10,12 @@ Production secrets must be scoped to Vercel **Production** only and never shared
 
 - Preview and Development must use separate preview credentials and a separate preview database/branch. Unreviewed preview code must not be able to read, rotate, or overwrite production data or secrets.
 - In Vercel, check only the Production environment for production-only variables (uncheck Preview and Development) or set distinct preview values; setting a Production secret for "All Environments" leaks it to every preview deployment.
-- Preview deployments verify the schema (`RUN_RUNTIME_MIGRATIONS` disabled by default via `VERCEL_ENV=preview`) and do not run migrations/maintenance; enable `RUN_RUNTIME_MIGRATIONS=true` on Preview only when pointed at its separate preview database.
+- Preview deployments verify the schema (`RUN_RUNTIME_MIGRATIONS` defaults to assert-only on Vercel) and background maintenance defaults off; enable `RUN_RUNTIME_MIGRATIONS=true` or `RUN_BACKGROUND_MAINTENANCE=true` on Preview only when pointed at its separate preview database, or override `RUN_BACKGROUND_MAINTENANCE=false` on production when needed.
 - Rotate preview credentials independently if any preview ever shared a production value.
 
 ## Exposed external keys
 
-The following credentials must be replaced in Google Cloud / Gemini, Google OAuth, and the SMTP provider consoles, then updated in Vercel environment variables (Production and Preview):
+The following credentials must be replaced in Google Cloud / Gemini, Google OAuth, and the SMTP provider consoles, then updated in Vercel environment variables scoped to **Production only** (Preview/Development use separate preview credentials and never inherit production secrets):
 
 | Variable | Provider action | Notes |
 |---|---|---|
@@ -23,13 +23,13 @@ The following credentials must be replaced in Google Cloud / Gemini, Google OAut
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Add a new client secret in Google Cloud Console, update Vercel, then delete the old secret | Client ID and redirect URL stay unchanged |
 | `SMTP_PASS` | Reset the SMTP/Gmail app password and update Vercel | Keep `SMTP_USER` and `SMTP_FROM` unchanged unless the mailbox changes |
 | `BYOK_ENCRYPTION_KEY` | Staged rotation supported: set new `BYOK_ENCRYPTION_KEY` + old `BYOK_ENCRYPTION_KEY_PREVIOUS`; rows decrypt by stored `key_version` and re-encrypt on startup/settings read | Ciphertext AAD binds to `${userId}:${provider}`; keep previous key until re-encryption finishes, then remove it |
-| `SESSION_SECRET` | Generate a new 32+ char random value and update Vercel (Production only) | Rotating invalidates all existing sessions and CSRF tokens; preview sessions use a separate secret |
-| `TOKEN_HMAC_SECRET` | Generate a new 32+ char random value (must differ from `SESSION_SECRET`) and update Vercel (Production only) | Rotating invalidates pending verification, reset, email-change, and two-factor codes; resend after deploy |
-| `CRON_SECRET` / `METRICS_TOKEN` | Generate 32+ char random values and update Production only | Optional; endpoints fail closed/hide when unset; short or placeholder values fail production boot |
+| `SESSION_SECRET` | Generate a new 32+ varied-char random value and update Vercel (Production only) | Rotating invalidates all existing sessions and CSRF tokens; preview sessions use a separate secret |
+| `TOKEN_HMAC_SECRET` | Generate a new 32+ varied-char random value (must differ from `SESSION_SECRET`) and update Vercel (Production only) | Rotating invalidates pending verification, reset, email-change, and two-factor codes; resend after deploy |
+| `CRON_SECRET` / `METRICS_TOKEN` | Generate 32+ varied-char random values and update Production only | Optional; endpoints fail closed/hide when unset; short or placeholder values fail production boot |
 
 1. Create the new credential in the provider console; keep the old one active.
 2. Update the variable in the deployment secret manager (Vercel) for **Production only** (Preview/Development use separate preview credentials and database). Do not commit it or print it.
-3. Deploy. Migrations are no longer run by the Vercel build (`buildCommand` is `npm run build`); run `DATABASE_URL='...?sslmode=require' npm run db:migrate` explicitly before deploying production (or dispatch the production-gated `.github/workflows/migrate.yml` workflow), keeping the Vercel production handler's lazy once-per-runtime migration as fallback (preview deployments skip migrations/background maintenance).
+3. Deploy. Migrations are no longer run by the Vercel build (`buildCommand` is `npm run build`); run `DATABASE_URL='...?sslmode=require' npm run db:migrate` explicitly before deploying production (or dispatch the main-only, reviewer-gated `.github/workflows/migrate.yml` workflow). The Vercel production handler verifies schema currency by default and only runs runtime migrations when `RUN_RUNTIME_MIGRATIONS=true` is explicitly set; preview deployments use separate preview credentials/database and default to assert-only migrations with maintenance off.
 4. Smoke-test the affected path: sign in, link Google, send a verification email, run a small Gemini analysis.
 5. Revoke/delete the old credential in the provider console.
 

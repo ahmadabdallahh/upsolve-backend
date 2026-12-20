@@ -110,6 +110,72 @@ describe('AnalysisSectionRunner provider fallback', () => {
     expect(result.interpretations.performance).toEqual(sections.performance);
   });
 
+  it('emits checkpointed sections and their progress upfront so SSE clients receive them', async () => {
+    const calls: AnalysisSectionName[] = [];
+    const progress: number[] = [];
+    const sectionEvents: Array<[AnalysisSectionName, unknown]> = [];
+    const runner = new AnalysisSectionRunner(interpreter('model', undefined, calls));
+
+    await runner.run(
+      deterministic,
+      new AbortController().signal,
+      {
+        progress: jest.fn((event: { progress: number }) => { progress.push(event.progress); }),
+        section: jest.fn((section, output) => { sectionEvents.push([section, output]); }),
+      },
+      jest.fn(),
+      undefined,
+      {
+        initial: {
+          outputs: { performance: sections.performance },
+          model: 'model',
+          provider: 'google-genai',
+        },
+      },
+    );
+
+    expect(calls).toEqual(['topics', 'difficulty', 'consistency', 'recommendations']);
+    expect(progress).toEqual([30, 35, 40, 45, 50, 55, 60, 65, 70, 75]);
+    expect(sectionEvents.map(([section]) => section)).toEqual([
+      'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
+    ]);
+    expect(sectionEvents[0]).toEqual(['performance', sections.performance]);
+  });
+
+  it('re-emits checkpointed sections on provider fallback after resetting primary state', async () => {
+    const primaryCalls: AnalysisSectionName[] = [];
+    const fallbackCalls: AnalysisSectionName[] = [];
+    const sectionEvents: AnalysisSectionName[] = [];
+    const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
+
+    await runner.run(
+      deterministic,
+      new AbortController().signal,
+      {
+        progress: jest.fn(),
+        section: jest.fn((section) => { sectionEvents.push(section); }),
+      },
+      jest.fn(),
+      {
+        primary: interpreter('primary-model', 'topics', primaryCalls),
+        fallback: interpreter('fallback-model', undefined, fallbackCalls),
+      },
+      {
+        initial: {
+          outputs: { performance: sections.performance },
+          model: 'primary-model',
+          provider: 'google-genai',
+        },
+      },
+    );
+
+    expect(primaryCalls).toEqual(['topics']);
+    expect(fallbackCalls).toEqual(['performance', 'topics', 'difficulty', 'consistency', 'recommendations']);
+    expect(sectionEvents).toEqual([
+      'performance', 'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
+    ]);
+  });
+
   it('falls back to deterministic sections when AI quota is exhausted', async () => {
     const runner = new AnalysisSectionRunner(interpreter('model', 'topics', ['topics']));
     const quotaInterpreter: AnalysisInterpreter = {

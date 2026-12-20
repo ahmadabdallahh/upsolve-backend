@@ -12,16 +12,26 @@ concurrency:
 
 jobs:
     migrate:
+        # Production migrations only; dispatch from main. The production environment
+        # must require reviewer approval before DATABASE_URL is exposed.
+        if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         environment: production
         timeout-minutes: 10
         steps:
+            - name: Assert main branch
+              run: |
+                  if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+                      echo "Migrate workflow must run from main (got ${GITHUB_REF})." >&2
+                      exit 1
+                  fi
             - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+              with:
+                  persist-credentials: false
             - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
               with:
                   node-version-file: .nvmrc
-                  cache: npm
-            - run: npm ci
+            - run: npm ci --ignore-scripts
             - name: Apply pending PostgreSQL migrations
               env:
                   DATABASE_URL: ${{ secrets.DATABASE_URL }}

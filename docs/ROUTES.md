@@ -73,6 +73,7 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | Method | Path | Auth | CSRF | Rate category | Handler |
 |---|---|---|---|---|---|
 | GET | `/preferences/unsubscribe` | – | – | `profile-read` | `PreferencesController.validateUnsubscribe` (read-only signed-token check) |
+| POST | `/preferences/unsubscribe/one-click` | – | – | `profile-read` | `PreferencesController.unsubscribeOneClick` (RFC 8058 mail one-click; sets `weeklySummary=false`) |
 | POST | `/preferences/unsubscribe` | – | yes | `profile-read` | `PreferencesController.unsubscribe` (sets `weeklySummary=false`) |
 
 ## Avatars — `/api/v1/avatars`
@@ -847,10 +848,10 @@ All three are registered on the app before `express.json`, session, CSRF, and mo
 
 #### GET /readyz
 
-- Auth/CSRF/rate: public in development/test; in production requires `Authorization: Bearer <METRICS_TOKEN>` when configured (`401 AUTH_REQUIRED` on missing/wrong token) or returns hidden `404 NOT_FOUND` when unset; no CSRF; global limiter only. Handler: inline in `src/app.ts`.
+- Auth/CSRF/rate: public; no CSRF; global limiter only. Handler: inline in `src/app.ts`. In production, response detail (`checks`) is included only when `Authorization: Bearer <METRICS_TOKEN>` matches the configured metrics token; otherwise (including when no token is configured or wrong token) the response is minimal `{status}` (still `200`/`503`).
 - Query/body: none.
-- Success: `200 OK` with `{"status":"ready"}` after `readinessCheck` resolves (runtime wiring runs `SELECT 1` against PostgreSQL).
-- Errors: `503 Service Unavailable` with `{"status":"not_ready"}` when the readiness check throws; `429 RATE_LIMITED` from global limiter.
+- Success: `200 OK` with `{"status":"ready"}` (plus `checks` when detail is allowed) after `readinessCheck` resolves (runtime wiring runs `SELECT 1` against PostgreSQL).
+- Errors: `503 Service Unavailable` with `{"status":"not_ready"}` (plus `checks` when detail is allowed) when the readiness check throws; `429 RATE_LIMITED` from global limiter.
 - Notes: readiness probe; if `readinessCheck` dependency is omitted, optional-call succeeds and returns ready.
 
 #### GET /metrics
@@ -863,7 +864,7 @@ All three are registered on the app before `express.json`, session, CSRF, and mo
 
 #### Background jobs and cleanup
 
-- Mail outbox: atomic claim updates `claimed_at = now()` for up to 20 rows (`status='pending'`, `next_attempt_at <= now`, `claimed_at IS NULL` or older than 10 minutes) with `ORDER BY next_attempt_at, created_at FOR UPDATE SKIP LOCKED`; success clears `claimed_at` and redacts `body=''`; retry clears `claimed_at`; terminal failure (after 5 attempts) also redacts `body=''`. In-process overlap guard remains.
+- Mail outbox: atomic claim updates `claimed_at = now()` for up to 20 rows (`status='pending'`, `next_attempt_at <= now`, `claimed_at IS NULL` or older than 10 minutes) with `ORDER BY next_attempt_at, created_at FOR UPDATE SKIP LOCKED`; delivery passes optional `headers` jsonb to nodemailer; success clears `claimed_at` and redacts `body=''`/`headers=NULL`; retry clears `claimed_at`; terminal failure (after 5 attempts) also redacts `body=''`/`headers=NULL`. In-process overlap guard remains.
 - Cleanup (`runCleanup` / `cleanupIfDue`): deletes expired `email_verifications` and `session` rows, terminal analyses older than 30 days using `COALESCE(completed_at, created_at)`, `gemini_daily_usage` older than 30 days, terminal `mail_outbox` (`sent`/`failed`, `COALESCE(sent_at, created_at)` older than 30 days) in batches of 1,000 (max 10 batches), and `auth_events` older than 90 days and `admin_audit_events` older than 365 days in batches of 1,000 (max 10 batches). `coach_students` is not deleted. `cleanupIfDue` runs at most once per 24h per process/module and resets schedule on failure; server runs `runCleanup` at startup and checks hourly, Vercel schedules it through `waitUntil`.
 - Analysis lease recovery: `recoverStaleAnalyses` claims stale rows with `FOR UPDATE SKIP LOCKED`, takes a runtime `lease_owner`/`lease_expires_at`, and resumes with concurrency 4; Vercel triggers it through `waitUntil` (once per runtime attempt, retrying on failure).
 

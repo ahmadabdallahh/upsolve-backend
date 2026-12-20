@@ -15,6 +15,11 @@ export function createPreferencesRouter(service: PreferencesService): Router {
     controller.validateUnsubscribe,
   );
   router.post(
+    '/unsubscribe/one-click',
+    ...endpointRateLimiters['profile-read'],
+    controller.unsubscribeOneClick,
+  );
+  router.post(
     '/unsubscribe',
     ...endpointRateLimiters['profile-read'],
     validateBody(unsubscribeBodySchema),

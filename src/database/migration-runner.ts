@@ -47,6 +47,24 @@ export function requiresOutsideTransaction(sql: string): boolean {
   return /\b(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX|REINDEX)\s+CONCURRENTLY\b/i.test(sql);
 }
 
+const CREATE_INDEX_CONCURRENTLY_PATTERN =
+  /\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"?[A-Za-z_][A-Za-z0-9_$]*"?)\.)?("?[A-Za-z_][A-Za-z0-9_$]*"?)/gi;
+
+export function concurrentIndexNames(sql: string): string[] {
+  const names: string[] = [];
+  for (const match of sql.matchAll(CREATE_INDEX_CONCURRENTLY_PATTERN)) {
+    const raw = match[1];
+    if (!raw) continue;
+    const name = raw.replace(/^"|"$/g, '');
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+function quoteIdentifier(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
 export function migrationChecksum(sql: string): string {
   return createHash('sha256').update(sql).digest('hex');
 }
@@ -146,7 +164,40 @@ async function applyMigrationsWithConcurrent(
       if (appliedNames.has(migration.name)) continue;
       const checksum = checksums.get(migration.name);
       if (requiresOutsideTransaction(migration.sql)) {
+        const createdIndexes = concurrentIndexNames(migration.sql);
+        if (createdIndexes.length > 0) {
+          // Why: a killed CREATE INDEX CONCURRENTLY leaves an INVALID index that IF NOT EXISTS skips.
+          const invalid = await client.query<{ index_name?: string; relname?: string }>(
+            `SELECT c.relname AS index_name
+             FROM pg_index i
+             JOIN pg_class c ON c.oid = i.indexrelid
+             WHERE c.relname = ANY($1::text[]) AND i.indisvalid = false`,
+            [createdIndexes],
+          );
+          for (const row of invalid.rows) {
+            const name = row.index_name ?? row.relname;
+            if (name) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${quoteIdentifier(name)}`);
+          }
+        }
         await client.query(migration.sql);
+        if (createdIndexes.length > 0) {
+          const invalidOrMissing = await client.query<{ index_name?: string; name?: string; relname?: string }>(
+            `SELECT expected.name AS index_name
+             FROM unnest($1::text[]) AS expected(name)
+             LEFT JOIN pg_class c ON c.relname = expected.name
+             LEFT JOIN pg_index i ON i.indexrelid = c.oid
+             WHERE c.oid IS NULL OR i.indisvalid IS NOT TRUE`,
+            [createdIndexes],
+          );
+          if (invalidOrMissing.rows.length > 0) {
+            throw new Error(
+              `Concurrent migration ${migration.name} left invalid or missing indexes: ` +
+                `${invalidOrMissing.rows
+                  .map((row) => row.index_name ?? row.name ?? row.relname ?? 'unknown')
+                  .join(', ')}.`,
+            );
+          }
+        }
         await client.query(
           'INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)',
           [migration.name, checksum],

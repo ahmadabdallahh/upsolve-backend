@@ -61,12 +61,29 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'UnknownError';
 }
 
+function explicitBooleanFlag(value: string | undefined): boolean | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized && ['false', '0', 'no'].includes(normalized)) return false;
+  if (normalized && ['true', '1', 'yes'].includes(normalized)) return true;
+  return undefined;
+}
+
+function isVercelRuntime(input: Record<string, string | undefined>): boolean {
+  return Boolean(input.VERCEL_ENV?.trim()) || input.VERCEL?.trim() === '1';
+}
+
 export function shouldRunRuntimeMigrations(input: Record<string, string | undefined> = process.env): boolean {
-  const explicit = input.RUN_RUNTIME_MIGRATIONS?.trim().toLowerCase();
-  if (explicit && ['false', '0', 'no'].includes(explicit)) return false;
-  if (explicit && ['true', '1', 'yes'].includes(explicit)) return true;
+  const explicit = explicitBooleanFlag(input.RUN_RUNTIME_MIGRATIONS);
+  if (explicit !== undefined) return explicit;
+  // Default: assert-only on Vercel (production and preview); local dev/test may migrate.
+  return !isVercelRuntime(input);
+}
+
+export function shouldRunBackgroundMaintenance(input: Record<string, string | undefined> = process.env): boolean {
+  const explicit = explicitBooleanFlag(input.RUN_BACKGROUND_MAINTENANCE);
+  if (explicit !== undefined) return explicit;
   const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
-  return !vercelEnv || vercelEnv === 'production';
+  return vercelEnv !== 'preview' && vercelEnv !== 'development';
 }
 
 function ensureMigrations(): Promise<void> {
@@ -268,7 +285,7 @@ export default async function handler(request: IncomingMessage, response: Server
     }
     return;
   }
-  const runMaintenanceEnabled = shouldRunRuntimeMigrations();
+  const runMaintenanceEnabled = shouldRunBackgroundMaintenance();
   if (recoveryCron) {
     if (runMaintenanceEnabled) {
       handleRecoveryCron(response);

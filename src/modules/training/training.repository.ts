@@ -506,7 +506,7 @@ export class PostgresTrainingRepository implements TrainingRepository {
     return withDatabaseError('training_generation_job_reschedule', async () => {
       await this.pool.query(
         `UPDATE training_generation_jobs
-         SET attempts = $3, next_attempt_at = $4, claimed_at = NULL, claim_token = NULL
+         SET attempts = GREATEST(attempts, $3), next_attempt_at = $4, claimed_at = NULL, claim_token = NULL
          WHERE user_id = $1 AND analysis_id = $2
            AND ($5::uuid IS NULL OR claim_token = $5::uuid)`,
         [userId, analysisId, attempts, nextAttemptAt, claimToken ?? null],
