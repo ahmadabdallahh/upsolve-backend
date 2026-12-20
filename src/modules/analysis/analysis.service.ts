@@ -24,7 +24,7 @@ import { FailurePersistenceError } from './streaming/analysis-failure';
 import type { AnalysisFailurePayload } from './streaming/sse.types';
 
 export const LEASE_HEARTBEAT_INTERVAL_MS = 60_000;
-export const ANALYSIS_DEADLINE_MS = 160_000;
+export const ANALYSIS_DEADLINE_MS = 180_000;
 export const CODEFORCES_BUSY_MAX_ATTEMPTS = 3;
 export const CODEFORCES_BUSY_BASE_DELAY_MS = 500;
 

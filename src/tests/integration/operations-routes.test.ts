@@ -23,6 +23,18 @@ const health = {
   database: { status: 'ok' as const, pool: { total: 2, idle: 1, waiting: 0, max: 10 } },
   outbox: { status: 'ok' as const, pending: 1, sent: 2, failed: 0 },
   cache: { redis: 'disabled' as const },
+  mail: {
+    active: 'agentboxd' as const,
+    order: ['agentboxd' as const, 'smtp' as const],
+    configured: ['agentboxd' as const, 'smtp' as const],
+    lastSuccessAt: null,
+    lastErrorAt: null,
+    lastErrorProvider: null,
+    providers: [
+      { name: 'agentboxd' as const, configured: true, lastSuccessAt: null, lastErrorAt: null },
+      { name: 'smtp' as const, configured: true, lastSuccessAt: null, lastErrorAt: null },
+    ],
+  },
 };
 
 describe('metrics endpoint protection', () => {

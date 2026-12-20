@@ -40,4 +40,18 @@ export class ContestsController {
       response.removeListener('close', onClose);
     }
   };
+
+  readonly listIcpc: RequestHandler = async (_request, response) => {
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!response.writableEnded) controller.abort(new Error('Client disconnected.'));
+    };
+    response.once('close', onClose);
+    try {
+      const contests = await this.service.listIcpcContests(controller.signal);
+      response.status(200).json({ data: { contests } });
+    } finally {
+      response.removeListener('close', onClose);
+    }
+  };
 }

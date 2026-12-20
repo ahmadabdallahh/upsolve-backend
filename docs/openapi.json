@@ -1908,6 +1908,58 @@
                         ]
                     }
                 }
+            },
+            "IcpcContest": {
+                "type": "object",
+                "required": [
+                    "contestId",
+                    "name",
+                    "phase",
+                    "startTimeSeconds",
+                    "durationSeconds",
+                    "url"
+                ],
+                "properties": {
+                    "contestId": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "startTimeSeconds": {
+                        "type": "integer",
+                        "nullable": true,
+                        "minimum": 0
+                    },
+                    "durationSeconds": {
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "url": {
+                        "type": "string"
+                    }
+                }
+            },
+            "IcpcContestListResponse": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "object",
+                        "properties": {
+                            "contests": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/IcpcContest"
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     },
@@ -3885,6 +3937,42 @@
                     },
                     "422": {
                         "description": "missing or invalid avatar key query"
+                    }
+                }
+            }
+        },
+        "/api/v1/contests/icpc": {
+            "get": {
+                "tags": [
+                    "contests"
+                ],
+                "summary": "List public Codeforces Gym ICPC contests",
+                "security": [],
+                "responses": {
+                    "200": {
+                        "description": "ICPC Gym contests ordered newest/future first (startTimeSeconds desc, null last, tie contestId desc), capped at 50, cached 1 hour with single-flight and 30-second failure backoff",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IcpcContestListResponse"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR"
+                    },
+                    "502": {
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE, or CODEFORCES_RESPONSE_TOO_LARGE"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT"
                     }
                 }
             }
@@ -5984,7 +6072,7 @@
                 "tags": [
                     "ai"
                 ],
-                "summary": "Get per-user daily server Gemini usage and quota",
+                "summary": "Get per-user daily server Gemini section-request usage and quota",
                 "security": [
                     {
                         "sessionCookie": []
@@ -5992,7 +6080,7 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Current daily quota usage {data:{day,limit,used,remaining,resetAt,appliesTo,byokBypassesQuota,byokEndpoint}}."
+                        "description": "Current daily server-key Gemini section-request quota usage {data:{day,limit,used,remaining,resetAt,appliesTo,byokBypassesQuota,byokEndpoint}}. limit/used/remaining count Gemini section requests (default 50/account/day ≈ 10 analyses at 5 sections each; shared server-wide ceiling 1,000 section requests/day)."
                     },
                     "401": {
                         "description": "AUTH_REQUIRED"

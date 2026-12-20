@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { HttpError } from '../../utils/application-error';
 import { PostgresAnalysisRepository } from '../../modules/analysis/analysis.repository';
 import {
+  ANALYSIS_DEADLINE_MS,
   AnalysisService,
   CODEFORCES_BUSY_BASE_DELAY_MS,
   LEASE_HEARTBEAT_INTERVAL_MS,
@@ -230,7 +233,7 @@ describe('analysis lease heartbeat and busy retries', () => {
 
     const task = service.process(record, userId, new AbortController().signal, ev, 'request-id');
     await flushMicrotasks();
-    await jest.advanceTimersByTimeAsync(160_000);
+    await jest.advanceTimersByTimeAsync(ANALYSIS_DEADLINE_MS);
     await task;
 
     expect(repo.markFailed).toHaveBeenCalledWith(record.id, userId, 'ANALYSIS_TIMEOUT');
@@ -239,6 +242,15 @@ describe('analysis lease heartbeat and busy retries', () => {
       retryable: true,
     }));
     expect(repo.markCancelled).not.toHaveBeenCalled();
+  });
+
+  it('keeps Vercel maxDuration comfortably above the analysis deadline', () => {
+    const vercel = JSON.parse(readFileSync(join(__dirname, '../../../vercel.json'), 'utf8')) as {
+      functions: Record<string, { maxDuration?: number }>;
+    };
+    const maxDurationSeconds = vercel.functions['api/index.ts']?.maxDuration;
+    expect(maxDurationSeconds).toBeDefined();
+    expect((maxDurationSeconds ?? 0) * 1_000).toBeGreaterThanOrEqual(ANALYSIS_DEADLINE_MS + 60_000);
   });
 
   it('saves section checkpoints and resumes from a stored checkpoint', async () => {

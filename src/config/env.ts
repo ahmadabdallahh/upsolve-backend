@@ -121,6 +121,11 @@ const optionalPositiveIntSchema = z.preprocess(
     z.coerce.number().int().min(1).optional(),
 );
 
+const optionalTrimmedStringSchema = z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+);
+
 export function isProductionRuntime(input: Record<string, string | undefined> = process.env): boolean {
     const nodeEnv = input.NODE_ENV?.trim();
     if (nodeEnv) return nodeEnv === 'production';
@@ -165,6 +170,9 @@ export const SECRET_ENV_FIELDS = [
     'BYOK_ENCRYPTION_KEYS',
     'CRON_SECRET',
     'METRICS_TOKEN',
+    'AGENTBOXD_API_KEY',
+    'RESEND_API_KEY',
+    'SENDGRID_API_KEY',
 ] as const;
 
 function defaultNodeEnv(input: Record<string, string | undefined>): 'development' | 'test' | 'production' {
@@ -199,6 +207,16 @@ const baseEnvSchema = z.object({
     SMTP_USER: z.string().min(1),
     SMTP_PASS: z.string().min(1),
     SMTP_FROM: z.string().min(1),
+    MAIL_FROM: optionalTrimmedStringSchema,
+    MAIL_PROVIDER_ORDER: optionalTrimmedStringSchema,
+    AGENTBOXD_API_KEY: optionalTrimmedStringSchema,
+    AGENTBOXD_INBOX_ID: optionalTrimmedStringSchema,
+    AGENTBOXD_BASE_URL: z.preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z.string().url().default('https://api.agentboxd.com'),
+    ),
+    RESEND_API_KEY: optionalTrimmedStringSchema,
+    SENDGRID_API_KEY: optionalTrimmedStringSchema,
     GOOGLE_GENAI_API_KEY: z.string().min(1),
     GOOGLE_GENAI_MODEL: z.string().min(1),
     GOOGLE_OAUTH_CLIENT_ID: z.string().min(1),

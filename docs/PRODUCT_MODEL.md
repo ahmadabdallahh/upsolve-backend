@@ -10,9 +10,9 @@ The model is **free tier + BYOK + optional future paid tier**:
 
 | Tier | Price | Server Gemini quota | Notes |
 |------|-------|---------------------|-------|
-| Free | $0 | 50 requests/user/UTC day (global cap 1000/day) | Deterministic report, training plan, history, sharing, and AI interpretations while quota remains. |
+| Free | $0 | 50 server-key Gemini **section requests**/account/UTC day (~10 analyses at 5 sections each); shared server-wide ceiling 1,000 section requests/day | Deterministic report, training plan, history, sharing, and AI interpretations while quota remains; up to 10 new analyses/hour. |
 | BYOK | $0 (user pays provider) | Bypasses per-user and global server Gemini quotas | User saves an existing provider key via `PUT /api/v1/ai/keys/:provider` and can set it as default. On BYOK failure, server-Gemini fallback still counts against server quotas. |
-| Paid (hypothetical, not yet implemented) | TBD (e.g. monthly subscription) | Higher per-user daily quota (e.g. 300/day) and priority support | No billing, checkout, subscription, or payment-tier code exists yet; the free/BYOK path is what ships now. |
+| Paid (hypothetical, not yet implemented) | TBD (e.g. monthly subscription) | Higher per-account daily section-request quota (e.g. 300/day) and priority support | No billing, checkout, subscription, or payment-tier code exists yet; the free/BYOK path is what ships now. |
 
 Per-user quotas exist now to stop one user or a busy day from exhausting the shared global budget for everyone. Pricing and paid-tier limits are placeholders until billing is built; `GEMINI_PER_USER_DAILY_BUDGET` and `GEMINI_DAILY_REQUEST_BUDGET` configure the shipped free tier.
 
@@ -20,12 +20,14 @@ Per-user quotas exist now to stop one user or a busy day from exhausting the sha
 
 | Control | Default | Configuration |
 |---------|---------|---------------|
-| Global server Gemini request budget per UTC day | 1000 | `GEMINI_DAILY_REQUEST_BUDGET` |
-| Per-user server Gemini request budget per UTC day | 50 (capped by global budget) | `GEMINI_PER_USER_DAILY_BUDGET` (optional, read by the AI quota service; default 50) |
+| Shared server-wide Gemini section-request budget per UTC day | 1,000 | `GEMINI_DAILY_REQUEST_BUDGET` |
+| Per-account Gemini section-request budget per UTC day | 50 (~10 full analyses at 5 section requests each; capped by global budget) | `GEMINI_PER_USER_DAILY_BUDGET` (optional, read by the AI quota service; default 50) |
+| New analysis creation rate | Up to 10/hour/user (20/hour/IP) | `analysis-create` endpoint rate limit |
 
-- Server-key Gemini requests reserve the shared global budget first, then consume the per-user budget atomically in PostgreSQL (`gemini_user_daily_usage` and `gemini_daily_usage`). If the per-user budget fails (or errors), the global reservation is refunded so global failures never burn user quota and user quota failures never burn the shared global budget.
+- Each full analysis makes 5 Gemini section requests (performance, topics, difficulty, consistency, recommendations), so 50 section requests/account/day allows about 10 complete server-key analyses; the quota is counted in **section requests**, not analyses.
+- Server-key Gemini section requests reserve the shared global budget first, then consume the per-account budget atomically in PostgreSQL (`gemini_user_daily_usage` and `gemini_daily_usage`). If the per-user budget fails (or errors), the global reservation is refunded so global failures never burn user quota and user quota failures never burn the shared global budget.
 - BYOK provider calls do not count against either server Gemini budget. On failure, the server-Gemini fallback does count and can fail with the user budget error.
-- Exceeding the per-user limit returns error code `AI_USER_BUDGET_EXCEEDED` (HTTP 429, non-retryable) with details `{limit, used, remaining, resetAt, byokEndpoint}` in the analysis SSE error payload.
+- Exceeding the per-account limit returns error code `AI_USER_BUDGET_EXCEEDED` (HTTP 429, non-retryable) with details `{limit, used, remaining, resetAt, byokEndpoint}` in the analysis SSE error payload; `limit`/`used`/`remaining` are Gemini **section requests**.
 - Exceeding the global limit returns `AI_BUDGET_EXCEEDED`.
 
 ## Graceful deterministic degradation
@@ -53,4 +55,4 @@ Authenticated users can read remaining quota before starting an analysis:
 }
 ```
 
-Quota resets at the next UTC midnight. To bypass the free quota immediately, users save a provider key via `PUT /api/v1/ai/keys/:provider` and optionally set it as default via `PUT /api/v1/ai/preference` (existing AI settings endpoints).
+The snapshot's `limit`, `used`, and `remaining` values count server-key Gemini **section requests** (not whole analyses): the default limit of 50 allows ~10 analyses at 5 sections each, with a shared server-wide ceiling of 1,000 section requests/day and up to 10 new analyses/hour. Quota resets at the next UTC midnight. To bypass the free quota immediately, users save a provider key via `PUT /api/v1/ai/keys/:provider` and optionally set it as default via `PUT /api/v1/ai/preference` (existing AI settings endpoints).

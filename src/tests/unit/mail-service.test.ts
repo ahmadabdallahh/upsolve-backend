@@ -1,6 +1,13 @@
 import { MailService } from '../../modules/mail/mail.service';
 import type { MailTransport } from '../../modules/mail/mail.types';
-import { MAIL_TIMEOUTS, createMailTransportOptions, resolveMailFrom, shouldRequireStartTls } from '../../config/mailer';
+import {
+  MAIL_TIMEOUTS,
+  createMailTransportOptions,
+  mailProviderStatus,
+  mailer,
+  resolveMailFrom,
+  shouldRequireStartTls,
+} from '../../config/mailer';
 
 describe('MailService', () => {
   it('sends verification codes in plain text without echoing them in a URL', async () => {
@@ -108,5 +115,20 @@ describe('mail sender resolution and SMTP timeouts', () => {
       SMTP_USER: 'u',
       SMTP_PASS: 'p',
     })).toMatchObject({ secure: false, requireTLS: true });
+  });
+});
+
+describe('default mailer provider chain', () => {
+  it('exposes the configured provider chain through the shared mailer transport', () => {
+    expect(typeof mailer.sendMail).toBe('function');
+    const status = mailProviderStatus();
+    expect(status.providers.map((provider) => provider.name)).toEqual([
+      'agentboxd',
+      'resend',
+      'sendgrid',
+      'smtp',
+    ]);
+    expect(status.configured).toContain('smtp');
+    expect(status.active).toBe(status.order[0]);
   });
 });

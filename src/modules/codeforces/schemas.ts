@@ -55,7 +55,9 @@ export const codeforcesContestSchema = z.object({
   id: positiveInteger,
   name: z.string().trim().min(1),
   durationSeconds: nonNegativeInteger,
-  startTimeSeconds: timestampSeconds.optional(),
+  startTimeSeconds: timestampSeconds.nullable().optional(),
+  phase: z.string().nullable().optional(),
+  type: z.string().nullable().optional(),
 }).passthrough();
 
 export const codeforcesSubmissionSchema = z.object({

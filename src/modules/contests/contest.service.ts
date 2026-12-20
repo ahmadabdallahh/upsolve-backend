@@ -4,6 +4,7 @@ import { uniqueSubmissions } from '../analysis/engine/problem-index';
 import type { CodeforcesClient } from '../codeforces/codeforces.client';
 import type {
   NormalizedContestMetadata,
+  NormalizedIcpcContest,
   NormalizedRatingChange,
   NormalizedSubmission,
 } from '../codeforces/normalizer';
@@ -20,12 +21,14 @@ import type { ContestCursor } from './contests.validation';
 
 export const CONTEST_LOAD_TIMEOUT_MS = 180_000;
 export const CONTEST_MAX_SUBMISSION_PAGES = 10;
+export const ICPC_CONTESTS_MAX = 50;
 
 export type ContestCodeforcesClient = Pick<
   CodeforcesClient,
   'getUserInfo' | 'getUserRating' | 'getUserStatus'
 > & {
   getContestList(signal: AbortSignal): Promise<NormalizedContestMetadata[]>;
+  getIcpcContestList?(signal: AbortSignal): Promise<NormalizedIcpcContest[]>;
 };
 
 export interface ContestListOptions {
@@ -112,6 +115,20 @@ export class ContestService {
       metadata: metadata.get(contestId),
     });
     return { handle: data.handle, contest };
+  }
+
+  async listIcpcContests(
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<NormalizedIcpcContest[]> {
+    return this.waitFor(this.loadIcpcContests(), signal);
+  }
+
+  private loadIcpcContests(): Promise<NormalizedIcpcContest[]> {
+    return this.cache.loadIcpcContests(async (cacheSignal) => {
+      const contests = await this.codeforces.getIcpcContestList?.(cacheSignal);
+      if (!contests) throw new CodeforcesError();
+      return [...contests].sort(compareIcpcContests).slice(0, ICPC_CONTESTS_MAX);
+    });
   }
 
   private deriveHandleData(data: HandleContestData): DerivedHandleData {
@@ -223,6 +240,15 @@ export class ContestService {
 function compareRatingChanges(left: NormalizedRatingChange, right: NormalizedRatingChange): number {
   const timeDifference = right.ratingUpdateTimeSeconds - left.ratingUpdateTimeSeconds;
   return timeDifference !== 0 ? timeDifference : right.contestId - left.contestId;
+}
+
+function compareIcpcContests(left: NormalizedIcpcContest, right: NormalizedIcpcContest): number {
+  if (left.startTimeSeconds !== right.startTimeSeconds) {
+    if (left.startTimeSeconds === null) return 1;
+    if (right.startTimeSeconds === null) return -1;
+    return right.startTimeSeconds - left.startTimeSeconds;
+  }
+  return right.contestId - left.contestId;
 }
 
 function isAfterCursor(change: NormalizedRatingChange, cursor: ContestCursor): boolean {

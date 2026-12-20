@@ -1,5 +1,8 @@
-import { IntervalRequestGate } from '../../modules/codeforces/request-gate';
-import { HttpError } from '../../utils/application-error';
+import {
+  DEFAULT_MAX_QUEUE_DEPTH,
+  DEFAULT_MAX_WAIT_MS,
+  IntervalRequestGate,
+} from '../../modules/codeforces/request-gate';
 
 describe('IntervalRequestGate', () => {
   it('rejects immediately when aborted while waiting for the previous holder', async () => {
@@ -37,6 +40,22 @@ describe('IntervalRequestGate', () => {
     });
     controller.abort(new Error('cleanup'));
     await expect(first).resolves.toBeUndefined();
+  });
+
+  it('bounds queue depth and wait time by default', async () => {
+    const gate = new IntervalRequestGate(10_000);
+    expect((gate as unknown as { maxWaitMs: number }).maxWaitMs).toBe(DEFAULT_MAX_WAIT_MS);
+    const controller = new AbortController();
+    const queued = Array.from(
+      { length: DEFAULT_MAX_QUEUE_DEPTH },
+      () => gate.wait(controller.signal),
+    );
+    await expect(gate.wait(controller.signal)).rejects.toMatchObject({
+      status: 503,
+      code: 'CODEFORCES_BUSY',
+    });
+    controller.abort(new Error('cleanup'));
+    await Promise.allSettled(queued);
   });
 
   it('keeps interval spacing when a queued waiter aborts while the active waiter waits', async () => {

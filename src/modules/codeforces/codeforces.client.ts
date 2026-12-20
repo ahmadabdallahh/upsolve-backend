@@ -11,6 +11,7 @@ import { CodeforcesApiRequester } from './codeforces.request';
 import type { CodeforcesApiRequestOptions } from './codeforces.request';
 import {
   normalizeContestMetadata,
+  normalizeIcpcContest,
   normalizeProblemset,
   normalizeProfile,
   normalizeRatingChange,
@@ -18,6 +19,7 @@ import {
 } from './normalizer';
 import type {
   NormalizedContestMetadata,
+  NormalizedIcpcContest,
   NormalizedProblem,
   NormalizedProfile,
   NormalizedRatingChange,
@@ -109,6 +111,18 @@ export class CodeforcesHttpClient implements CodeforcesClient {
       signal,
     );
     return contests.map(normalizeContestMetadata);
+  }
+
+  async getIcpcContestList(signal: AbortSignal): Promise<NormalizedIcpcContest[]> {
+    const contests = await this.requester.getResult(
+      'contest.list',
+      { gym: 'true' },
+      z.array(codeforcesContestSchema),
+      signal,
+    );
+    return contests
+      .filter((contest) => contest.type === 'ICPC')
+      .map(normalizeIcpcContest);
   }
 
 

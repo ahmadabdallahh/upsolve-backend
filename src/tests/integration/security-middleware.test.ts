@@ -260,6 +260,22 @@ describe('endpoint rate limits', () => {
     expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
   });
 
+  it('uses analysis-create defaults of 10/hour/user and 20/hour/IP', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use((request, _response, next) => {
+      request.auth = { userId: 'user-analysis-default' };
+      next();
+    });
+    const limiters = createEndpointRateLimiters();
+    app.post('/analyses', ...limiters['analysis-create'], (_req, res) => res.status(201).end());
+
+    const response = await request(app).post('/analyses').set('X-Forwarded-For', '198.51.100.10');
+    expect(response.status).toBe(201);
+    expect(response.headers['ratelimit-policy']).toContain('10-in-1hr');
+    expect(response.headers['ratelimit-policy']).toContain('20-in-1hr');
+  });
+
   it('applies user-specific analysis quotas across separate IP addresses', async () => {
     const app = express();
     app.set('trust proxy', 1);

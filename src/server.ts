@@ -161,10 +161,18 @@ const aiSettingsService = new AiSettingsService(
   },
 );
 const aiRuntimeResolver = new AiRuntimeResolver(aiSettingsService, geminiBudget, userAiQuota);
-const codeforcesHttpClient = new CodeforcesHttpClient();
-const codeforcesClient = new CachedCodeforcesClient(codeforcesHttpClient);
+const analysisCodeforcesClient = new CachedCodeforcesClient(new CodeforcesHttpClient({
+  gate: new IntervalRequestGate(2_000, { maxQueueDepth: 8, maxWaitMs: 20_000 }),
+}));
+const trainingCodeforcesHttpClient = new CodeforcesHttpClient({
+  gate: new IntervalRequestGate(2_000, { maxQueueDepth: 8, maxWaitMs: 20_000 }),
+});
+const trainingCodeforcesClient = new CachedCodeforcesClient(trainingCodeforcesHttpClient);
+const problemsetCodeforcesHttpClient = new CodeforcesHttpClient({
+  gate: new IntervalRequestGate(2_000, { maxQueueDepth: 4, maxWaitMs: 15_000 }),
+});
 const problemsetCache = new ProblemsetCache();
-const loadProblemset = (signal: AbortSignal) => codeforcesHttpClient.getProblemset(signal);
+const loadProblemset = (signal: AbortSignal) => problemsetCodeforcesHttpClient.getProblemset(signal);
 const problemRecommender = new CodeforcesProblemRecommender(
   problemsetCache,
   loadProblemset,
@@ -172,11 +180,11 @@ const problemRecommender = new CodeforcesProblemRecommender(
 const trainingRepository = new PostgresTrainingRepository(pool);
 const trainingService = new TrainingService(
   trainingRepository,
-  codeforcesClient,
+  trainingCodeforcesClient,
   problemsetCache,
   loadProblemset,
   () => new Date(),
-  codeforcesHttpClient,
+  trainingCodeforcesHttpClient,
 );
 const trainingGenerator: TrainingPlanGenerator = {
   generateForAnalysis(userId, analysisId) {
@@ -190,7 +198,7 @@ const trainingGenerator: TrainingPlanGenerator = {
   },
 };
 const analysisPipeline = new AnalysisPipeline(
-  codeforcesClient,
+  analysisCodeforcesClient,
   new DeterministicAnalysisEngine(),
   new AnalysisSectionRunner(new GeminiAnalysisInterpreter(
     new GeminiJsonGeneratorAdapter(genai, env.GOOGLE_GENAI_MODEL, geminiBudget),

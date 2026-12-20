@@ -1,11 +1,16 @@
 import { CodeforcesError } from '../../utils/application-error';
 import type {
+  NormalizedIcpcContest,
   NormalizedProfile,
   NormalizedRatingChange,
   NormalizedSubmission,
 } from '../../modules/codeforces/normalizer';
-import { ContestCache } from '../../modules/contests/contest-cache';
-import { CONTEST_MAX_SUBMISSION_PAGES, ContestService } from '../../modules/contests/contest.service';
+import { ContestCache, ICPC_CONTEST_CACHE_TTL_MS } from '../../modules/contests/contest-cache';
+import {
+  CONTEST_MAX_SUBMISSION_PAGES,
+  ContestService,
+  ICPC_CONTESTS_MAX,
+} from '../../modules/contests/contest.service';
 import type { ContestCodeforcesClient } from '../../modules/contests/contest.service';
 import type { UserRepository } from '../../modules/users/users.types';
 
@@ -59,6 +64,7 @@ function setup(cache = new ContestCache()) {
     getUserRating: jest.fn().mockResolvedValue([]),
     getUserStatus: jest.fn().mockResolvedValue([]),
     getContestList: jest.fn().mockResolvedValue([]),
+    getIcpcContestList: jest.fn().mockResolvedValue([]),
   } satisfies jest.Mocked<ContestCodeforcesClient>;
   const users: jest.Mocked<Pick<UserRepository, 'findById'>> = {
     findById: jest.fn().mockResolvedValue(user),
@@ -327,4 +333,71 @@ describe('ContestService', () => {
     await expect(second).resolves.toMatchObject({ handle: 'tourist' });
     expect(codeforces.getUserInfo).toHaveBeenCalledTimes(1);
   });
+
+  it('sorts and caps ICPC contests, caches single-flight, and expires after one hour', async () => {
+    let now = 0;
+    const cache = new ContestCache({ now: () => now });
+    const { service, codeforces } = setup(cache);
+    const contests = Array.from({ length: 55 }, (_, index) => icpcContest(
+      100 + index,
+      index === 0 ? null : 1_000 + index,
+    ));
+    let resolveLoader!: (value: NormalizedIcpcContest[]) => void;
+    codeforces.getIcpcContestList?.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveLoader = resolve;
+    }));
+
+    const first = service.listIcpcContests();
+    const second = service.listIcpcContests();
+    resolveLoader(contests);
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    expect(codeforces.getIcpcContestList).toHaveBeenCalledTimes(1);
+    expect(firstResult).toBe(secondResult);
+    expect(firstResult).toHaveLength(ICPC_CONTESTS_MAX);
+    expect(firstResult[0]?.contestId).toBe(154);
+    expect(firstResult.at(-1)?.contestId).toBe(105);
+
+    now = ICPC_CONTEST_CACHE_TTL_MS - 1;
+    await service.listIcpcContests();
+    expect(codeforces.getIcpcContestList).toHaveBeenCalledTimes(1);
+
+    now = ICPC_CONTEST_CACHE_TTL_MS;
+    codeforces.getIcpcContestList?.mockResolvedValueOnce([icpcContest(200, 2_000)]);
+    await expect(service.listIcpcContests()).resolves.toEqual([icpcContest(200, 2_000)]);
+    expect(codeforces.getIcpcContestList).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off ICPC contest failures and retries after the backoff window', async () => {
+    let now = 0;
+    const cache = new ContestCache({ failureBackoffMs: 50, now: () => now });
+    const { service, codeforces } = setup(cache);
+    codeforces.getIcpcContestList?.mockRejectedValueOnce(new CodeforcesError('CODEFORCES_UNAVAILABLE'));
+
+    await expect(service.listIcpcContests()).rejects.toMatchObject({
+      status: 502,
+      code: 'CODEFORCES_UNAVAILABLE',
+    });
+    await expect(service.listIcpcContests()).rejects.toMatchObject({
+      status: 502,
+      code: 'CODEFORCES_UNAVAILABLE',
+    });
+    expect(codeforces.getIcpcContestList).toHaveBeenCalledTimes(1);
+
+    now = 50;
+    codeforces.getIcpcContestList?.mockResolvedValueOnce([icpcContest(300, 3_000)]);
+    await expect(service.listIcpcContests()).resolves.toEqual([icpcContest(300, 3_000)]);
+    expect(codeforces.getIcpcContestList).toHaveBeenCalledTimes(2);
+  });
 });
+
+function icpcContest(contestId: number, startTimeSeconds: number | null): NormalizedIcpcContest {
+  return {
+    contestId,
+    name: `ICPC Gym ${contestId}`,
+    phase: 'FINISHED',
+    startTimeSeconds,
+    durationSeconds: 18_000,
+    url: `https://codeforces.com/gym/${contestId}`,
+  };
+}

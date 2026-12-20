@@ -1,6 +1,14 @@
 import nodemailer from 'nodemailer';
 import { env, isLocalSmtpHost, type Environment } from './env';
 import { logger } from '../utils/logger';
+import {
+  createMailProviderChain,
+  mailProviderStatus,
+  parseMailProviderOrder,
+  setDefaultMailProviderChain,
+} from '../modules/mail/mail-provider-chain';
+
+export { mailProviderStatus, parseMailProviderOrder };
 
 export const MAIL_TIMEOUTS = {
   connectionTimeout: 10_000,
@@ -83,6 +91,23 @@ export function createMailTransportOptions(
   };
 }
 
-export const mailer = nodemailer.createTransport(createMailTransportOptions());
+export const smtpTransport = nodemailer.createTransport(createMailTransportOptions());
+
+const providerChain = createMailProviderChain({
+  smtp: smtpTransport,
+  smtpConfigured: true,
+  config: {
+    providerOrder: env.MAIL_PROVIDER_ORDER,
+    agentboxdApiKey: env.AGENTBOXD_API_KEY,
+    agentboxdInboxId: env.AGENTBOXD_INBOX_ID,
+    agentboxdBaseUrl: env.AGENTBOXD_BASE_URL,
+    resendApiKey: env.RESEND_API_KEY,
+    sendgridApiKey: env.SENDGRID_API_KEY,
+    mailFrom: env.MAIL_FROM?.trim() || resolvedFrom.from,
+  },
+});
+setDefaultMailProviderChain(providerChain);
+
+export const mailer = providerChain;
 
 export const mailFrom = resolvedFrom.from;

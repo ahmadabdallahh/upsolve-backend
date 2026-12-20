@@ -164,6 +164,59 @@ describe('CodeforcesHttpClient', () => {
     expect(String(fetcher.mock.calls[0]?.[0])).toContain('/contest.list');
   });
 
+  it('fetches gym contests and keeps only ICPC contests', async () => {
+    const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockResolvedValue(okEnvelope([
+        {
+          id: 100,
+          name: 'ICPC Gym 100',
+          durationSeconds: 18000,
+          startTimeSeconds: 1_700_000_000,
+          phase: 'FINISHED',
+          type: 'ICPC',
+        },
+        {
+          id: 101,
+          name: 'Non-ICPC Gym',
+          durationSeconds: 7200,
+          startTimeSeconds: 1_700_000_100,
+          phase: 'FINISHED',
+          type: 'IOI',
+        },
+        {
+          id: 102,
+          name: 'ICPC Gym without start',
+          durationSeconds: 10800,
+          startTimeSeconds: null,
+          phase: null,
+          type: 'ICPC',
+        },
+      ]));
+    const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });
+
+    await expect(client.getIcpcContestList(new AbortController().signal)).resolves.toEqual([
+      {
+        contestId: 100,
+        name: 'ICPC Gym 100',
+        phase: 'FINISHED',
+        startTimeSeconds: 1_700_000_000,
+        durationSeconds: 18000,
+        url: 'https://codeforces.com/gym/100',
+      },
+      {
+        contestId: 102,
+        name: 'ICPC Gym without start',
+        phase: null,
+        startTimeSeconds: null,
+        durationSeconds: 10800,
+        url: 'https://codeforces.com/gym/102',
+      },
+    ]);
+    const url = new URL(String(fetcher.mock.calls[0]?.[0]));
+    expect(url.pathname).toContain('/contest.list');
+    expect(url.searchParams.get('gym')).toBe('true');
+  });
+
   it('uses a fallback abort reason when signal.reason is missing', async () => {
     const fetcher = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
     const client = new CodeforcesHttpClient({ fetcher, gate: noWaitGate });

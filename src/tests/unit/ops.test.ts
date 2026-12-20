@@ -10,6 +10,8 @@ import { userScopedBudget } from '../../modules/ai/ai-user-quota';
 import { OutboxMailService } from '../../modules/mail/outbox-mail.service';
 import type { MailMessage } from '../../modules/mail/mail.types';
 import type { SectionInputs } from '../../modules/ai/ai.types';
+import { collectBackendHealth } from '../../modules/ops/health';
+import { mailProviderStatus } from '../../config/mailer';
 
 const performanceInput: SectionInputs['performance'] = {
   activityMetrics: {
@@ -118,8 +120,8 @@ describe('ops modules', () => {
   });
 
   it('retries failed outbox mail with backoff until max attempts', async () => {
-    expect(outboxBackoffSeconds(1)).toBe(60);
-    expect(outboxBackoffSeconds(2)).toBe(120);
+    expect(outboxBackoffSeconds(1)).toBe(10);
+    expect(outboxBackoffSeconds(2)).toBe(20);
     expect(outboxBackoffSeconds(10)).toBe(3_600);
 
     const updates: Array<{ text: string; values?: unknown[] }> = [];
@@ -134,8 +136,11 @@ describe('ops modules', () => {
     } as unknown as Pool;
     const transport = { sendMail: jest.fn().mockRejectedValue(new Error('smtp down')) };
 
-    await expect(processMailOutbox(pool, transport, 'from@example.com')).resolves.toBe(1);
+    const now = new Date('2026-02-01T00:00:00.000Z');
+    await expect(processMailOutbox(pool, transport, 'from@example.com', () => now)).resolves.toBe(1);
     expect(updates[0]?.values?.slice(0, 3)).toEqual(['m1', 'pending', 1]);
+    const firstRetryAt = updates[0]?.values?.[3] as Date;
+    expect(firstRetryAt.getTime() - now.getTime()).toBe(10_000);
     expect(updates[0]?.text).toContain('claimed_at = NULL');
     const claim = (pool.query as jest.Mock).mock.calls[0]?.[0] as string;
     expect(claim).toContain('FOR UPDATE SKIP LOCKED');
@@ -195,6 +200,27 @@ describe('ops modules', () => {
     release();
     await expect(first).resolves.toBe(1);
     expect(transport.sendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('includes mail provider availability in backend health', async () => {
+    const pool = {
+      totalCount: 1,
+      idleCount: 1,
+      waitingCount: 0,
+      options: { max: 5 },
+      query: jest.fn().mockResolvedValue({ rows: [{ status: 'pending', count: 2 }] }),
+    } as unknown as Pool;
+
+    const health = await collectBackendHealth(pool);
+
+    expect(health.mail).toEqual(mailProviderStatus());
+    expect(health.mail.providers.map((provider) => provider.name)).toEqual([
+      'agentboxd',
+      'resend',
+      'sendgrid',
+      'smtp',
+    ]);
+    expect(health.mail.configured).toContain('smtp');
   });
 
   it('renders prometheus metrics', () => {

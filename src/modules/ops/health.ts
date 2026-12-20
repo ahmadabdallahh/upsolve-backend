@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { sharedRedisHealth, type SharedRedisHealth } from '../../config/redis';
+import { mailProviderStatus, type MailProviderStatus } from '../mail/mail-provider-chain';
 
 export interface BackendHealth {
   database: {
@@ -20,6 +21,7 @@ export interface BackendHealth {
   cache: {
     redis: SharedRedisHealth;
   };
+  mail: MailProviderStatus;
 }
 
 export async function collectBackendHealth(pool: Pool): Promise<BackendHealth> {
@@ -49,6 +51,7 @@ export async function collectBackendHealth(pool: Pool): Promise<BackendHealth> {
     database: { status: databaseStatus, pool: poolHealth },
     outbox,
     cache: { redis: sharedRedisHealth() },
+    mail: mailProviderStatus(),
   };
 }
 

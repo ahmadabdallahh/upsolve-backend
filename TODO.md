@@ -51,6 +51,7 @@ Feature backlog for the UpSolve AI Analyzer backend. Check an item only after co
 
 ## Contest performance
 
+- [x] Public ICPC Gym contest reader (`GET /api/v1/contests/icpc`, Codeforces `contest.list?gym=true` filtered to `type === "ICPC"`, newest/future first capped at 50, 1-hour single-flight cache with failure backoff)
 - [x] Rated contest list endpoint with rating-change tracking and cursor pagination
 - [x] Deterministic participant-aware contest detail analysis (official `CONTESTANT` vs non-official types, attempted/solved/upsolved problems, solve durations, missed opportunities, `windowSource` fallback marker, conflicting duplicate ID `502`)
 - [x] 15-minute in-memory cache for handle Codeforces data and contest metadata with bounds (100 handles / 200,000 submissions / 4 pending loads), single-flight, insertion-oldest eviction, 180-second deadline/timeout, cancel isolation, last-known-good metadata reuse, and rating-cutoff fallback; `ContestService` uses raw client + own cache while analysis cache is used only by `AnalysisPipeline`

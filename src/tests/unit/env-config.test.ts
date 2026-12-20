@@ -167,6 +167,66 @@ describe('environment parsing', () => {
       .toContain('RUN_BACKGROUND_MAINTENANCE');
   });
 
+  it('parses optional mail provider settings and rejects placeholders when set', () => {
+    const defaults = parseEnv({ ...productionEnv });
+    expect(defaults.success).toBe(true);
+    if (defaults.success) {
+      expect(defaults.data.AGENTBOXD_API_KEY).toBeUndefined();
+      expect(defaults.data.AGENTBOXD_INBOX_ID).toBeUndefined();
+      expect(defaults.data.RESEND_API_KEY).toBeUndefined();
+      expect(defaults.data.SENDGRID_API_KEY).toBeUndefined();
+      expect(defaults.data.MAIL_PROVIDER_ORDER).toBeUndefined();
+      expect(defaults.data.MAIL_FROM).toBeUndefined();
+      expect(defaults.data.AGENTBOXD_BASE_URL).toBe('https://api.agentboxd.com');
+    }
+    const configured = parseEnv({
+      ...productionEnv,
+      AGENTBOXD_API_KEY: 'agentboxd-key',
+      AGENTBOXD_INBOX_ID: 'inbox-id',
+      AGENTBOXD_BASE_URL: 'https://mail.example.com',
+      RESEND_API_KEY: 'resend-key',
+      SENDGRID_API_KEY: 'sendgrid-key',
+      MAIL_FROM: 'UpSolve <no-reply@upsolve.xyz>',
+      MAIL_PROVIDER_ORDER: 'agentboxd,smtp',
+    });
+    expect(configured.success).toBe(true);
+    if (configured.success) {
+      expect(configured.data).toMatchObject({
+        AGENTBOXD_API_KEY: 'agentboxd-key',
+        AGENTBOXD_INBOX_ID: 'inbox-id',
+        AGENTBOXD_BASE_URL: 'https://mail.example.com',
+        RESEND_API_KEY: 'resend-key',
+        SENDGRID_API_KEY: 'sendgrid-key',
+        MAIL_FROM: 'UpSolve <no-reply@upsolve.xyz>',
+        MAIL_PROVIDER_ORDER: 'agentboxd,smtp',
+      });
+    }
+    const blank = parseEnv({
+      ...productionEnv,
+      AGENTBOXD_API_KEY: '',
+      AGENTBOXD_INBOX_ID: '  ',
+      RESEND_API_KEY: '',
+      SENDGRID_API_KEY: '',
+      AGENTBOXD_BASE_URL: '',
+      MAIL_PROVIDER_ORDER: '',
+    });
+    expect(blank.success).toBe(true);
+    if (blank.success) {
+      expect(blank.data.AGENTBOXD_API_KEY).toBeUndefined();
+      expect(blank.data.AGENTBOXD_INBOX_ID).toBeUndefined();
+      expect(blank.data.AGENTBOXD_BASE_URL).toBe('https://api.agentboxd.com');
+      expect(blank.data.MAIL_PROVIDER_ORDER).toBeUndefined();
+    }
+    expect(issuePaths({ ...productionEnv, AGENTBOXD_API_KEY: 'replace-with-key' }))
+      .toContain('AGENTBOXD_API_KEY');
+    expect(issuePaths({ ...productionEnv, RESEND_API_KEY: 'example-key' }))
+      .toContain('RESEND_API_KEY');
+    expect(issuePaths({ ...productionEnv, SENDGRID_API_KEY: 'change-me-key' }))
+      .toContain('SENDGRID_API_KEY');
+    expect(issuePaths({ ...productionEnv, AGENTBOXD_BASE_URL: 'not-a-url' }))
+      .toContain('AGENTBOXD_BASE_URL');
+  });
+
   it('requires database TLS and a non-localhost SMTP host in production', () => {
     expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app' }))
       .toContain('DATABASE_URL');

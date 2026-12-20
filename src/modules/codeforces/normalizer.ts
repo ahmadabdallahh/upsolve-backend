@@ -36,6 +36,15 @@ export interface NormalizedContestMetadata {
   durationSeconds: number;
 }
 
+export interface NormalizedIcpcContest {
+  contestId: number;
+  name: string;
+  phase: string | null;
+  startTimeSeconds: number | null;
+  durationSeconds: number;
+  url: string;
+}
+
 export interface NormalizedSubmission {
   id: number;
   creationTimeSeconds: number;
@@ -94,6 +103,18 @@ export function normalizeContestMetadata(input: unknown): NormalizedContestMetad
     contestId: contest.id,
     startTimeSeconds: contest.startTimeSeconds ?? null,
     durationSeconds: contest.durationSeconds,
+  };
+}
+
+export function normalizeIcpcContest(input: unknown): NormalizedIcpcContest {
+  const contest = codeforcesContestSchema.parse(input);
+  return {
+    contestId: contest.id,
+    name: contest.name,
+    phase: normalizeOptionalText(contest.phase),
+    startTimeSeconds: contest.startTimeSeconds ?? null,
+    durationSeconds: contest.durationSeconds,
+    url: `https://codeforces.com/gym/${contest.id}`,
   };
 }
 

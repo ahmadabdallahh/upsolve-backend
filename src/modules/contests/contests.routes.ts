@@ -22,6 +22,11 @@ export function createContestsRouter(service: ContestService): Router {
     controller.list,
   );
   router.get(
+    '/icpc',
+    ...endpointRateLimiters['profile-read'],
+    controller.listIcpc,
+  );
+  router.get(
     '/:contestId',
     authenticate,
     ...endpointRateLimiters['analysis-read'],

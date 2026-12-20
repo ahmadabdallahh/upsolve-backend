@@ -10,19 +10,26 @@ export interface IntervalRequestGateOptions {
   maxWaitMs?: number;
 }
 
+export const DEFAULT_MAX_QUEUE_DEPTH = 16;
+export const DEFAULT_MAX_WAIT_MS = 30_000;
+
 export class IntervalRequestGate implements CodeforcesRequestGate {
   private nextRequestAt = 0;
   private queue: Promise<void> = Promise.resolve();
   private waiting = 0;
+  private readonly maxQueueDepth: number;
+  private readonly maxWaitMs: number;
 
   constructor(
     private readonly intervalMs = 2_000,
-    private readonly options: IntervalRequestGateOptions = {},
-  ) {}
+    options: IntervalRequestGateOptions = {},
+  ) {
+    this.maxQueueDepth = options.maxQueueDepth ?? DEFAULT_MAX_QUEUE_DEPTH;
+    this.maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
+  }
 
   async wait(signal?: AbortSignal): Promise<void> {
-    const maxQueueDepth = this.options.maxQueueDepth;
-    if (maxQueueDepth !== undefined && this.waiting >= maxQueueDepth) {
+    if (this.waiting >= this.maxQueueDepth) {
       throw new HttpError(503, 'CODEFORCES_BUSY', 'Too many Codeforces requests are queued.');
     }
     this.waiting += 1;
@@ -34,15 +41,12 @@ export class IntervalRequestGate implements CodeforcesRequestGate {
 
     let acquired = false;
     let timer: NodeJS.Timeout | undefined;
-    const maxWaitMs = this.options.maxWaitMs;
-    const timeout = maxWaitMs === undefined
-      ? undefined
-      : new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces request wait timed out.'));
-        }, maxWaitMs);
-        timer.unref?.();
-      });
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new HttpError(504, 'CODEFORCES_TIMEOUT', 'Codeforces request wait timed out.'));
+      }, this.maxWaitMs);
+      timer.unref?.();
+    });
     const execute = async (): Promise<void> => {
       await waitWithAbort(previous, signal);
       acquired = true;
@@ -52,8 +56,7 @@ export class IntervalRequestGate implements CodeforcesRequestGate {
       this.nextRequestAt = Date.now() + this.intervalMs;
     };
     try {
-      if (timeout) await Promise.race([execute(), timeout]);
-      else await execute();
+      await Promise.race([execute(), timeout]);
     } finally {
       if (timer) clearTimeout(timer);
       this.waiting -= 1;

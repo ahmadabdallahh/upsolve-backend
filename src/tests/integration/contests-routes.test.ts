@@ -28,12 +28,14 @@ function setup() {
       getUserRating: jest.fn(),
       getUserStatus: jest.fn(),
       getContestList: jest.fn(),
+      getIcpcContestList: jest.fn(),
     },
     { findById: jest.fn() },
   );
   const list = jest.spyOn(service, 'list').mockResolvedValue(listResult as ContestListResult);
   const getDetail = jest.spyOn(service, 'getDetail')
     .mockResolvedValue(detailResult as ContestDetailResult);
+  const listIcpcContests = jest.spyOn(service, 'listIcpcContests').mockResolvedValue([]);
   const app = express();
   app.use(session({
     name: 'cfai.sid',
@@ -48,10 +50,29 @@ function setup() {
   });
   app.use('/contests', createContestsRouter(service));
   app.use(errorMiddleware);
-  return { app, list, getDetail };
+  return { app, list, getDetail, listIcpcContests };
 }
 
 describe('contest routes', () => {
+  it('serves public ICPC gym contests without authentication', async () => {
+    const { app, listIcpcContests } = setup();
+    const contests = [{
+      contestId: 100,
+      name: 'ICPC Gym 100',
+      phase: 'FINISHED',
+      startTimeSeconds: 1_700_000_000,
+      durationSeconds: 18000,
+      url: 'https://codeforces.com/gym/100',
+    }];
+    listIcpcContests.mockResolvedValueOnce(contests);
+
+    const response = await request(app).get('/contests/icpc');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: { contests } });
+    expect(listIcpcContests).toHaveBeenCalledWith(expect.any(AbortSignal));
+  });
+
   it('requires authentication and validates query parameters', async () => {
     const { app, list } = setup();
     const anonymous = await request(app).get('/contests');

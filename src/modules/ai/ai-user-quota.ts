@@ -3,11 +3,15 @@ import { withDatabaseError } from '../../database/with-database-error';
 import { AIProviderError } from '../../utils/application-error';
 import type { GeminiBudget } from './gemini-budget';
 
+// Per-account daily budget counts server-key Gemini section requests, not analyses:
+// one full analysis uses 5 section requests, so the default allows ~10 analyses/day.
 export const DEFAULT_PER_USER_DAILY_AI_BUDGET = 50;
 
 export interface AiUsageSnapshot {
   day: string;
+  /** Daily server-key Gemini section request limit (5 section requests per full analysis). */
   limit: number;
+  /** Server-key Gemini section requests consumed today. */
   used: number;
   remaining: number;
   resetAt: string;

@@ -2,11 +2,13 @@ import { HttpError } from '../../utils/application-error';
 import { estimateSubmissionBytes } from '../codeforces/codeforces-cache';
 import type {
   NormalizedContestMetadata,
+  NormalizedIcpcContest,
   NormalizedRatingChange,
   NormalizedSubmission,
 } from '../codeforces/normalizer';
 
 export const CONTEST_CACHE_TTL_MS = 15 * 60_000;
+export const ICPC_CONTEST_CACHE_TTL_MS = 60 * 60_000;
 export const CONTEST_CACHE_MAX_ENTRIES = 100;
 export const CONTEST_CACHE_MAX_SUBMISSIONS = 200_000;
 export const CONTEST_CACHE_MAX_BYTES = 64 * 1024 * 1024;
@@ -37,6 +39,7 @@ interface FailureEntry {
 
 export interface ContestCacheOptions {
   ttlMs?: number;
+  icpcTtlMs?: number;
   maxEntries?: number;
   maxSubmissions?: number;
   maxBytes?: number;
@@ -76,6 +79,7 @@ interface QueueEntry<T> {
 export class ContestCache {
   private readonly handles: TtlCache<HandleContestData>;
   private readonly metadata: TtlCache<ContestMetadataMap>;
+  private readonly icpcContests: TtlCache<NormalizedIcpcContest[]>;
 
   constructor(options: ContestCacheOptions = {}) {
     const ttlMs = options.ttlMs ?? CONTEST_CACHE_TTL_MS;
@@ -110,6 +114,14 @@ export class ContestCache {
       ...common,
       maxEntries: 1,
     });
+    this.icpcContests = new TtlCache<NormalizedIcpcContest[]>({
+      ...common,
+      ttlMs: options.icpcTtlMs ?? ICPC_CONTEST_CACHE_TTL_MS,
+      maxEntries: 1,
+      maxPendingLoads: 1,
+      maxPendingPerUser: 1,
+      maxQueuedLoads: 1,
+    });
   }
 
   loadHandle(
@@ -126,6 +138,12 @@ export class ContestCache {
 
   getStaleMetadata(): ContestMetadataMap | undefined {
     return this.metadata.getStale('all');
+  }
+
+  loadIcpcContests(
+    loader: (signal: AbortSignal) => Promise<NormalizedIcpcContest[]>,
+  ): Promise<NormalizedIcpcContest[]> {
+    return this.icpcContests.getOrLoad('all', loader, DEFAULT_IDENTITY);
   }
 }
 

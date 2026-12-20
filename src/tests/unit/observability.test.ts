@@ -8,6 +8,17 @@ const health: BackendHealth = {
   database: { status: 'ok', pool: { total: 3, idle: 2, waiting: 0, max: 10 } },
   outbox: { status: 'ok', pending: 4, sent: 7, failed: 1 },
   cache: { redis: 'unavailable' },
+  mail: {
+    active: 'agentboxd',
+    order: ['agentboxd', 'resend', 'smtp'],
+    configured: ['agentboxd', 'resend', 'smtp'],
+    lastSuccessAt: null,
+    lastErrorAt: null,
+    lastErrorProvider: null,
+    providers: [
+      { name: 'agentboxd', configured: true, lastSuccessAt: null, lastErrorAt: null },
+    ],
+  },
 };
 
 describe('500-level error observability', () => {

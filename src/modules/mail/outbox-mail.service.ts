@@ -35,7 +35,7 @@ export class OutboxMailService extends MessageMailDelivery {
 }
 
 export function outboxBackoffSeconds(attempts: number): number {
-  return Math.min(3_600, 60 * 2 ** Math.max(0, attempts - 1));
+  return Math.min(3_600, 10 * 2 ** Math.max(0, attempts - 1));
 }
 
 interface OutboxRow {
