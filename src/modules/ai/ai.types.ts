@@ -44,6 +44,7 @@ export interface GeminiJsonGenerator {
     schema: import('@google/genai').Schema,
     signal: AbortSignal,
   ): Promise<{ text: string | undefined; model: string }>;
+  refund?(): Promise<void>;
 }
 
 export type AnalysisSections = {

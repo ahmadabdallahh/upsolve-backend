@@ -26,6 +26,9 @@ interface RateLimitPolicy {
   identityLimit?: number;
   identityKey?: (request: Request) => string;
   failClosed?: boolean;
+  ipFailClosed?: boolean;
+  identityFailClosed?: boolean;
+  skipSuccessfulRequests?: boolean;
 }
 
 export interface RateLimitOverride {
@@ -33,40 +36,52 @@ export interface RateLimitOverride {
   ipLimit?: number;
   identityLimit?: number;
   failClosed?: boolean;
+  ipFailClosed?: boolean;
+  identityFailClosed?: boolean;
+  skipSuccessfulRequests?: boolean;
 }
 
 const policies: Record<RateLimitCategory, RateLimitPolicy> = {
-  auth: { windowMs: 60_000, ipLimit: 5, failClosed: true },
+  // Campus NAT friendly IP buckets; in-memory fallback keeps auth usable during a
+  // Redis blip while identity buckets still cap per-account brute force.
+  auth: {
+    windowMs: 60_000,
+    ipLimit: 30,
+    failClosed: false,
+  },
   login: {
     windowMs: 60_000,
-    ipLimit: 5,
+    ipLimit: 30,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: true,
+    failClosed: false,
+    skipSuccessfulRequests: true,
   },
   'two-factor': {
     windowMs: 15 * 60_000,
-    ipLimit: 5,
+    ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: true,
+    failClosed: false,
+    skipSuccessfulRequests: true,
   },
-  oauth: { windowMs: 15 * 60_000, ipLimit: 10, failClosed: true },
+  oauth: { windowMs: 15 * 60_000, ipLimit: 30, failClosed: false },
   verification: {
     windowMs: 15 * 60_000,
-    ipLimit: 5,
+    ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: true,
+    failClosed: false,
   },
   recovery: {
     windowMs: 15 * 60_000,
-    ipLimit: 5,
+    ipLimit: 20,
     identityLimit: 5,
     identityKey: accountKey,
-    failClosed: true,
+    failClosed: false,
+    skipSuccessfulRequests: true,
   },
-  csrf: { windowMs: 60_000, ipLimit: 60, failClosed: true },
+  csrf: { windowMs: 60_000, ipLimit: 60, failClosed: false },
   'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'profile-write': { windowMs: 60_000, ipLimit: 20, identityLimit: 20, identityKey: userKey },
   'account-export': { windowMs: 60 * 60_000, ipLimit: 20, identityLimit: 10, identityKey: userKey },
@@ -106,9 +121,22 @@ function createCategoryLimiters(
   overrides: Partial<Record<RateLimitCategory, RateLimitOverride>>,
 ): RequestHandler[] {
   const policy = { ...policies[category], ...overrides[category] };
-  const storeOptions = { failClosed: policy.failClosed === true };
+  const ipStoreOptions = {
+    failClosed: policy.ipFailClosed ?? policy.failClosed ?? false,
+    skipSuccessfulRequests: policy.skipSuccessfulRequests === true,
+  };
+  const identityStoreOptions = {
+    failClosed: policy.identityFailClosed ?? policy.failClosed ?? false,
+    skipSuccessfulRequests: policy.skipSuccessfulRequests === true,
+  };
   const limiters = [
-    createLimiter(`${category}:ip:${policy.windowMs}`, policy.windowMs, policy.ipLimit, undefined, storeOptions),
+    createLimiter(
+      `${category}:ip:${policy.windowMs}`,
+      policy.windowMs,
+      policy.ipLimit,
+      undefined,
+      ipStoreOptions,
+    ),
   ];
   if (policy.identityLimit !== undefined && policy.identityKey) {
     limiters.push(createLimiter(
@@ -116,7 +144,7 @@ function createCategoryLimiters(
       policy.windowMs,
       policy.identityLimit,
       policy.identityKey,
-      storeOptions,
+      identityStoreOptions,
     ));
   }
   return limiters;
@@ -129,13 +157,14 @@ function createLimiter(
   windowMs: number,
   limit: number,
   keyGenerator?: (request: Request) => string,
-  storeOptions: { failClosed?: boolean } = {},
+  storeOptions: { failClosed?: boolean; skipSuccessfulRequests?: boolean } = {},
 ): RequestHandler {
   return rateLimit({
     windowMs,
     limit,
-    store: createRateLimitStore(prefix, windowMs, storeOptions),
+    store: createRateLimitStore(prefix, windowMs, { failClosed: storeOptions.failClosed }),
     ...(keyGenerator ? { keyGenerator } : {}),
+    ...(storeOptions.skipSuccessfulRequests ? { skipSuccessfulRequests: true } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     handler: (_request, response) => {
@@ -151,6 +180,8 @@ function createLimiter(
 
 function accountKey(request: Request): string {
   const body = isRecord(request.body) ? request.body : {};
+  // Pre-auth we only have the submitted identifier; normalize case/whitespace so
+  // username/email casing variants share one bucket (DB resolution is not available here).
   const value = typeof body.email === 'string'
     ? body.email
     : typeof body.identifier === 'string' ? body.identifier : '';

@@ -206,6 +206,32 @@ describe('ops modules', () => {
       .rejects.toMatchObject({ code: 'AI_BUDGET_EXCEEDED' });
   });
 
+  it('refunds Gemini budget when the provider fails and avoids duplicate refunds', async () => {
+    const budget = {
+      consume: jest.fn().mockResolvedValue(true),
+      refund: jest.fn().mockResolvedValue(undefined),
+    };
+    const generateContent = jest.fn()
+      .mockRejectedValueOnce({ status: 500 })
+      .mockResolvedValueOnce({ text: '{}', modelVersion: 'm' });
+    const adapter = new GeminiJsonGeneratorAdapter(
+      { models: { generateContent } } as unknown as Pick<GoogleGenAI, 'models'>,
+      'm',
+      budget,
+    );
+    const signal = new AbortController().signal;
+
+    await expect(adapter.generateJson('p', {} as never, signal))
+      .rejects.toMatchObject({ code: 'AI_PROVIDER_UNAVAILABLE' });
+    expect(budget.refund).toHaveBeenCalledTimes(1);
+
+    await adapter.generateJson('p', {} as never, signal);
+    await adapter.refund?.();
+    await adapter.refund?.();
+    expect(budget.refund).toHaveBeenCalledTimes(2);
+    expect(budget.consume).toHaveBeenCalledTimes(2);
+  });
+
   it('increments Postgres Gemini budget only when below limit', async () => {
     const query = jest.fn()
       .mockResolvedValueOnce({ rows: [{ requests: 1 }] })

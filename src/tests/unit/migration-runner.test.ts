@@ -1,5 +1,10 @@
-import type { Pool } from 'pg';
-import { applyMigrations, orderMigrations } from '../../database/migration-runner';
+import type { Pool, PoolClient } from 'pg';
+import {
+  applyMigrations,
+  assertAppliedMigrations,
+  migrationChecksum,
+  orderMigrations,
+} from '../../database/migration-runner';
 import type { SqlMigration } from '../../database/migration-runner';
 
 describe('database migration runner', () => {
@@ -7,6 +12,22 @@ describe('database migration runner', () => {
     { name: '002_google_oauth.sql', sql: 'ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;' },
     { name: '001_initial_schema.sql', sql: 'CREATE TABLE users (id uuid PRIMARY KEY);' },
   ];
+
+  function mockPool(
+    handler: (sql: string, values?: unknown[]) => { rows?: unknown[]; rowCount?: number } = () => ({}),
+  ) {
+    const calls: Array<{ sql: string; values?: unknown[] }> = [];
+    const client = {
+      query: jest.fn(async (sql: string, values?: unknown[]) => {
+        calls.push({ sql, values });
+        const result = handler(sql, values);
+        return { rows: result.rows ?? [], rowCount: result.rowCount ?? result.rows?.length ?? 0 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
+    return { pool, client, calls };
+  }
 
   it('orders migrations numerically and rejects ambiguous filenames', () => {
     expect(orderMigrations(migrations).map(({ name }) => name)).toEqual([
@@ -19,18 +40,11 @@ describe('database migration runner', () => {
     ])).toThrow('Invalid or duplicate migration filename');
   });
 
-  it('applies pending files and records them in one transaction', async () => {
-    const calls: Array<{ sql: string; values?: unknown[] }> = [];
-    const client = {
-      query: jest.fn(async (sql: string, values?: unknown[]) => {
-        calls.push({ sql, values });
-        return sql.includes('SELECT filename FROM schema_migrations')
-          ? { rows: [] }
-          : { rows: [] };
-      }),
-      release: jest.fn(),
-    };
-    const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
+  it('applies pending files with checksums inside one transaction and sets migration timeouts', async () => {
+    const { pool, client, calls } = mockPool((sql) => {
+      if (sql.includes('SELECT filename, checksum FROM schema_migrations')) return { rows: [] };
+      return {};
+    });
 
     await expect(applyMigrations(pool, migrations)).resolves.toEqual([
       '001_initial_schema.sql',
@@ -38,44 +52,127 @@ describe('database migration runner', () => {
     ]);
 
     expect(calls[0]?.sql).toBe('BEGIN');
-    expect(calls[1]?.sql).toContain('pg_advisory_xact_lock');
-    expect(calls[4]?.sql).toBe(migrations[1]?.sql);
+    expect(calls.some((call) => call.sql.includes('SET LOCAL statement_timeout'))).toBe(true);
+    expect(calls.some((call) => call.sql.includes('pg_advisory_xact_lock'))).toBe(true);
+    expect(calls.some((call) => call.sql.includes('ADD COLUMN IF NOT EXISTS checksum'))).toBe(true);
+    expect(calls.some((call) => call.sql === migrations[1]?.sql)).toBe(true);
+    const inserts = calls.filter((call) => call.sql.includes('INSERT INTO schema_migrations'));
+    expect(inserts).toHaveLength(2);
+    expect(inserts[0]?.values).toEqual([
+      '001_initial_schema.sql',
+      migrationChecksum(migrations[1]!.sql),
+    ]);
     expect(calls.at(-1)?.sql).toBe('COMMIT');
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
-  it('skips migrations already recorded in schema_migrations', async () => {
-    const client = {
-      query: jest.fn(async (sql: string) => sql.includes('SELECT filename FROM schema_migrations')
-        ? { rows: [{ filename: '001_initial_schema.sql' }, { filename: '002_google_oauth.sql' }] }
-        : { rows: [] }),
-      release: jest.fn(),
-    };
-    const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
+  it('skips migrations already recorded in schema_migrations and verifies matching checksums', async () => {
+    const { pool, client, calls } = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? {
+          rows: [
+            { filename: '001_initial_schema.sql', checksum: migrationChecksum(migrations[1]!.sql) },
+            { filename: '002_google_oauth.sql', checksum: migrationChecksum(migrations[0]!.sql) },
+          ],
+        }
+      : {});
 
     await expect(applyMigrations(pool, migrations)).resolves.toEqual([]);
-    expect(client.query).not.toHaveBeenCalledWith(migrations[1]?.sql);
-    expect(client.query).not.toHaveBeenCalledWith(migrations[0]?.sql);
+    expect(calls.some((call) => call.sql === migrations[0]?.sql)).toBe(false);
+    expect(calls.some((call) => call.sql === migrations[1]?.sql)).toBe(false);
     expect(client.release).toHaveBeenCalledWith(false);
   });
 
+  it('fails on migration checksum drift before applying new files', async () => {
+    const { pool, calls } = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? { rows: [{ filename: '001_initial_schema.sql', checksum: '0'.repeat(64) }] }
+      : {});
+
+    await expect(applyMigrations(pool, migrations)).rejects.toThrow('Migration checksum mismatch');
+    expect(calls.some((call) => call.sql === migrations[1]?.sql)).toBe(false);
+    expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(false);
+  });
+
+  it('backfills legacy null checksums when migrating an existing database', async () => {
+    const { pool, calls } = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? {
+          rows: [
+            { filename: '001_initial_schema.sql', checksum: null },
+            { filename: '002_google_oauth.sql', checksum: null },
+          ],
+        }
+      : {});
+
+    await expect(applyMigrations(pool, migrations)).resolves.toEqual([]);
+    const backfills = calls.filter((call) => call.sql.includes('UPDATE schema_migrations SET checksum'));
+    expect(backfills).toHaveLength(2);
+    expect(backfills[0]?.values).toEqual([
+      '001_initial_schema.sql',
+      migrationChecksum(migrations[1]!.sql),
+    ]);
+  });
+
   it('rolls back and records no migration when SQL fails', async () => {
-    const queries: string[] = [];
-    const client = {
-      query: jest.fn(async (sql: string) => {
-        queries.push(sql);
-        if (sql === 'BROKEN MIGRATION') throw new Error('migration failure');
-        return { rows: [] };
-      }),
-      release: jest.fn(),
-    };
-    const pool = { connect: jest.fn().mockResolvedValue(client) } as unknown as Pool;
+    const { pool, calls } = mockPool((sql) => {
+      if (sql === 'BROKEN MIGRATION') throw new Error('migration failure');
+      return {};
+    });
 
     await expect(applyMigrations(pool, [
       { name: '001_initial_schema.sql', sql: 'BROKEN MIGRATION' },
     ])).rejects.toThrow('migration failure');
 
-    expect(queries).toContain('ROLLBACK');
-    expect(queries.some((sql) => sql.includes('INSERT INTO schema_migrations'))).toBe(false);
+    expect(calls.some((call) => call.sql === 'ROLLBACK')).toBe(true);
+    expect(calls.some((call) => call.sql.includes('INSERT INTO schema_migrations'))).toBe(false);
+  });
+
+  it('runs CREATE INDEX CONCURRENTLY migrations outside a transaction with checksums and session timeouts', async () => {
+    const { pool, client, calls } = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? { rows: [] }
+      : {});
+
+    await expect(applyMigrations(pool, [
+      { name: '001_initial_schema.sql', sql: 'CREATE TABLE users (id uuid PRIMARY KEY);' },
+      { name: '002_indexes.sql', sql: 'CREATE INDEX CONCURRENTLY idx_users ON users (id);' },
+    ])).resolves.toEqual(['001_initial_schema.sql', '002_indexes.sql']);
+
+    expect(calls.some((call) => call.sql.includes('SET statement_timeout'))).toBe(true);
+    expect(calls.some((call) => call.sql === 'SELECT pg_advisory_lock($1)')).toBe(true);
+    expect(calls.some((call) => call.sql.includes('CREATE INDEX CONCURRENTLY'))).toBe(true);
+    expect(calls.some((call) => call.sql === 'SELECT pg_advisory_unlock($1)')).toBe(true);
+    expect(calls.some((call) => call.sql.includes('RESET statement_timeout'))).toBe(true);
+    expect(calls.filter((call) => call.sql === 'BEGIN')).toHaveLength(1);
+    expect(calls.filter((call) => call.sql === 'COMMIT')).toHaveLength(1);
+    const inserts = calls.filter((call) => call.sql.includes('INSERT INTO schema_migrations'));
+    expect(inserts.map((call) => call.values?.[1])).toEqual([
+      migrationChecksum('CREATE TABLE users (id uuid PRIMARY KEY);'),
+      migrationChecksum('CREATE INDEX CONCURRENTLY idx_users ON users (id);'),
+    ]);
+    expect(client.release).toHaveBeenCalledWith(false);
+  });
+
+  it('verifies expected migrations are applied without mutating them', async () => {
+    const ordered = orderMigrations(migrations);
+    const applied = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? {
+          rows: ordered.map((migration) => ({
+            filename: migration.name,
+            checksum: migrationChecksum(migration.sql),
+          })),
+        }
+      : {});
+    await expect(assertAppliedMigrations(applied.pool, migrations)).resolves.toBeUndefined();
+    expect(applied.calls.some((call) => call.sql.includes('UPDATE schema_migrations'))).toBe(false);
+
+    const behind = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? { rows: [{ filename: '001_initial_schema.sql', checksum: migrationChecksum(migrations[1]!.sql) }] }
+      : {});
+    await expect(assertAppliedMigrations(behind.pool, migrations))
+      .rejects.toThrow('Database schema is behind: missing migrations 002_google_oauth.sql');
+
+    const drifted = mockPool((sql) => sql.includes('SELECT filename, checksum FROM schema_migrations')
+      ? { rows: [{ filename: '001_initial_schema.sql', checksum: 'f'.repeat(64) }] }
+      : {});
+    await expect(assertAppliedMigrations(drifted.pool, migrations))
+      .rejects.toThrow('Migration checksum mismatch');
   });
 });

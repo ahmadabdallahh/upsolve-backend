@@ -220,14 +220,18 @@ export class PostgresAiSettingsRepository {
     provider: AiProviderId,
     encryptedKey: string,
     keyVersion: number,
-  ): Promise<void> {
+    expectedEncryptedKey: string,
+    expectedKeyVersion: number,
+  ): Promise<boolean> {
     return withDatabaseError('ai_credential_reencrypt', async () => {
-      await this.pool.query(
+      const result = await this.pool.query(
         `UPDATE user_ai_credentials
          SET encrypted_key = $3, key_version = $4, updated_at = now()
-         WHERE user_id = $1 AND provider = $2`,
-        [userId, provider, encryptedKey, keyVersion],
+         WHERE user_id = $1 AND provider = $2
+           AND encrypted_key = $5 AND key_version = $6`,
+        [userId, provider, encryptedKey, keyVersion, expectedEncryptedKey, expectedKeyVersion],
       );
+      return result.rowCount === 1;
     });
   }
 

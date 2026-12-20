@@ -55,7 +55,7 @@ import { PostgresTrainingRepository } from './modules/training/training.reposito
 import { TrainingService } from './modules/training/training.service';
 import type { TrainingPlanGenerator } from './modules/training/training.types';
 import { createTrainingRouter } from './modules/training/training.routes';
-import { enqueueWeeklyTrainingDigests } from './modules/training/training.digest';
+import { enqueueWeeklyTrainingDigestsIfDue } from './modules/training/training.digest';
 import { waitUntil } from '@vercel/functions';
 import { createContestsRouter } from './modules/contests/contests.routes';
 import { PostgresRbacRepository } from './modules/rbac/rbac.repository';
@@ -289,72 +289,97 @@ async function listen(): Promise<Server> {
   });
 }
 
-function registerBackgroundJobs(): void {
-  const recovery = setInterval(() => {
-    void recoverStaleAnalyses();
-  }, 60_000);
-  recovery.unref();
-  const outbox = setInterval(() => {
-    void processMailOutbox(pool, mailer, mailFrom).catch((error: unknown) => {
-      logger.error('mail_outbox.process_failed', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
+const backgroundLoopRunning = {
+  recovery: false,
+  outbox: false,
+  cleanup: false,
+  generations: false,
+  digests: false,
+};
+
+export function resetBackgroundJobGuardsForTests(): void {
+  backgroundLoopRunning.recovery = false;
+  backgroundLoopRunning.outbox = false;
+  backgroundLoopRunning.cleanup = false;
+  backgroundLoopRunning.generations = false;
+  backgroundLoopRunning.digests = false;
+}
+
+export function registerBackgroundJobs(): void {
+  const errorName = (error: unknown): string =>
+    error instanceof Error ? error.name : 'UnknownError';
+  const runRecovery = () => {
+    if (backgroundLoopRunning.recovery) return;
+    backgroundLoopRunning.recovery = true;
+    void recoverStaleAnalyses().finally(() => {
+      backgroundLoopRunning.recovery = false;
     });
-  }, 60_000);
-  outbox.unref();
-  const cleanup = setInterval(() => {
-    void cleanupIfDue(pool).then((counts) => {
-      if (!counts) return;
-      const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-      if (total > 0) logger.info('ops.cleanup_completed', { count: total });
-    }).catch((error: unknown) => {
-      logger.error('ops.cleanup_failed', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
+  };
+  const runOutbox = () => {
+    if (backgroundLoopRunning.outbox) return;
+    backgroundLoopRunning.outbox = true;
+    void processMailOutbox(pool, mailer, mailFrom)
+      .catch((error: unknown) => {
+        logger.error('mail_outbox.process_failed', { errorName: errorName(error) });
+      })
+      .finally(() => {
+        backgroundLoopRunning.outbox = false;
       });
-    });
-  }, 60 * 60_000);
-  cleanup.unref();
-  const generations = setInterval(() => {
-    void drainPendingTrainingGenerations().catch((error: unknown) => {
-      logger.error('training.generation_drain_failed', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
+  };
+  const runCleanup = () => {
+    if (backgroundLoopRunning.cleanup) return;
+    backgroundLoopRunning.cleanup = true;
+    void cleanupIfDue(pool)
+      .then((counts) => {
+        if (!counts) return;
+        const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+        if (total > 0) logger.info('ops.cleanup_completed', { count: total });
+      })
+      .catch((error: unknown) => {
+        logger.error('ops.cleanup_failed', { errorName: errorName(error) });
+      })
+      .finally(() => {
+        backgroundLoopRunning.cleanup = false;
       });
-    });
-  }, 60_000);
-  generations.unref();
-  const digests = setInterval(() => {
-    void enqueueWeeklyTrainingDigests(pool, {
+  };
+  const runGenerations = () => {
+    if (backgroundLoopRunning.generations) return;
+    backgroundLoopRunning.generations = true;
+    void drainPendingTrainingGenerations(5)
+      .catch((error: unknown) => {
+        logger.error('training.generation_drain_failed', { errorName: errorName(error) });
+      })
+      .finally(() => {
+        backgroundLoopRunning.generations = false;
+      });
+  };
+  const runDigests = () => {
+    if (backgroundLoopRunning.digests) return;
+    backgroundLoopRunning.digests = true;
+    void enqueueWeeklyTrainingDigestsIfDue(pool, {
       hmacSecret: env.TOKEN_HMAC_SECRET,
       frontendUrl: env.FRONTEND_URL,
-    }).catch((error: unknown) => {
-      logger.error('training.weekly_digest_failed', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
+    })
+      .catch((error: unknown) => {
+        logger.error('training.weekly_digest_failed', { errorName: errorName(error) });
+      })
+      .finally(() => {
+        backgroundLoopRunning.digests = false;
       });
-    });
-  }, 60 * 60_000);
+  };
+  const recovery = setInterval(runRecovery, 60_000);
+  recovery.unref();
+  const outbox = setInterval(runOutbox, 60_000);
+  outbox.unref();
+  const cleanup = setInterval(runCleanup, 60 * 60_000);
+  cleanup.unref();
+  const generations = setInterval(runGenerations, 60_000);
+  generations.unref();
+  const digests = setInterval(runDigests, 60 * 60_000);
   digests.unref();
-  void drainPendingTrainingGenerations().catch((error: unknown) => {
-    logger.error('training.generation_drain_failed', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
-  });
-  void enqueueWeeklyTrainingDigests(pool, {
-    hmacSecret: env.TOKEN_HMAC_SECRET,
-    frontendUrl: env.FRONTEND_URL,
-  }).catch((error: unknown) => {
-    logger.error('training.weekly_digest_failed', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
-  });
-  void cleanupIfDue(pool).then((counts) => {
-    if (!counts) return;
-    const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
-    if (total > 0) logger.info('ops.cleanup_completed', { count: total });
-  }).catch((error: unknown) => {
-    logger.error('ops.cleanup_failed', {
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-    });
-  });
+  runGenerations();
+  runDigests();
+  runCleanup();
 }
 
 /**
@@ -385,9 +410,9 @@ export async function recoverStaleAnalyses(): Promise<void> {
   }
 }
 
-export async function drainPendingTrainingGenerations(): Promise<number> {
+export async function drainPendingTrainingGenerations(limit = 5): Promise<number> {
   try {
-    return await trainingService.drainPendingGenerations(5);
+    return await trainingService.drainPendingGenerations(limit);
   } catch (error) {
     logger.error('training.generation_drain_failed', {
       errorName: error instanceof Error ? error.name : 'UnknownError',

@@ -26,7 +26,8 @@
         "test:watch": "jest --watch",
         "audit:prod": "npm audit --omit=dev --audit-level=high",
         "hooks:install": "git config core.hooksPath .githooks",
-        "prepare": "git config core.hooksPath .githooks || true"
+        "prepare": "git config core.hooksPath .githooks || true",
+        "e2e:cleanup-demo": "tsx scripts/e2e-cleanup-demo.ts"
     },
     "dependencies": {
         "@google/genai": "^1.15.0",

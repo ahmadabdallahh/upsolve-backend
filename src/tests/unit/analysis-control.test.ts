@@ -125,6 +125,7 @@ describe('AnalysisShareService', () => {
         analysisId: record.id,
         token: 'token',
         createdAt: '2026-01-03T10:16:00.000Z',
+        expiresAt: '2026-04-03T10:16:00.000Z',
       }),
       findByAnalysisId: jest.fn().mockResolvedValue(null),
       revoke: jest.fn().mockResolvedValue(undefined),
@@ -139,18 +140,21 @@ describe('AnalysisShareService', () => {
       token: 'token',
       path: '/api/v1/shared/token',
       createdAt: '2026-01-03T10:16:00.000Z',
+      expiresAt: '2026-04-03T10:16:00.000Z',
     });
     await expect(service.get(userId, record.id)).resolves.toBeNull();
     shares.findByAnalysisId.mockResolvedValueOnce({
       analysisId: record.id,
       token: 'token',
       createdAt: '2026-01-03T10:16:00.000Z',
+      expiresAt: '2026-04-03T10:16:00.000Z',
     });
     await expect(service.get(userId, record.id)).resolves.toEqual({
       analysisId: record.id,
       token: 'token',
       path: '/api/v1/shared/token',
       createdAt: '2026-01-03T10:16:00.000Z',
+      expiresAt: '2026-04-03T10:16:00.000Z',
     });
     await service.revoke(userId, record.id);
     expect(shares.revoke).toHaveBeenCalledWith(record.id);

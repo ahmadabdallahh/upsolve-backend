@@ -109,6 +109,45 @@ describe('environment parsing', () => {
       .toBe('SESSION_SECRET: Must differ from TOKEN_HMAC_SECRET');
   });
 
+  it('requires 32+ character CRON_SECRET and METRICS_TOKEN when set', () => {
+    expect(parseEnv({ ...productionEnv, CRON_SECRET: undefined }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, CRON_SECRET: 'too-short' })).toContain('CRON_SECRET');
+    expect(parseEnv({ ...productionEnv, CRON_SECRET: 'c'.repeat(32) }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, METRICS_TOKEN: 'short-token' })).toContain('METRICS_TOKEN');
+    expect(parseEnv({ ...productionEnv, METRICS_TOKEN: 'm'.repeat(32) }).success).toBe(true);
+  });
+
+  it('validates BYOK_ENCRYPTION_KEYS as a JSON version map of base64 32-byte keys', () => {
+    const key = (fill: number) => Buffer.alloc(32, fill).toString('base64');
+    expect(parseEnv({ ...productionEnv, BYOK_ENCRYPTION_KEYS: JSON.stringify({ '1': key(1), '2': key(2) }) }).success)
+      .toBe(true);
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: '{not-json' }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: JSON.stringify({ '0': key(1) }) }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: JSON.stringify({ 'one': key(1) }) }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: JSON.stringify({ '1': 'short' }) }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: JSON.stringify({ '1': key(1), '-2': key(2) }) }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
+  });
+
+  it('parses RUN_RUNTIME_MIGRATIONS as a boolean defaulting to true', () => {
+    const base = parseEnv({ ...productionEnv });
+    expect(base.success).toBe(true);
+    if (base.success) expect(base.data.RUN_RUNTIME_MIGRATIONS).toBe(true);
+    const disabled = parseEnv({ ...productionEnv, RUN_RUNTIME_MIGRATIONS: 'false' });
+    expect(disabled.success).toBe(true);
+    if (disabled.success) expect(disabled.data.RUN_RUNTIME_MIGRATIONS).toBe(false);
+    expect(parseEnv({ ...productionEnv, RUN_RUNTIME_MIGRATIONS: '1' })).toMatchObject({
+      success: true,
+      data: { RUN_RUNTIME_MIGRATIONS: true },
+    });
+    expect(issuePaths({ ...productionEnv, RUN_RUNTIME_MIGRATIONS: 'sometimes' }))
+      .toContain('RUN_RUNTIME_MIGRATIONS');
+  });
+
   it('requires database TLS and a non-localhost SMTP host in production', () => {
     expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app' }))
       .toContain('DATABASE_URL');

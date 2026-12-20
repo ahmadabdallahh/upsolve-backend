@@ -88,6 +88,7 @@ export interface AuthRepository {
   findByEmail(email: string): Promise<{
     id: string;
     isVerified: boolean;
+    passwordHash?: string | null;
     deactivatedAt?: string | null;
     twoFactorEnabled?: boolean;
   } | null>;

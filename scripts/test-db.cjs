@@ -4,9 +4,29 @@ require('dotenv').config();
 
 const { spawnSync } = require('node:child_process');
 
-const databaseUrl = process.env.PG_TEST_DATABASE_URL || process.env.DATABASE_URL;
+const explicitTestUrl = process.env.PG_TEST_DATABASE_URL?.trim();
+const fallbackUrl = process.env.DATABASE_URL?.trim();
+const databaseUrl = explicitTestUrl || fallbackUrl;
 if (!databaseUrl) {
-    console.error('Set PG_TEST_DATABASE_URL or DATABASE_URL before running npm run test:db.');
+    console.error('Set PG_TEST_DATABASE_URL before running npm run test:db.');
+    process.exit(1);
+}
+function isLocalUrl(value) {
+    try {
+        const host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+        return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost');
+    } catch {
+        return false;
+    }
+}
+if (
+    !explicitTestUrl &&
+    !isLocalUrl(databaseUrl) &&
+    !['true', '1', 'yes'].includes((process.env.TEST_DB_ALLOW_REMOTE || '').toLowerCase())
+) {
+    console.error(
+        'Refusing to use non-local DATABASE_URL for test:db. Set PG_TEST_DATABASE_URL or TEST_DB_ALLOW_REMOTE=true explicitly.',
+    );
     process.exit(1);
 }
 

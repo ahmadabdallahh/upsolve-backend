@@ -10,6 +10,7 @@ jest.mock('../../../src/config/mailer', () => ({
 }));
 jest.mock('../../../src/database/auto-migrate', () => ({
   runPendingMigrations: jest.fn(),
+  assertSchemaCurrent: jest.fn(),
 }));
 jest.mock('../../../src/modules/mail/outbox-mail.service', () => ({
   processMailOutbox: jest.fn(async () => 0),
@@ -25,13 +26,14 @@ jest.mock('@vercel/functions', () => ({ waitUntil: jest.fn() }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { waitUntil } from '@vercel/functions';
-import { runPendingMigrations } from '../../../src/database/auto-migrate';
+import { assertSchemaCurrent, runPendingMigrations } from '../../../src/database/auto-migrate';
 import { cleanupIfDue } from '../../../src/modules/ops/cleanup';
 import { processMailOutbox } from '../../../src/modules/mail/outbox-mail.service';
 import { recoverStaleAnalyses, drainPendingTrainingGenerations } from '../../../src/server';
 import { enqueueWeeklyTrainingDigests } from '../../../src/modules/training/training.digest';
 
 const runPendingMigrationsMock = runPendingMigrations as jest.Mock;
+const assertSchemaCurrentMock = assertSchemaCurrent as jest.Mock;
 const cleanupIfDueMock = cleanupIfDue as jest.Mock;
 const processMailOutboxMock = processMailOutbox as jest.Mock;
 const recoverStaleAnalysesMock = recoverStaleAnalyses as jest.Mock;
@@ -43,6 +45,7 @@ const apiIndex = require('../../../api/index') as {
   default: (request: unknown, response: unknown) => Promise<unknown>;
   shouldRunRuntimeMigrations: (input?: Record<string, string | undefined>) => boolean;
   resetStaleRecoveryForTests: () => void;
+  resetMigrationsForTests: () => void;
 };
 const handler = apiIndex.default;
 
@@ -64,13 +67,18 @@ describe('api/index Vercel handler', () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
   const originalCronSecret = process.env.CRON_SECRET;
   const originalVercelEnv = process.env.VERCEL_ENV;
+  const originalRunRuntimeMigrations = process.env.RUN_RUNTIME_MIGRATIONS;
 
   beforeEach(() => {
     process.env.FRONTEND_URL = 'https://app.example.com';
     delete process.env.CRON_SECRET;
     delete process.env.VERCEL_ENV;
+    delete process.env.RUN_RUNTIME_MIGRATIONS;
     jest.clearAllMocks();
+    runPendingMigrationsMock.mockResolvedValue([]);
+    assertSchemaCurrentMock.mockResolvedValue(undefined);
     apiIndex.resetStaleRecoveryForTests();
+    apiIndex.resetMigrationsForTests();
   });
 
   afterAll(() => {
@@ -83,6 +91,8 @@ describe('api/index Vercel handler', () => {
     else process.env.CRON_SECRET = originalCronSecret;
     if (originalVercelEnv === undefined) delete process.env.VERCEL_ENV;
     else process.env.VERCEL_ENV = originalVercelEnv;
+    if (originalRunRuntimeMigrations === undefined) delete process.env.RUN_RUNTIME_MIGRATIONS;
+    else process.env.RUN_RUNTIME_MIGRATIONS = originalRunRuntimeMigrations;
   });
 
   it('returns a CORS-enabled error envelope when migrations fail', async () => {
@@ -152,6 +162,81 @@ describe('api/index Vercel handler', () => {
       await handler({}, emptyResponse());
       await flush();
       expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(4);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('single-flights and throttles per-request maintenance across concurrent requests', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(5_000_000);
+    try {
+      runPendingMigrationsMock.mockResolvedValue([]);
+      let release!: () => void;
+      const pending = new Promise<number>((resolve) => {
+        release = () => resolve(0);
+      });
+      processMailOutboxMock.mockReturnValueOnce(pending);
+      const responses = Array.from({ length: 5 }, () => emptyResponse());
+      await Promise.all(responses.map((response) => handler({}, response)));
+      await flush();
+
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
+      expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
+      expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(1);
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+      expect(waitUntilMock).toHaveBeenCalled();
+
+      release();
+      await flush();
+
+      await handler({}, emptyResponse());
+      await flush();
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
+      expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(1);
+
+      now.mockReturnValue(5_000_000 + 15_000);
+      await handler({}, emptyResponse());
+      await flush();
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(2);
+      expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(2);
+      expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('runs all maintenance immediately in the recovery cron even when per-request throttle is active', async () => {
+    process.env.CRON_SECRET = 'cron-secret-value';
+    const now = jest.spyOn(Date, 'now').mockReturnValue(2_000_000);
+    try {
+      runPendingMigrationsMock.mockResolvedValue([]);
+      await handler({}, emptyResponse());
+      await flush();
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
+      expect(cleanupIfDueMock).toHaveBeenCalledTimes(1);
+      expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(1);
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+
+      const response = {
+        headersSent: false,
+        statusCode: 0,
+        setHeader: jest.fn(),
+        end: jest.fn(),
+        once: jest.fn(),
+      };
+      await handler({
+        method: 'GET',
+        url: '/api/cron/recover',
+        headers: { authorization: 'Bearer cron-secret-value' },
+      }, response);
+      await flush();
+      expect(response.statusCode).toBe(200);
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(2);
+      expect(cleanupIfDueMock).toHaveBeenCalledTimes(2);
+      expect(drainPendingTrainingGenerationsMock).toHaveBeenCalledTimes(2);
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(2);
+      expect(enqueueWeeklyTrainingDigestsMock).toHaveBeenCalledTimes(1);
     } finally {
       now.mockRestore();
     }
@@ -251,11 +336,13 @@ describe('api/index Vercel handler', () => {
     expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
   });
 
-  it('skips migrations and background maintenance on Vercel preview deployments', async () => {
+  it('verifies schema but skips migrations and background maintenance when runtime migrations are disabled', async () => {
     process.env.VERCEL_ENV = 'preview';
     expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'preview' })).toBe(false);
     expect(apiIndex.shouldRunRuntimeMigrations({ VERCEL_ENV: 'production' })).toBe(true);
     expect(apiIndex.shouldRunRuntimeMigrations({})).toBe(true);
+    expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'false' })).toBe(false);
+    expect(apiIndex.shouldRunRuntimeMigrations({ RUN_RUNTIME_MIGRATIONS: 'true', VERCEL_ENV: 'preview' })).toBe(true);
 
     const response = {
       headersSent: false,
@@ -266,9 +353,36 @@ describe('api/index Vercel handler', () => {
     };
     await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, response);
 
+    expect(runPendingMigrationsMock).not.toHaveBeenCalled();
+    expect(assertSchemaCurrentMock).toHaveBeenCalledWith({});
     expect(processMailOutboxMock).not.toHaveBeenCalled();
     expect(cleanupIfDueMock).not.toHaveBeenCalled();
     expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
+
+    apiIndex.resetMigrationsForTests();
+    assertSchemaCurrentMock.mockClear();
+    process.env.VERCEL_ENV = 'production';
+    process.env.RUN_RUNTIME_MIGRATIONS = 'false';
+    const verifyOnly = emptyResponse();
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, verifyOnly);
+    expect(runPendingMigrationsMock).not.toHaveBeenCalled();
+    expect(assertSchemaCurrentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed with 500 when schema verification finds missing migrations', async () => {
+    process.env.RUN_RUNTIME_MIGRATIONS = 'false';
+    assertSchemaCurrentMock.mockRejectedValueOnce(new Error('missing migration'));
+    const response = emptyResponse();
+
+    await handler({ method: 'GET', url: '/api/v1/health', headers: {} }, response);
+
+    expect(response.statusCode).toBe(500);
+    expect(JSON.parse(response.end.mock.calls[0]?.[0] as string)).toEqual({
+      error: {
+        code: 'DATABASE_MIGRATION_FAILED',
+        message: 'Database migration failed.',
+      },
+    });
   });
 
   it('configures a daily Vercel cron without running migrations during build', () => {

@@ -53,11 +53,49 @@ describe('AI user daily quota', () => {
     });
   });
 
+  it('refunds per-user usage atomically and never below zero', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 1 });
+    const quota = new PostgresUserAiQuota(
+      { query } as unknown as Pool,
+      10,
+      () => new Date('2026-01-03T10:00:00.000Z'),
+    );
+
+    await quota.refund('user-1');
+    const [sql, values] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('GREATEST(requests - 1, 0)');
+    expect(sql).toContain('AND requests > 0');
+    expect(values).toEqual(['user-1', '2026-01-03']);
+  });
+
+  it('refunds both global and user quotas once per consumed reservation', async () => {
+    const globalRefund = jest.fn().mockResolvedValue(undefined);
+    const userRefund = jest.fn().mockResolvedValue(undefined);
+    const quota = {
+      consume: jest.fn().mockResolvedValue(true),
+      refund: userRefund,
+      getUsage: jest.fn(),
+    };
+    const budget = userScopedBudget(
+      'user-1',
+      { consume: jest.fn().mockResolvedValue(true), refund: globalRefund },
+      quota,
+    );
+
+    await expect(budget.consume()).resolves.toBe(true);
+    await budget.refund?.();
+    await budget.refund?.();
+    expect(globalRefund).toHaveBeenCalledTimes(1);
+    expect(userRefund).toHaveBeenCalledTimes(1);
+    expect(userRefund).toHaveBeenCalledWith('user-1');
+  });
+
   it('reserves global budget first and refunds it when user quota is exceeded', async () => {
     const globalConsume = jest.fn().mockResolvedValue(true);
     const globalRefund = jest.fn().mockResolvedValue(undefined);
     const quota = {
       consume: jest.fn().mockResolvedValue(false),
+      refund: jest.fn().mockResolvedValue(undefined),
       getUsage: jest.fn().mockResolvedValue({
         day: '2026-01-03',
         limit: 2,
@@ -95,6 +133,7 @@ describe('AI user daily quota', () => {
     const globalConsume = jest.fn().mockResolvedValue(false);
     const quota = {
       consume: jest.fn().mockResolvedValue(true),
+      refund: jest.fn().mockResolvedValue(undefined),
       getUsage: jest.fn(),
     };
     const budget = userScopedBudget('user-1', { consume: globalConsume }, quota);
@@ -107,6 +146,7 @@ describe('AI user daily quota', () => {
     const globalConsume = jest.fn().mockResolvedValue(true);
     const quota = {
       consume: jest.fn().mockResolvedValue(true),
+      refund: jest.fn().mockResolvedValue(undefined),
       getUsage: jest.fn(),
     };
     const budget = userScopedBudget('user-1', { consume: globalConsume }, quota);
@@ -120,6 +160,7 @@ describe('AI user daily quota', () => {
     const globalRefund = jest.fn().mockResolvedValue(undefined);
     const quota = {
       consume: jest.fn().mockRejectedValue(new Error('db down')),
+      refund: jest.fn().mockResolvedValue(undefined),
       getUsage: jest.fn(),
     };
     const budget = userScopedBudget(

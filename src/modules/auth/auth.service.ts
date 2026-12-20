@@ -87,6 +87,7 @@ export class AuthService {
       purpose: 'email_verification',
       codeHash: this.protectedToken('email_verification', account.id, code),
       expiresAt: this.expiresAt(this.verificationLifetimeMs),
+      clearPasswordOnConfirm: Boolean(account.passwordHash),
     });
     if (issued) {
       await this.deliver(() => this.mailer.sendVerification(email, code), 'email_verification');

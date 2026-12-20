@@ -14,6 +14,7 @@ export class AnalysisShareService {
     token: string;
     path: string;
     createdAt: string;
+    expiresAt: string;
   }> {
     const analysis = await this.analyses.findOwned(analysisId, userId);
     if (!analysis) throw new NotFoundError();
@@ -26,6 +27,7 @@ export class AnalysisShareService {
       token: share.token,
       path: `/api/v1/shared/${share.token}`,
       createdAt: share.createdAt,
+      expiresAt: share.expiresAt,
     };
   }
 
@@ -34,6 +36,7 @@ export class AnalysisShareService {
     token: string;
     path: string;
     createdAt: string;
+    expiresAt: string;
   } | null> {
     const analysis = await this.analyses.findOwned(analysisId, userId);
     if (!analysis) throw new NotFoundError();
@@ -47,6 +50,7 @@ export class AnalysisShareService {
       token: share.token,
       path: `/api/v1/shared/${share.token}`,
       createdAt: share.createdAt,
+      expiresAt: share.expiresAt,
     };
   }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { withDatabaseError } from '../../database/with-database-error';
 import { toAnalysisRecord, type AnalysisRecordRow } from './analysis.mapper';
@@ -8,47 +9,40 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
 
   async createOrGet(analysisId: string, token: string): Promise<AnalysisShareRecord> {
     return withDatabaseError('analysis_share_create', async () => {
-      await this.pool.query(
-        `INSERT INTO analysis_shares (analysis_id, token)
-         VALUES ($1, $2)
-         ON CONFLICT (analysis_id) DO NOTHING`,
-        [analysisId, token],
+      const tokenHash = hashShareToken(token);
+      const inserted = await this.pool.query<ShareRow>(
+        `INSERT INTO analysis_shares (analysis_id, token, token_hash)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (analysis_id) DO UPDATE SET
+           token = EXCLUDED.token,
+           token_hash = EXCLUDED.token_hash,
+           created_at = now(),
+           expires_at = now() + interval '90 days'
+         WHERE analysis_shares.expires_at <= now()
+         RETURNING analysis_id, token, created_at, expires_at`,
+        [analysisId, token, tokenHash],
       );
-      const result = await this.pool.query<{ analysis_id: string; token: string; created_at: Date | string }>(
-        `SELECT analysis_id, token, created_at
+      if (inserted.rows[0]) return toShareRecord(inserted.rows[0]);
+      const result = await this.pool.query<ShareRow>(
+        `SELECT analysis_id, token, created_at, expires_at
          FROM analysis_shares WHERE analysis_id = $1`,
         [analysisId],
       );
       const row = result.rows[0];
       if (!row) throw new Error('Share insert did not return a row.');
-      return {
-        analysisId: row.analysis_id,
-        token: row.token,
-        createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString(),
-      };
+      return toShareRecord(row);
     });
   }
 
   findByAnalysisId(analysisId: string): Promise<AnalysisShareRecord | null> {
     return withDatabaseError('analysis_share_find_by_analysis', async () => {
-      const result = await this.pool.query<{
-        analysis_id: string;
-        token: string;
-        created_at: Date | string;
-      }>(
-        `SELECT analysis_id, token, created_at
+      const result = await this.pool.query<ShareRow>(
+        `SELECT analysis_id, token, created_at, expires_at
          FROM analysis_shares WHERE analysis_id = $1`,
         [analysisId],
       );
       const row = result.rows[0];
-      if (!row) return null;
-      return {
-        analysisId: row.analysis_id,
-        token: row.token,
-        createdAt: row.created_at instanceof Date
-          ? row.created_at.toISOString()
-          : new Date(row.created_at).toISOString(),
-      };
+      return row ? toShareRecord(row) : null;
     });
   }
 
@@ -60,15 +54,44 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
 
   findByToken(token: string): Promise<AnalysisRecord | null> {
     return withDatabaseError('analysis_share_lookup', async () => {
+      const tokenHash = hashShareToken(token);
       const result = await this.pool.query<AnalysisRecordRow>(
         `SELECT a.id, a.user_id, a.codeforces_username, a.selection, a.status, a.full_content, a.error_code,
           a.started_at, a.completed_at, a.created_at
          FROM analysis_shares s
          JOIN analyses a ON a.id = s.analysis_id
-         WHERE s.token = $1 AND a.status = 'completed'`,
-        [token],
+         JOIN users u ON u.id = a.user_id
+         WHERE (s.token_hash = $2 OR (s.token_hash IS NULL AND s.token = $1))
+           AND s.expires_at > now()
+           AND a.status = 'completed'
+           AND u.deactivated_at IS NULL`,
+        [token, tokenHash],
       );
       return result.rows[0] ? toAnalysisRecord(result.rows[0]) : null;
     });
   }
+}
+
+interface ShareRow {
+  analysis_id: string;
+  token: string;
+  created_at: Date | string;
+  expires_at: Date | string;
+}
+
+function hashShareToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function toShareRecord(row: ShareRow): AnalysisShareRecord {
+  return {
+    analysisId: row.analysis_id,
+    token: row.token,
+    createdAt: toIso(row.created_at),
+    expiresAt: toIso(row.expires_at),
+  };
+}
+
+function toIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }

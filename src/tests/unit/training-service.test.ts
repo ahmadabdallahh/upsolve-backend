@@ -793,7 +793,7 @@ describe('TrainingService', () => {
     const repository = makeRepository({
       enqueueGenerationJob: jest.fn().mockResolvedValue(undefined),
       claimDueGenerationJobs: jest.fn().mockResolvedValue([
-        { userId, analysisId, attempts: 1 },
+        { userId, analysisId, attempts: 1, claimToken: 'job-claim-token' },
       ]),
       rescheduleGenerationJob: jest.fn().mockResolvedValue(undefined),
       findCompletedAnalysis: jest.fn().mockRejectedValue(new Error('codeforces down')),
@@ -815,8 +815,55 @@ describe('TrainingService', () => {
     expect(repository.rescheduleGenerationJob).toHaveBeenLastCalledWith(
       userId,
       analysisId,
-      1,
+      2,
       expect.any(Date),
+      'job-claim-token',
+    );
+  });
+
+  it('does not burn attempts on busy claims and fences reschedules with the claim token', async () => {
+    const repository = makeRepository({
+      enqueueGenerationJob: jest.fn().mockResolvedValue(undefined),
+      claimDueGenerationJobs: jest.fn().mockResolvedValue([
+        { userId, analysisId, attempts: 2, claimToken: 'busy-token' },
+      ]),
+      rescheduleGenerationJob: jest.fn().mockResolvedValue(undefined),
+      completeGenerationJob: jest.fn().mockResolvedValue(undefined),
+      acquireGenerationLease: jest.fn().mockResolvedValue(false),
+      releaseGenerationLease: jest.fn().mockResolvedValue(undefined),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.drainPendingGenerations()).resolves.toBe(1);
+    expect(repository.rescheduleGenerationJob).toHaveBeenCalledWith(
+      userId,
+      analysisId,
+      2,
+      expect.any(Date),
+      'busy-token',
+    );
+    expect(repository.completeGenerationJob).not.toHaveBeenCalled();
+  });
+
+  it('increments attempts only on real failures and fences terminal completion', async () => {
+    const repository = makeRepository({
+      claimDueGenerationJobs: jest.fn().mockResolvedValue([
+        { userId, analysisId, attempts: 2, claimToken: 'max-token' },
+      ]),
+      completeGenerationJob: jest.fn().mockResolvedValue(undefined),
+      rescheduleGenerationJob: jest.fn().mockResolvedValue(undefined),
+      findCompletedAnalysis: jest.fn().mockRejectedValue(new Error('codeforces down')),
+      acquireGenerationLease: jest.fn().mockResolvedValue(true),
+      releaseGenerationLease: jest.fn().mockResolvedValue(undefined),
+    });
+    const { service } = makeService(repository);
+
+    await expect(service.drainPendingGenerations()).resolves.toBe(1);
+    expect(repository.rescheduleGenerationJob).not.toHaveBeenCalled();
+    expect(repository.completeGenerationJob).toHaveBeenCalledWith(
+      userId,
+      analysisId,
+      'max-token',
     );
   });
 

@@ -457,9 +457,10 @@ export class PostgresTrainingRepository implements TrainingRepository {
         user_id: string;
         analysis_id: string;
         attempts: number;
+        claim_token: string | null;
       }>(
         `UPDATE training_generation_jobs
-         SET claimed_at = NOW(), claim_token = $3::uuid, attempts = attempts + 1
+         SET claimed_at = NOW(), claim_token = $3::uuid
          WHERE id IN (
            SELECT id
            FROM training_generation_jobs
@@ -472,22 +473,25 @@ export class PostgresTrainingRepository implements TrainingRepository {
            LIMIT $2
            FOR UPDATE SKIP LOCKED
          )
-         RETURNING user_id, analysis_id, attempts`,
+         RETURNING user_id, analysis_id, attempts, claim_token`,
         [now, limit, claimToken],
       );
       return result.rows.map((row) => ({
         userId: row.user_id,
         analysisId: row.analysis_id,
         attempts: Number(row.attempts),
+        claimToken: row.claim_token ?? claimToken,
       }));
     });
   }
 
-  completeGenerationJob(userId: string, analysisId: string): Promise<void> {
+  completeGenerationJob(userId: string, analysisId: string, claimToken?: string): Promise<void> {
     return withDatabaseError('training_generation_job_complete', async () => {
       await this.pool.query(
-        'DELETE FROM training_generation_jobs WHERE user_id = $1 AND analysis_id = $2',
-        [userId, analysisId],
+        `DELETE FROM training_generation_jobs
+         WHERE user_id = $1 AND analysis_id = $2
+           AND ($3::uuid IS NULL OR claim_token = $3::uuid)`,
+        [userId, analysisId, claimToken ?? null],
       );
     });
   }
@@ -497,13 +501,15 @@ export class PostgresTrainingRepository implements TrainingRepository {
     analysisId: string,
     attempts: number,
     nextAttemptAt: Date,
+    claimToken?: string,
   ): Promise<void> {
     return withDatabaseError('training_generation_job_reschedule', async () => {
       await this.pool.query(
         `UPDATE training_generation_jobs
          SET attempts = $3, next_attempt_at = $4, claimed_at = NULL, claim_token = NULL
-         WHERE user_id = $1 AND analysis_id = $2`,
-        [userId, analysisId, attempts, nextAttemptAt],
+         WHERE user_id = $1 AND analysis_id = $2
+           AND ($5::uuid IS NULL OR claim_token = $5::uuid)`,
+        [userId, analysisId, attempts, nextAttemptAt, claimToken ?? null],
       );
     });
   }

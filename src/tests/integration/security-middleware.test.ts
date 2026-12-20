@@ -111,8 +111,8 @@ describe('endpoint rate limits', () => {
     app.set('trust proxy', 1);
     app.use(express.json());
     const limiters = createEndpointRateLimiters({
-      login: { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
-      'two-factor': { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
+      login: { windowMs: 60_000, ipLimit: 5, identityLimit: 2, skipSuccessfulRequests: false },
+      'two-factor': { windowMs: 60_000, ipLimit: 5, identityLimit: 2, skipSuccessfulRequests: false },
       verification: { windowMs: 60_000, ipLimit: 5, identityLimit: 2 },
     });
     app.post('/login', ...limiters.login, (_req, res) => res.status(200).end());
@@ -146,6 +146,75 @@ describe('endpoint rate limits', () => {
     expect((await request(app).post('/verify')
       .set('X-Forwarded-For', '198.51.100.27')
       .send({ email: 'coder@example.com' })).status).toBe(200);
+  });
+
+  it('uses NAT-friendly defaults and counts only failed login, two-factor, and recovery attempts', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    const limiters = createEndpointRateLimiters();
+    app.post('/auth', ...limiters.auth, (_req, res) => res.status(200).end());
+    app.post('/login', ...limiters.login, (req, res) => {
+      res.status(req.body.password === 'ok' ? 200 : 401).end();
+    });
+    app.post('/recovery', ...limiters.recovery, (_req, res) => res.status(202).end());
+
+    const authResponse = await request(app).post('/auth').set('X-Forwarded-For', '198.51.100.60');
+    expect(authResponse.status).toBe(200);
+    expect(authResponse.headers['ratelimit-policy']).toContain('30-in-1min');
+
+    const loginResponse = await request(app).post('/login')
+      .set('X-Forwarded-For', '198.51.100.61')
+      .send({ identifier: 'Coder@Example.com', password: 'ok' });
+    expect(loginResponse.status).toBe(200);
+    expect(loginResponse.headers['ratelimit-policy']).toContain('30-in-1min');
+    expect(loginResponse.headers['ratelimit-policy']).toContain('5-in-1min');
+
+    for (let index = 0; index < 6; index += 1) {
+      const success = await request(app).post('/login')
+        .set('X-Forwarded-For', `198.51.100.${70 + index}`)
+        .send({ identifier: ' coder@example.com ', password: 'ok' });
+      expect(success.status).toBe(200);
+    }
+    for (let index = 0; index < 5; index += 1) {
+      const failure = await request(app).post('/login')
+        .set('X-Forwarded-For', `198.51.100.${80 + index}`)
+        .send({ identifier: 'coder@example.com', password: 'bad' });
+      expect(failure.status).toBe(401);
+    }
+    const locked = await request(app).post('/login')
+      .set('X-Forwarded-For', '198.51.100.90')
+      .send({ identifier: 'CODER@example.com', password: 'bad' });
+    expect(locked.status).toBe(429);
+
+    for (let index = 0; index < 5; index += 1) {
+      const response = await request(app).post('/recovery')
+        .set('X-Forwarded-For', `198.51.100.${100 + index}`);
+      expect(response.status).toBe(202);
+    }
+  });
+
+  it('defines NAT-friendly two-factor and recovery defaults', async () => {
+    const app = express();
+    app.set('trust proxy', 1);
+    app.use(express.json());
+    const limiters = createEndpointRateLimiters();
+    app.post('/two-factor', ...limiters['two-factor'], (_req, res) => res.status(401).end());
+    app.post('/recovery', ...limiters.recovery, (_req, res) => res.status(401).end());
+
+    const twoFactor = await request(app).post('/two-factor')
+      .set('X-Forwarded-For', '198.51.100.110')
+      .send({ email: 'a@example.com' });
+    expect(twoFactor.status).toBe(401);
+    expect(twoFactor.headers['ratelimit-policy']).toContain('20-in-15min');
+    expect(twoFactor.headers['ratelimit-policy']).toContain('5-in-15min');
+
+    const recovery = await request(app).post('/recovery')
+      .set('X-Forwarded-For', '198.51.100.111')
+      .send({ email: 'a@example.com' });
+    expect(recovery.status).toBe(401);
+    expect(recovery.headers['ratelimit-policy']).toContain('20-in-15min');
+    expect(recovery.headers['ratelimit-policy']).toContain('5-in-15min');
   });
 
   it('defines dedicated training write quotas for item writes and plan writes', async () => {

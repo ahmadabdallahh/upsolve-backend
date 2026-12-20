@@ -53,6 +53,7 @@ describe('account settings routes', () => {
   let auditRepository: jest.Mocked<AuthAuditRepository>;
   let avatarFiles: Map<string, Buffer>;
   let avatarCounter: number;
+  let exportFindAccount: jest.Mock;
 
   beforeAll(async () => {
     png = await sharp({
@@ -136,13 +137,14 @@ describe('account settings routes', () => {
     const avatarService = new AvatarService(userRepository, storage);
     const sessionsService = new SessionsService(sessionRepository);
     const auditService = new AuthAuditService(auditRepository);
+    exportFindAccount = jest.fn().mockResolvedValue({ passwordHash: 'stored-hash' });
     const exportService = new ExportService(
       userRepository,
       preferencesService,
       { listAnalyses: jest.fn().mockResolvedValue([]) },
       () => new Date('2026-01-04T00:00:00.000Z'),
       {
-        findAccount: jest.fn().mockResolvedValue({ passwordHash: 'stored-hash' }),
+        findAccount: exportFindAccount,
         passwords: {
           hash: jest.fn().mockResolvedValue('new-hash'),
           compare: jest.fn(async (password, hash) => password === 'export-password' && hash === 'stored-hash'),
@@ -281,13 +283,16 @@ describe('account settings routes', () => {
   });
 
   it('lists activity and downloads JSON/CSV exports', async () => {
-    const { client } = await authedClient();
+    const { client, headers } = await authedClient();
     const activity = await client.get('/users/me/activity?limit=10');
     expect(activity.status).toBe(200);
     expect(activity.body.data.events[0].event).toBe('login');
     expect(auditRepository.list).toHaveBeenCalledWith(userId, 10, undefined);
 
-    const json = await client.get('/users/me/export?password=export-password');
+    const json = await client
+      .post('/users/me/export')
+      .set(headers)
+      .send({ password: 'export-password' });
     expect(json.status).toBe(200);
     expect(json.headers['content-disposition']).toContain('upsolve-export-2026-01-04.json');
     expect(json.headers['cache-control']).toContain('no-store');
@@ -297,12 +302,21 @@ describe('account settings routes', () => {
       userId,
       event: 'data_exported',
     }));
+  });
 
-    const csv = await client.get('/users/me/export?format=csv&password=export-password');
-    expect(csv.status).toBe(200);
-    expect(csv.headers['content-type']).toContain('text/csv');
-    expect(csv.headers['content-disposition']).toContain('upsolve-export-2026-01-04.csv');
-    expect(csv.text).toContain('record_type,username,email');
+  it('rejects passwords in GET export queries and allows recent-Google reauth without a password', async () => {
+    const { client } = await authedClient();
+    const passwordQuery = await client.get('/users/me/export?password=export-password');
+    expect(passwordQuery.status).toBe(422);
+    expect(passwordQuery.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+
+    const currentPasswordQuery = await client.get('/users/me/export?currentPassword=export-password');
+    expect(currentPasswordQuery.status).toBe(422);
+
+    exportFindAccount.mockResolvedValueOnce({ passwordHash: null });
+    const googleOnly = await client.get('/users/me/export?format=json');
+    expect(googleOnly.status).toBe(200);
+    expect(JSON.parse(googleOnly.text).profile.username).toBe('coder_17');
   });
 
   it('downloads account exports via POST with the password in the JSON body', async () => {
@@ -325,11 +339,6 @@ describe('account settings routes', () => {
     expect(csv.headers['content-disposition']).toContain('upsolve-export-2026-01-04.csv');
     expect(csv.text).toContain('record_type,username,email');
 
-    const rejectedQuery = await client
-      .post('/users/me/export')
-      .set(headers)
-      .send({ password: 'export-password', unknown: true });
-    expect(rejectedQuery.status).toBe(422);
   });
 
   it('requires step-up re-authentication before exporting account data', async () => {
@@ -344,10 +353,6 @@ describe('account settings routes', () => {
     expect(missingPost.status).toBe(403);
     expect(missingPost.body).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
 
-    const wrong = await client.get('/users/me/export?password=wrong-password');
-    expect(wrong.status).toBe(403);
-    expect(wrong.body).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
-
     const wrongPost = await client.post('/users/me/export').set(headers).send({ password: 'wrong-password' });
     expect(wrongPost.status).toBe(403);
     expect(wrongPost.body).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
@@ -359,11 +364,19 @@ describe('account settings routes', () => {
   it('rate limits account exports separately and stricter than profile reads', async () => {
     const client = request.agent(app);
     await client.get('/authenticate-rate-limit-session');
+    const csrf = (await client.get('/csrf').set('Origin', FRONTEND_ORIGIN)).body.data.csrfToken as string;
+    const headers = { Origin: FRONTEND_ORIGIN, 'X-CSRF-Token': csrf };
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      const response = await client.get('/users/me/export?format=csv&password=export-password');
+      const response = await client
+        .post('/users/me/export?format=csv')
+        .set(headers)
+        .send({ password: 'export-password' });
       expect(response.status).toBe(200);
     }
-    const limited = await client.get('/users/me/export?format=csv&password=export-password');
+    const limited = await client
+      .post('/users/me/export?format=csv')
+      .set(headers)
+      .send({ password: 'export-password' });
     expect(limited.status).toBe(429);
     expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
   });

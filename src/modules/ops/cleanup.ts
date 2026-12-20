@@ -20,6 +20,7 @@ const CLEANUP_MAX_BATCHES = 10;
 const AUTH_EVENTS_RETENTION_DAYS = 90;
 const ADMIN_AUDIT_RETENTION_DAYS = 365;
 const TRAINING_HISTORY_RETENTION_DAYS = 180;
+const TRAINING_DIGEST_RETENTION_DAYS = 30;
 const UNVERIFIED_ACCOUNT_TTL_HOURS = 48;
 export const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 let lastCleanupRunAt: number | undefined;
@@ -51,6 +52,9 @@ export async function runCleanup(
   );
   const unverifiedCutoff = new Date(
     current.getTime() - UNVERIFIED_ACCOUNT_TTL_HOURS * 60 * 60 * 1_000,
+  );
+  const trainingDigestCutoff = new Date(
+    current.getTime() - TRAINING_DIGEST_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
   );
   const mailOutboxCutoff = analysisCutoff;
   const authEventsCutoff = new Date(
@@ -196,7 +200,7 @@ export async function runCleanup(
          ORDER BY sent_at
          LIMIT $2
        )`,
-      [analysisCutoff, CLEANUP_BATCH_SIZE],
+      [trainingDigestCutoff, CLEANUP_BATCH_SIZE],
     );
     const unverifiedUsers = await deleteInBatches(
       client,

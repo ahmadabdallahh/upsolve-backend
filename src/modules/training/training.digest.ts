@@ -21,7 +21,13 @@ export interface WeeklyDigestLinks {
 export interface WeeklyDigestConfig {
   hmacSecret: string;
   frontendUrl: string;
+  batchSize?: number;
+  intervalMs?: number;
 }
+
+export const WEEKLY_DIGEST_BATCH_SIZE = 500;
+export const WEEKLY_DIGEST_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+let lastDigestRunAt: number | undefined;
 
 export interface WeeklyDigestMessage {
   to: string;
@@ -75,52 +81,89 @@ export async function enqueueWeeklyTrainingDigests(
   const current = now();
   const currentWeekStart = weekStartUtc(current);
   const frontendUrl = config.frontendUrl.replace(/\/+$/, '');
+  const batchSize = Math.max(1, config.batchSize ?? WEEKLY_DIGEST_BATCH_SIZE);
   return withDatabaseError('training_weekly_digest', async () => {
-    const candidates = await pool.query<DigestCandidateRow>(
-      `SELECT u.id AS user_id, u.email,
-         tp.week_start::text AS week_start,
-         tp.summary,
-         COUNT(tpi.id) FILTER (WHERE tp.id IS NOT NULL)::int AS total_items,
-         COUNT(tpi.id) FILTER (WHERE tpi.status = 'pending')::int AS pending_items
-       FROM users u
-       LEFT JOIN user_preferences up ON up.user_id = u.id
-       LEFT JOIN training_plans tp ON tp.user_id = u.id AND tp.status = 'active'
-       LEFT JOIN training_plan_items tpi ON tpi.plan_id = tp.id
-       WHERE u.is_verified = true
-         AND u.deactivated_at IS NULL
-         AND COALESCE((up.notifications->>'weeklySummary')::boolean, true) = true
-       GROUP BY u.id, u.email, tp.id, tp.week_start, tp.summary
-       ORDER BY u.id`,
-    );
     let enqueued = 0;
-    for (const row of candidates.rows) {
-      const token = createUnsubscribeToken(config.hmacSecret, row.user_id, current);
-      const message = buildWeeklyDigestMessage(row.email, {
-        weekStart: row.week_start,
-        summary: row.summary,
-        totalItems: Number(row.total_items),
-        pendingItems: Number(row.pending_items),
-        currentWeekStart,
-        frontendUrl,
-      }, {
-        trainingUrl: `${frontendUrl}/training`,
-        reportUrl: `${frontendUrl}/dashboard`,
-        unsubscribeUrl: `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`,
-      });
-      const inserted = await pool.query(
-        `WITH marker AS (
-           INSERT INTO training_weekly_digests (user_id, week_start)
-           VALUES ($1, $2::date)
-           ON CONFLICT (user_id, week_start) DO NOTHING
-           RETURNING user_id
-         )
-         INSERT INTO mail_outbox (recipient, subject, body)
-         SELECT $3, $4, $5 FROM marker
-         RETURNING id`,
-        [row.user_id, currentWeekStart, message.to, message.subject, message.text],
+    let cursor: string | null = null;
+    for (;;) {
+      const candidates: { rows: DigestCandidateRow[] } = await pool.query<DigestCandidateRow>(
+        `SELECT u.id AS user_id, u.email,
+           tp.week_start::text AS week_start,
+           tp.summary,
+           COUNT(tpi.id) FILTER (WHERE tp.id IS NOT NULL)::int AS total_items,
+           COUNT(tpi.id) FILTER (WHERE tpi.status = 'pending')::int AS pending_items
+         FROM users u
+         LEFT JOIN user_preferences up ON up.user_id = u.id
+         LEFT JOIN training_plans tp ON tp.user_id = u.id AND tp.status = 'active'
+         LEFT JOIN training_plan_items tpi ON tpi.plan_id = tp.id
+         WHERE u.is_verified = true
+           AND u.deactivated_at IS NULL
+           AND COALESCE((up.notifications->>'weeklySummary')::boolean, true) = true
+           AND ($1::uuid IS NULL OR u.id > $1::uuid)
+         GROUP BY u.id, u.email, tp.id, tp.week_start, tp.summary
+         ORDER BY u.id
+         LIMIT $2`,
+        [cursor, batchSize],
       );
-      enqueued += inserted.rowCount ?? 0;
+      if (candidates.rows.length === 0) break;
+      for (const row of candidates.rows) {
+        const token = createUnsubscribeToken(config.hmacSecret, row.user_id, current);
+        const message = buildWeeklyDigestMessage(row.email, {
+          weekStart: row.week_start,
+          summary: row.summary,
+          totalItems: Number(row.total_items),
+          pendingItems: Number(row.pending_items),
+          currentWeekStart,
+          frontendUrl,
+        }, {
+          trainingUrl: `${frontendUrl}/training`,
+          reportUrl: `${frontendUrl}/dashboard`,
+          unsubscribeUrl: `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`,
+        });
+        const inserted = await pool.query(
+          `WITH marker AS (
+             INSERT INTO training_weekly_digests (user_id, week_start)
+             VALUES ($1, $2::date)
+             ON CONFLICT (user_id, week_start) DO NOTHING
+             RETURNING user_id
+           )
+           INSERT INTO mail_outbox (recipient, subject, body)
+           SELECT $3, $4, $5 FROM marker
+           RETURNING id`,
+          [row.user_id, currentWeekStart, message.to, message.subject, message.text],
+        );
+        enqueued += inserted.rowCount ?? 0;
+      }
+      cursor = candidates.rows[candidates.rows.length - 1]!.user_id;
+      if (candidates.rows.length < batchSize) break;
     }
     return enqueued;
   });
+}
+
+/**
+ * Cron/server-safe wrapper: avoids re-scanning every user each hour. Dedupe still
+ * happens per user/week via training_weekly_digests; this only bounds scan frequency.
+ */
+export async function enqueueWeeklyTrainingDigestsIfDue(
+  pool: Pool,
+  config: WeeklyDigestConfig,
+  now: () => Date = () => new Date(),
+): Promise<number | undefined> {
+  const current = now();
+  const intervalMs = config.intervalMs ?? WEEKLY_DIGEST_INTERVAL_MS;
+  if (lastDigestRunAt !== undefined && current.getTime() - lastDigestRunAt < intervalMs) {
+    return undefined;
+  }
+  lastDigestRunAt = current.getTime();
+  try {
+    return await enqueueWeeklyTrainingDigests(pool, config, () => current);
+  } catch (error) {
+    lastDigestRunAt = undefined;
+    throw error;
+  }
+}
+
+export function resetWeeklyDigestScheduleForTests(): void {
+  lastDigestRunAt = undefined;
 }

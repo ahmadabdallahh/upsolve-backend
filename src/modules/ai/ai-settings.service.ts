@@ -242,13 +242,16 @@ export class AiSettingsService {
         userId: row.userId,
         provider: row.provider,
       });
-      await this.repository.updateCredentialEncryption(
+      const updated = await this.repository.updateCredentialEncryption(
         row.userId,
         row.provider,
         encrypted.encryptedKey,
         encrypted.keyVersion,
+        row.encryptedKey,
+        row.keyVersion,
       );
-      reencrypted += 1;
+      // Why: a concurrent save may rotate/replace the row; do not overwrite the new key or count it.
+      if (updated) reencrypted += 1;
     }
     return reencrypted;
   }
@@ -369,7 +372,9 @@ export class AiSettingsService {
         provider: AiProviderId,
         encryptedKey: string,
         keyVersion: number,
-      ) => Promise<void>;
+        expectedEncryptedKey: string,
+        expectedKeyVersion: number,
+      ) => Promise<boolean>;
     };
     if (typeof repository.updateCredentialEncryption !== 'function') return;
     const plaintext = decryptApiKey(credential.encryptedKey, {
@@ -383,6 +388,8 @@ export class AiSettingsService {
       provider,
       encrypted.encryptedKey,
       encrypted.keyVersion,
+      credential.encryptedKey,
+      credential.keyVersion,
     );
   }
 

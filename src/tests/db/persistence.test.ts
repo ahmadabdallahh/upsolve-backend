@@ -95,6 +95,82 @@ describeDb('real PostgreSQL persistence', () => {
         });
     });
 
+    it('keeps signup passwords but clears pre-existing passwords after a claim verification', async () => {
+        const signupId = randomUUID();
+        createdUserIds.push(signupId);
+        const signupUsername = `db_signup_${randomUUID().slice(0, 8)}`;
+        const signupEmail = `${signupUsername}@example.test`;
+        const signupCodeHash = `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+        await authRepository.createLocalAccount({
+            id: signupId,
+            username: signupUsername,
+            email: signupEmail,
+            passwordHash: 'chosen-password-hash',
+            verificationHash: signupCodeHash,
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+        await expect(
+            authRepository.confirmEmail({
+                email: signupEmail,
+                userId: signupId,
+                codeHash: signupCodeHash,
+            }),
+        ).resolves.toBe(true);
+        await expect(authRepository.findByIdentifier(signupEmail)).resolves.toMatchObject({
+            id: signupId,
+            isVerified: true,
+            passwordHash: 'chosen-password-hash',
+        });
+
+        const claimId = randomUUID();
+        createdUserIds.push(claimId);
+        const claimUsername = `db_claim_${randomUUID().slice(0, 8)}`;
+        const claimEmail = `${claimUsername}@example.test`;
+        const initialCodeHash = `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+        await authRepository.createLocalAccount({
+            id: claimId,
+            username: claimUsername,
+            email: claimEmail,
+            passwordHash: 'squatter-password-hash',
+            verificationHash: initialCodeHash,
+            expiresAt: new Date(Date.now() + 60_000),
+        });
+        // Simulate a resend after the 60-second issuance cooldown.
+        await pool.query(
+            `UPDATE email_verifications SET created_at = now() - interval '2 minutes'
+             WHERE user_id = $1 AND purpose = 'email_verification'`,
+            [claimId],
+        );
+        const resentCodeHash = `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '')}`;
+        await expect(
+            authRepository.issueVerification({
+                email: claimEmail,
+                userId: claimId,
+                purpose: 'email_verification',
+                codeHash: resentCodeHash,
+                expiresAt: new Date(Date.now() + 60_000),
+                clearPasswordOnConfirm: true,
+            }),
+        ).resolves.toBe(true);
+        await expect(
+            authRepository.confirmEmail({
+                email: claimEmail,
+                userId: claimId,
+                codeHash: resentCodeHash,
+            }),
+        ).resolves.toBe(true);
+        await expect(authRepository.findByIdentifier(claimEmail)).resolves.toMatchObject({
+            id: claimId,
+            isVerified: true,
+            passwordHash: null,
+        });
+        const cleared = await pool.query<{ password_cleared_reason: string | null }>(
+            'SELECT password_cleared_reason FROM users WHERE id = $1',
+            [claimId],
+        );
+        expect(cleared.rows[0]?.password_cleared_reason).toBe('email_verification_claim');
+    });
+
     it('persists profile updates and enforces username availability', async () => {
         const first = await createVerifiedAccount('profile');
         const second = await createVerifiedAccount('profile');

@@ -74,6 +74,7 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
   async findByEmail(email: string): Promise<{
     id: string;
     isVerified: boolean;
+    passwordHash: string | null;
     deactivatedAt?: string | null;
     twoFactorEnabled: boolean;
   } | null> {
@@ -81,16 +82,19 @@ export class PostgresAuthRepository implements AuthRepositoryContract {
       const result = await this.pool.query<{
         id: string;
         is_verified: boolean;
+        password_hash: string | null;
         two_factor_enabled: boolean;
         deactivated_at: Date | string | null;
       }>(
-        'SELECT id, is_verified, two_factor_enabled, deactivated_at FROM users WHERE lower(email) = lower($1) LIMIT 1',
+        `SELECT id, is_verified, password_hash, two_factor_enabled, deactivated_at
+         FROM users WHERE lower(email) = lower($1) LIMIT 1`,
         [email],
       );
       const row = result.rows[0];
       return row ? {
         id: row.id,
         isVerified: row.is_verified,
+        passwordHash: row.password_hash ?? null,
         twoFactorEnabled: row.two_factor_enabled,
         deactivatedAt: row.deactivated_at ? (row.deactivated_at instanceof Date ? row.deactivated_at.toISOString() : new Date(row.deactivated_at).toISOString()) : null,
       } : null;

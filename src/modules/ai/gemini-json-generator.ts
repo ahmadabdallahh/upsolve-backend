@@ -14,12 +14,20 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
     readonly provider: AiReportProvider = 'google-genai',
   ) {}
 
+  private pendingRefund?: () => Promise<void>;
+
   async generateJson(
     prompt: string,
     schema: Schema,
     signal: AbortSignal,
   ): Promise<{ text: string | undefined; model: string }> {
-    await this.assertBudget();
+    this.pendingRefund = undefined;
+    let consumed = false;
+    if (this.budget) {
+      const allowed = await this.budget.consume();
+      if (!allowed) throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
+      consumed = true;
+    }
     try {
       const response = await this.client.models.generateContent({
         model: this.configuredModel,
@@ -37,11 +45,23 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
       if (response.promptFeedback?.blockReason || isSafetyFinish(response.candidates?.[0]?.finishReason)) {
         throw new AIProviderError('AI_SAFETY_REJECTED', 502, false);
       }
+      if (consumed) {
+        let settled = false;
+        this.pendingRefund = async () => {
+          if (settled) return;
+          settled = true;
+          await this.refundBudget();
+        };
+      }
       return {
         text: response.text,
         model: response.modelVersion || this.configuredModel,
       };
     } catch (error) {
+      if (consumed) {
+        this.pendingRefund = undefined;
+        await this.refundBudget();
+      }
       if (signal.aborted) throw signal.reason ?? error;
       if (error instanceof AIProviderError) throw error;
       if (isRateLimited(error)) throw new AIProviderError('AI_RATE_LIMITED', 429, false);
@@ -52,9 +72,17 @@ export class GeminiJsonGeneratorAdapter implements GeminiJsonGenerator {
     }
   }
 
-  private async assertBudget(): Promise<void> {
-    if (this.budget && !await this.budget.consume()) {
-      throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
+  async refund(): Promise<void> {
+    const pending = this.pendingRefund;
+    this.pendingRefund = undefined;
+    if (pending) await pending();
+  }
+
+  private async refundBudget(): Promise<void> {
+    try {
+      await this.budget?.refund?.();
+    } catch {
+      // Best effort: quota refund failures must not mask the provider error.
     }
   }
 }

@@ -18,6 +18,7 @@ export interface AiUsageSnapshot {
 
 export interface UserAiQuota {
   consume(userId: string): Promise<boolean>;
+  refund?(userId: string): Promise<void>;
   getUsage(userId: string): Promise<AiUsageSnapshot>;
 }
 
@@ -63,6 +64,18 @@ export class PostgresUserAiQuota implements UserAiQuota {
     });
   }
 
+  refund(userId: string): Promise<void> {
+    return withDatabaseError('ai_user_usage_refund', async () => {
+      const day = utcDay(this.now());
+      await this.pool.query(
+        `UPDATE gemini_user_daily_usage
+         SET requests = GREATEST(requests - 1, 0), updated_at = now()
+         WHERE user_id = $1 AND day = $2 AND requests > 0`,
+        [userId, day],
+      );
+    });
+  }
+
   getUsage(userId: string): Promise<AiUsageSnapshot> {
     return withDatabaseError('ai_user_usage_get', async () => {
       const now = this.now();
@@ -93,9 +106,19 @@ export function userScopedBudget(
   globalBudget: GeminiBudget,
   quota: UserAiQuota,
 ): GeminiBudget {
+  let outstanding = 0;
+
   async function refundGlobal(): Promise<void> {
     try {
       await globalBudget.refund?.();
+    } catch {
+      // Best effort: a failed refund must not mask the user-facing quota error.
+    }
+  }
+
+  async function refundUser(): Promise<void> {
+    try {
+      await quota.refund?.(userId);
     } catch {
       // Best effort: a failed refund must not mask the user-facing quota error.
     }
@@ -124,7 +147,14 @@ export function userScopedBudget(
           byokEndpoint: usage.byokEndpoint,
         });
       }
+      outstanding += 1;
       return true;
+    },
+    async refund(): Promise<void> {
+      // Guard against duplicate refunds after a provider failure or fallback.
+      if (outstanding <= 0) return;
+      outstanding -= 1;
+      await Promise.all([refundGlobal(), refundUser()]);
     },
   };
 }

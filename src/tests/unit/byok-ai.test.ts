@@ -72,7 +72,12 @@ describe('BYOK helpers', () => {
     const newEncrypted = encryptApiKey('sk-rotating-secret', { userId: 'user-r', provider: 'gemini' });
     expect(newEncrypted.keyVersion).toBe(oldVersion + 1);
 
-    const updates: Array<{ encryptedKey: string; keyVersion: number }> = [];
+    const updates: Array<{
+      encryptedKey: string;
+      keyVersion: number;
+      expectedEncryptedKey: string;
+      expectedKeyVersion: number;
+    }> = [];
     const repository = {
       listCredentials: jest.fn(),
       getPreference: jest.fn(),
@@ -82,19 +87,90 @@ describe('BYOK helpers', () => {
         encryptedKey: oldEncrypted.encryptedKey,
         keyVersion: oldEncrypted.keyVersion,
       }]),
-      updateCredentialEncryption: jest.fn(async (_userId, _provider, encryptedKey, keyVersion) => {
-        updates.push({ encryptedKey, keyVersion });
+      updateCredentialEncryption: jest.fn(async (
+        _userId,
+        _provider,
+        encryptedKey,
+        keyVersion,
+        expectedEncryptedKey,
+        expectedKeyVersion,
+      ) => {
+        updates.push({ encryptedKey, keyVersion, expectedEncryptedKey, expectedKeyVersion });
+        return true;
       }),
     };
     const service = new AiSettingsService(repository as never);
     await expect(service.reencryptStoredKeys()).resolves.toBe(1);
     expect(updates).toHaveLength(1);
     expect(updates[0]?.keyVersion).toBe(newEncrypted.keyVersion);
+    expect(updates[0]?.expectedEncryptedKey).toBe(oldEncrypted.encryptedKey);
+    expect(updates[0]?.expectedKeyVersion).toBe(oldEncrypted.keyVersion);
     expect(decryptApiKey(updates[0]!.encryptedKey, {
       keyVersion: updates[0]!.keyVersion,
       userId: 'user-r',
       provider: 'gemini',
     })).toBe('sk-rotating-secret');
+  });
+
+  it('skips credentials changed concurrently during rotation via CAS', async () => {
+    process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString('base64');
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.BYOK_ENCRYPTION_KEY_VERSION;
+    delete process.env.BYOK_ENCRYPTION_KEYS;
+    const oldEncrypted = encryptApiKey('sk-old-secret', { userId: 'user-cas', provider: 'gemini' });
+    process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 2).toString('base64');
+    process.env.BYOK_ENCRYPTION_KEY_PREVIOUS = Buffer.alloc(32, 1).toString('base64');
+    const updateCredentialEncryption = jest.fn().mockResolvedValue(false);
+    const repository = {
+      listCredentials: jest.fn(),
+      getPreference: jest.fn(),
+      listCredentialsForRotation: jest.fn().mockResolvedValue([{
+        userId: 'user-cas',
+        provider: 'gemini',
+        encryptedKey: oldEncrypted.encryptedKey,
+        keyVersion: oldEncrypted.keyVersion,
+      }]),
+      updateCredentialEncryption,
+    };
+    const service = new AiSettingsService(repository as never);
+
+    await expect(service.reencryptStoredKeys()).resolves.toBe(0);
+    expect(updateCredentialEncryption).toHaveBeenCalledWith(
+      'user-cas',
+      'gemini',
+      expect.any(String),
+      oldEncrypted.keyVersion + 1,
+      oldEncrypted.encryptedKey,
+      oldEncrypted.keyVersion,
+    );
+  });
+
+  it('uses compare-and-swap predicates in updateCredentialEncryption and returns whether a row changed', async () => {
+    const query = jest.fn()
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    const repository = new PostgresAiSettingsRepository({ query } as unknown as Pool);
+
+    await expect(repository.updateCredentialEncryption(
+      'user-1',
+      'gemini',
+      'new-ciphertext',
+      2,
+      'old-ciphertext',
+      1,
+    )).resolves.toBe(true);
+    await expect(repository.updateCredentialEncryption(
+      'user-1',
+      'gemini',
+      'new-ciphertext',
+      2,
+      'old-ciphertext',
+      1,
+    )).resolves.toBe(false);
+
+    const [sql, values] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('AND encrypted_key = $5 AND key_version = $6');
+    expect(values).toEqual(['user-1', 'gemini', 'new-ciphertext', 2, 'old-ciphertext', 1]);
   });
 
   it('keeps every preset model tagged with a tier and capabilities', () => {

@@ -65,6 +65,42 @@ describe('AuthService', () => {
     );
     expect(createInput.verificationHash).not.toBe(sentCode);
   });
+  it('flags email verification resend to clear a pre-existing local password but not Google-only accounts', async () => {
+    const local = createService({
+      findByEmail: jest.fn().mockResolvedValue({
+        id: user.id,
+        isVerified: false,
+        passwordHash: 'squatter-password-hash',
+      }),
+    });
+    await local.service.resendVerification(user.email);
+    expect(local.repository.issueVerification).toHaveBeenCalledWith(expect.objectContaining({
+      purpose: 'email_verification',
+      clearPasswordOnConfirm: true,
+    }));
+
+    const googleOnly = createService({
+      findByEmail: jest.fn().mockResolvedValue({
+        id: user.id,
+        isVerified: false,
+        passwordHash: null,
+      }),
+    });
+    await googleOnly.service.resendVerification(user.email);
+    expect(googleOnly.repository.issueVerification).toHaveBeenCalledWith(expect.objectContaining({
+      purpose: 'email_verification',
+      clearPasswordOnConfirm: false,
+    }));
+  });
+  it('rejects local-password login after a claim clears the password', async () => {
+    const { service, passwords } = createService({
+      findByIdentifier: jest.fn().mockResolvedValue({ ...user, passwordHash: null }),
+    });
+    await expect(service.login({ identifier: user.email, password: 'squatter password' }))
+      .rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' });
+    expect(passwords.compare).not.toHaveBeenCalled();
+    expect(passwords.hash).toHaveBeenCalledWith('squatter password', 12);
+  });
   it('returns the same successful signup outcome for an existing account without sending mail', async () => {
     const { service, mailer } = createService({
       createLocalAccount: jest.fn().mockResolvedValue(null),

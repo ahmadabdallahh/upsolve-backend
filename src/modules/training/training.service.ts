@@ -207,13 +207,13 @@ export class TrainingService implements TrainingPlanGenerator {
       await this.repository.enqueueGenerationJob(userId, analysisId);
     }
     try {
-      const outcome = await this.attemptAnalysisGeneration(userId, analysisId, 1);
+      const outcome = await this.attemptAnalysisGeneration(userId, analysisId);
       if (outcome === 'busy' && this.repository.rescheduleGenerationJob) {
         await this.repository.rescheduleGenerationJob(
           userId,
           analysisId,
-          1,
-          retryAt(this.now(), 1),
+          0,
+          new Date(this.now().getTime() + 30_000),
         );
       }
     } catch (error) {
@@ -242,29 +242,33 @@ export class TrainingService implements TrainingPlanGenerator {
 
   async drainPendingGenerations(limit = 5): Promise<number> {
     if (!this.repository.claimDueGenerationJobs) return 0;
+    const batchToken = randomUUID();
     const jobs = await this.repository.claimDueGenerationJobs(
       limit,
-      randomUUID(),
+      batchToken,
       this.now(),
     );
     let processed = 0;
     for (const job of jobs) {
       processed += 1;
+      const claimToken = job.claimToken ?? batchToken;
       try {
         const outcome = await this.attemptAnalysisGeneration(
           job.userId,
           job.analysisId,
-          job.attempts,
+          claimToken,
         );
         if (outcome === 'busy') {
+          // Busy/lease contention is not a failure; keep the same failure count.
           if (job.attempts >= MAX_GENERATION_ATTEMPTS) {
-            await this.completeGenerationJob(job.userId, job.analysisId);
+            await this.completeGenerationJob(job.userId, job.analysisId, claimToken);
           } else if (this.repository.rescheduleGenerationJob) {
             await this.repository.rescheduleGenerationJob(
               job.userId,
               job.analysisId,
               job.attempts,
               new Date(this.now().getTime() + 30_000),
+              claimToken,
             );
           }
         }
@@ -273,14 +277,16 @@ export class TrainingService implements TrainingPlanGenerator {
           analysisId: job.analysisId,
           errorName: error instanceof Error ? error.name : 'UnknownError',
         });
-        if (this.repository.completeGenerationJob && job.attempts >= MAX_GENERATION_ATTEMPTS) {
-          await this.completeGenerationJob(job.userId, job.analysisId);
+        const failedAttempts = job.attempts + 1;
+        if (this.repository.completeGenerationJob && failedAttempts >= MAX_GENERATION_ATTEMPTS) {
+          await this.completeGenerationJob(job.userId, job.analysisId, claimToken);
         } else if (this.repository.rescheduleGenerationJob) {
           await this.repository.rescheduleGenerationJob(
             job.userId,
             job.analysisId,
-            job.attempts,
-            retryAt(this.now(), job.attempts),
+            failedAttempts,
+            retryAt(this.now(), failedAttempts),
+            claimToken,
           );
         }
       }
@@ -291,7 +297,7 @@ export class TrainingService implements TrainingPlanGenerator {
   private async attemptAnalysisGeneration(
     userId: string,
     analysisId: string,
-    attempts: number,
+    claimToken?: string,
   ): Promise<'done' | 'busy'> {
     if (this.generationInFlight.has(userId)) {
       logger.warn('training.generation_in_progress', { analysisId });
@@ -314,29 +320,34 @@ export class TrainingService implements TrainingPlanGenerator {
         || analysis.codeforcesUsername.toLowerCase() !== savedHandle.toLowerCase()
       ) {
         logger.warn('training.plan_skipped_handle_mismatch', { analysisId });
-        await this.completeGenerationJob(userId, analysisId);
+        await this.completeGenerationJob(userId, analysisId, claimToken);
         return 'done';
       }
       await this.generateAndStore(userId, analysis, {
         onlyIfNewer: true,
         mode: 'auto',
       });
-      await this.completeGenerationJob(userId, analysisId);
+      await this.completeGenerationJob(userId, analysisId, claimToken);
       return 'done';
     } catch (error) {
-      if (error instanceof NotFoundError) await this.completeGenerationJob(userId, analysisId);
+      if (error instanceof NotFoundError) {
+        await this.completeGenerationJob(userId, analysisId, claimToken);
+      }
       throw error;
     } finally {
       if (leaseAcquired) await this.releaseGenerationLease(userId, leaseToken);
       this.generationInFlight.delete(userId);
-      void attempts;
     }
   }
 
-  private async completeGenerationJob(userId: string, analysisId: string): Promise<void> {
+  private async completeGenerationJob(
+    userId: string,
+    analysisId: string,
+    claimToken?: string,
+  ): Promise<void> {
     if (!this.repository.completeGenerationJob) return;
     try {
-      await this.repository.completeGenerationJob(userId, analysisId);
+      await this.repository.completeGenerationJob(userId, analysisId, claimToken);
     } catch (error) {
       logger.warn('training.generation_job_complete_failed', {
         analysisId,

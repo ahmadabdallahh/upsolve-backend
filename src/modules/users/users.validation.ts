@@ -88,13 +88,11 @@ export const activityQuerySchema = z.object({
 const exportFormatSchema = z.enum(['json', 'csv']).default('json');
 const exportPasswordField = z.string().min(1).max(72).optional();
 
-export const exportQuerySchema = z.object({
+export const exportQuerySchema = z.strictObject({
   format: exportFormatSchema,
-  password: exportPasswordField,
-  currentPassword: exportPasswordField,
 });
 
-export const exportPostQuerySchema = z.object({
+export const exportPostQuerySchema = z.strictObject({
   format: exportFormatSchema,
 });
 

@@ -46,6 +46,7 @@ export interface AnalysisShareRecord {
   analysisId: string;
   token: string;
   createdAt: string;
+  expiresAt: string;
 }
 
 export interface AnalysisShareRepository {

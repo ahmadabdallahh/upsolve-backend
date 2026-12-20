@@ -580,6 +580,60 @@ describe('PostgresTrainingRepository.findSavedHandle and guarded create', () => 
   });
 });
 
+describe('PostgresTrainingRepository generation job fencing', () => {
+  it('claims due jobs without incrementing attempts and returns the claim token', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({
+        rows: [{
+          user_id: userId,
+          analysis_id: analysisId,
+          attempts: 2,
+          claim_token: 'claimed-token',
+        }],
+      }),
+    } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    await expect(repo.claimDueGenerationJobs(5, 'batch-token', new Date('2026-01-07T12:00:00Z')))
+      .resolves.toEqual([{
+        userId,
+        analysisId,
+        attempts: 2,
+        claimToken: 'claimed-token',
+      }]);
+    const [sql, values] = (pool.query as jest.Mock).mock.calls[0] as [string, unknown[]];
+    expect(sql).not.toContain('attempts = attempts + 1');
+    expect(sql).toContain('claim_token = $3::uuid');
+    expect(sql).toContain('RETURNING user_id, analysis_id, attempts, claim_token');
+    expect(values).toEqual([new Date('2026-01-07T12:00:00Z'), 5, 'batch-token']);
+  });
+
+  it('fences completion and reschedule by claim token while keeping legacy unclaimed calls', async () => {
+    const pool = { query: jest.fn().mockResolvedValue({ rows: [], rowCount: 1 }) } as unknown as Pool;
+    const repo = new PostgresTrainingRepository(pool);
+
+    await repo.completeGenerationJob(userId, analysisId, 'token-1');
+    let [sql, values] = (pool.query as jest.Mock).mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('claim_token = $3::uuid');
+    expect(values).toEqual([userId, analysisId, 'token-1']);
+
+    await repo.completeGenerationJob(userId, analysisId);
+    [, values] = (pool.query as jest.Mock).mock.calls[1] as [string, unknown[]];
+    expect(values).toEqual([userId, analysisId, null]);
+
+    const nextAttemptAt = new Date('2026-01-07T12:01:00Z');
+    await repo.rescheduleGenerationJob(userId, analysisId, 2, nextAttemptAt, 'token-1');
+    [sql, values] = (pool.query as jest.Mock).mock.calls[2] as [string, unknown[]];
+    expect(sql).toContain('claim_token = $5::uuid');
+    expect(sql).toContain('SET attempts = $3');
+    expect(values).toEqual([userId, analysisId, 2, nextAttemptAt, 'token-1']);
+
+    await repo.rescheduleGenerationJob(userId, analysisId, 1, nextAttemptAt);
+    [, values] = (pool.query as jest.Mock).mock.calls[3] as [string, unknown[]];
+    expect(values).toEqual([userId, analysisId, 1, nextAttemptAt, null]);
+  });
+});
+
 describe('training validation schemas', () => {
   it('accepts valid itemId and rejects non-uuid or extra keys', () => {
     expect(trainingItemParamsSchema.parse({ itemId })).toEqual({ itemId });

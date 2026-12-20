@@ -132,4 +132,35 @@ describe('GeminiAnalysisInterpreter', () => {
     expect(generator.generateJson).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
   });
+  it('refunds the generator quota on provider errors and invalid output', async () => {
+    const failingRefund = jest.fn().mockResolvedValue(undefined);
+    const failingGenerator: GeminiJsonGenerator = {
+      generateJson: jest.fn().mockRejectedValue(new AIProviderError('AI_RATE_LIMITED', 429, false)),
+      refund: failingRefund,
+    };
+    const failingInterpreter = new GeminiAnalysisInterpreter(failingGenerator);
+    await expect(failingInterpreter.generateSection(
+      'performance',
+      input,
+      new AbortController().signal,
+    )).rejects.toMatchObject({ code: 'AI_RATE_LIMITED' });
+    expect(failingRefund).toHaveBeenCalledTimes(1);
+
+    const invalidRefund = jest.fn().mockResolvedValue(undefined);
+    const invalidGenerator: GeminiJsonGenerator = {
+      generateJson: jest.fn().mockResolvedValue({ text: '{', model: 'gemini-test' }),
+      refund: invalidRefund,
+    };
+    const invalidInterpreter = new GeminiAnalysisInterpreter(invalidGenerator, {
+      sleep: jest.fn().mockResolvedValue(undefined),
+    });
+    await expect(invalidInterpreter.generateSection(
+      'performance',
+      input,
+      new AbortController().signal,
+    )).rejects.toMatchObject({ code: 'AI_INVALID_OUTPUT' });
+    expect(invalidGenerator.generateJson).toHaveBeenCalledTimes(2);
+    expect(invalidRefund).toHaveBeenCalledTimes(2);
+  });
+
 });

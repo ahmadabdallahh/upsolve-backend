@@ -119,12 +119,13 @@ export interface TrainingRepository {
     claimToken: string,
     now: Date,
   ): Promise<TrainingGenerationJob[]>;
-  completeGenerationJob?(userId: string, analysisId: string): Promise<void>;
+  completeGenerationJob?(userId: string, analysisId: string, claimToken?: string): Promise<void>;
   rescheduleGenerationJob?(
     userId: string,
     analysisId: string,
     attempts: number,
     nextAttemptAt: Date,
+    claimToken?: string,
   ): Promise<void>;
 }
 
@@ -132,6 +133,7 @@ export interface TrainingGenerationJob {
   userId: string;
   analysisId: string;
   attempts: number;
+  claimToken: string;
 }
 
 export interface TrainingPlanGenerator {

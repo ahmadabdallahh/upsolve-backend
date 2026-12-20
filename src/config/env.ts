@@ -45,9 +45,60 @@ const booleanFlagSchema = z.preprocess((value) => {
     return value;
 }, z.boolean().default(false));
 
-const optionalSecretSchema = z.preprocess(
+const optionalStrongSecretSchema = z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-    z.string().trim().min(1).optional(),
+    z.string().trim().min(32, 'Must be at least 32 characters long').optional(),
+);
+
+const optionalBooleanTrueByDefaultSchema = z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const normalized = value.trim().toLowerCase();
+    if (normalized === '') return undefined;
+    if (['true', '1', 'yes'].includes(normalized)) return true;
+    if (['false', '0', 'no'].includes(normalized)) return false;
+    return value;
+}, z.boolean().default(true));
+
+const byokEncryptionKeysSchema = z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().min(1).superRefine((value, context) => {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(value);
+        } catch {
+            context.addIssue({
+                code: 'custom',
+                message: 'Must be a JSON object mapping positive key versions to base64 32-byte keys',
+            });
+            return;
+        }
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            context.addIssue({
+                code: 'custom',
+                message: 'Must be a JSON object mapping positive key versions to base64 32-byte keys',
+            });
+            return;
+        }
+        const entries = Object.entries(parsed);
+        if (entries.length === 0) {
+            context.addIssue({ code: 'custom', message: 'Must contain at least one key version' });
+            return;
+        }
+        for (const [version, key] of entries) {
+            if (!/^[1-9]\d*$/.test(version)) {
+                context.addIssue({
+                    code: 'custom',
+                    message: `Key version "${version}" must be a positive integer`,
+                });
+            }
+            if (typeof key !== 'string' || Buffer.from(key, 'base64').length !== 32) {
+                context.addIssue({
+                    code: 'custom',
+                    message: `Key for version "${version}" must be a base64-encoded 32-byte key`,
+                });
+            }
+        }
+    }).optional(),
 );
 
 const optionalBase64KeySchema = z.preprocess(
@@ -162,8 +213,9 @@ const baseEnvSchema = z.object({
     ),
     BYOK_ENCRYPTION_KEY_PREVIOUS: optionalBase64KeySchema,
     BYOK_ENCRYPTION_KEY_VERSION: optionalPositiveIntSchema,
-    BYOK_ENCRYPTION_KEYS: optionalSecretSchema,
-    CRON_SECRET: optionalSecretSchema,
+    BYOK_ENCRYPTION_KEYS: byokEncryptionKeysSchema,
+    CRON_SECRET: optionalStrongSecretSchema,
+    RUN_RUNTIME_MIGRATIONS: optionalBooleanTrueByDefaultSchema,
     UPLOAD_DIR: z.string().trim().min(1).default('uploads'),
     REDIS_URL: z.preprocess(
         (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
@@ -179,7 +231,7 @@ const baseEnvSchema = z.object({
         ).optional(),
     ),
     ALLOW_IN_MEMORY_RATE_LIMIT: booleanFlagSchema,
-    METRICS_TOKEN: optionalSecretSchema,
+    METRICS_TOKEN: optionalStrongSecretSchema,
 });
 
 function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {

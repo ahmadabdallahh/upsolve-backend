@@ -12,6 +12,8 @@ import { PostgresTrainingRepository } from '../../modules/training/training.repo
 import {
   buildWeeklyDigestMessage,
   enqueueWeeklyTrainingDigests,
+  enqueueWeeklyTrainingDigestsIfDue,
+  resetWeeklyDigestScheduleForTests,
 } from '../../modules/training/training.digest';
 import { PostgresGoogleOAuthRepository } from '../../modules/auth/google-oauth.repository';
 import { ExportService } from '../../modules/users/export.service';
@@ -111,6 +113,78 @@ describe('training digest outbox', () => {
     expect(body).toContain('https://app.example.com/dashboard');
     expect(body).toMatch(/Unsubscribe from weekly digests: https:\/\/app\.example\.com\/unsubscribe\?token=/);
   });
+  it('batches candidates with keyset pagination and throttles repeated scans', async () => {
+    resetWeeklyDigestScheduleForTests();
+    const candidateQueries: Array<{ text: string; values?: unknown[] }> = [];
+    let page = 0;
+    const inserted: unknown[][] = [];
+    const pool = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        if (text.includes('FROM users u')) {
+          candidateQueries.push({ text, values });
+          page += 1;
+          if (page === 1) {
+            return {
+              rows: [{
+                user_id: '11111111-1111-4111-8111-111111111111',
+                email: 'a@example.com',
+                week_start: null,
+                summary: null,
+                total_items: 0,
+                pending_items: 0,
+              }],
+            };
+          }
+          if (page === 2) {
+            return {
+              rows: [{
+                user_id: '22222222-2222-4222-8222-222222222222',
+                email: 'b@example.com',
+                week_start: null,
+                summary: null,
+                total_items: 0,
+                pending_items: 0,
+              }],
+            };
+          }
+          return { rows: [] };
+        }
+        inserted.push(values ?? []);
+        return { rows: [], rowCount: 1 };
+      }),
+    } as unknown as Pool;
+    const config = {
+      hmacSecret: 'test-hmac-secret-with-32-characters-minimum',
+      frontendUrl: 'https://app.example.com',
+      batchSize: 1,
+    };
+
+    await expect(enqueueWeeklyTrainingDigestsIfDue(
+      pool,
+      config,
+      () => new Date('2026-01-07T12:00:00Z'),
+    )).resolves.toBe(2);
+    expect(candidateQueries.map((query) => query.values)).toEqual([
+      [null, 1],
+      ['11111111-1111-4111-8111-111111111111', 1],
+      ['22222222-2222-4222-8222-222222222222', 1],
+    ]);
+    expect(candidateQueries[0]?.text).toContain('ORDER BY u.id');
+    expect(candidateQueries[0]?.text).toContain('LIMIT $2');
+    expect(candidateQueries[0]?.text).toContain("notifications->>'weeklySummary'");
+    expect(inserted).toHaveLength(2);
+
+    const callsBeforeSkip = (pool.query as jest.Mock).mock.calls.length;
+    await expect(enqueueWeeklyTrainingDigestsIfDue(
+      pool,
+      config,
+      () => new Date('2026-01-07T18:00:00Z'),
+    )).resolves.toBeUndefined();
+    expect((pool.query as jest.Mock).mock.calls.length).toBe(callsBeforeSkip);
+
+    resetWeeklyDigestScheduleForTests();
+  });
+
 });
 
 describe('training account export', () => {

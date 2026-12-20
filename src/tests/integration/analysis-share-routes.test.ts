@@ -11,6 +11,7 @@ import { mailDeliveryStub } from '../helpers/fakes';
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
 const analysisId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
 const createdAt = '2026-01-03T10:16:00.000Z';
+const expiresAt = '2026-04-03T10:16:00.000Z';
 
 function makeRecord(overrides: Partial<AnalysisRecord> = {}): AnalysisRecord {
   return {
@@ -30,7 +31,7 @@ function makeRecord(overrides: Partial<AnalysisRecord> = {}): AnalysisRecord {
 
 function createShareApp(options: {
   owned?: AnalysisRecord | null;
-  share?: { analysisId: string; token: string; createdAt: string } | null;
+  share?: { analysisId: string; token: string; createdAt: string; expiresAt: string } | null;
 } = {}) {
   const owned = options.owned === undefined ? makeRecord() : options.owned;
   const shares: jest.Mocked<AnalysisShareRepository> = {
@@ -38,6 +39,7 @@ function createShareApp(options: {
       analysisId,
       token: 'token-1',
       createdAt,
+      expiresAt,
     }),
     findByAnalysisId: jest.fn().mockResolvedValue(options.share ?? null),
     revoke: jest.fn().mockResolvedValue(undefined),
@@ -112,7 +114,7 @@ describe('analysis share routes', () => {
 
   it('returns the existing share with createdAt and POST includes createdAt', async () => {
     const { app, shares } = createShareApp({
-      share: { analysisId, token: 'token-1', createdAt },
+      share: { analysisId, token: 'token-1', createdAt, expiresAt },
     });
     const client = request.agent(app);
     await client.get('/authenticate-test-session');
@@ -126,6 +128,7 @@ describe('analysis share routes', () => {
           token: 'token-1',
           path: '/api/v1/shared/token-1',
           createdAt,
+          expiresAt,
         },
       },
     });
@@ -139,6 +142,7 @@ describe('analysis share routes', () => {
           token: 'token-1',
           path: '/api/v1/shared/token-1',
           createdAt,
+          expiresAt,
         },
       },
     });

@@ -13,7 +13,7 @@ import {
 import { pool } from '../src/config/database';
 import { env } from '../src/config/env';
 import { mailer, mailFrom } from '../src/config/mailer';
-import { runPendingMigrations } from '../src/database/auto-migrate';
+import { assertSchemaCurrent, runPendingMigrations } from '../src/database/auto-migrate';
 import { processMailOutbox } from '../src/modules/mail/outbox-mail.service';
 import { cleanupIfDue } from '../src/modules/ops/cleanup';
 import { enqueueWeeklyTrainingDigests } from '../src/modules/training/training.digest';
@@ -22,13 +22,39 @@ import { safeEqual } from '../src/utils/safe-equal';
 
 const app = createRuntimeApp();
 let migrationsPromise: Promise<void> | undefined;
-let staleRecoveryStarted = false;
-let lastStaleRecoveryAt = 0;
+
+const OUTBOX_THROTTLE_MS = 15_000;
+const PENDING_TRAINING_THROTTLE_MS = 15_000;
+const CLEANUP_THROTTLE_MS = 60_000;
 const STALE_RECOVERY_THROTTLE_MS = 60_000;
 
+interface MaintenanceState {
+  inflight?: Promise<void>;
+  lastStartedAt: number;
+  throttleMs: number;
+}
+
+const maintenance: Record<'outbox' | 'cleanup' | 'pendingTraining' | 'stale' | 'digest', MaintenanceState> = {
+  outbox: { lastStartedAt: 0, throttleMs: OUTBOX_THROTTLE_MS },
+  cleanup: { lastStartedAt: 0, throttleMs: CLEANUP_THROTTLE_MS },
+  pendingTraining: { lastStartedAt: 0, throttleMs: PENDING_TRAINING_THROTTLE_MS },
+  stale: { lastStartedAt: 0, throttleMs: STALE_RECOVERY_THROTTLE_MS },
+  digest: { lastStartedAt: 0, throttleMs: 60_000 },
+};
+
+export function resetMaintenanceForTests(): void {
+  for (const state of Object.values(maintenance)) {
+    state.inflight = undefined;
+    state.lastStartedAt = 0;
+  }
+}
+
 export function resetStaleRecoveryForTests(): void {
-  staleRecoveryStarted = false;
-  lastStaleRecoveryAt = 0;
+  resetMaintenanceForTests();
+}
+
+export function resetMigrationsForTests(): void {
+  migrationsPromise = undefined;
 }
 
 function errorName(error: unknown): string {
@@ -36,19 +62,22 @@ function errorName(error: unknown): string {
 }
 
 export function shouldRunRuntimeMigrations(input: Record<string, string | undefined> = process.env): boolean {
+  const explicit = input.RUN_RUNTIME_MIGRATIONS?.trim().toLowerCase();
+  if (explicit && ['false', '0', 'no'].includes(explicit)) return false;
+  if (explicit && ['true', '1', 'yes'].includes(explicit)) return true;
   const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
   return !vercelEnv || vercelEnv === 'production';
 }
 
 function ensureMigrations(): Promise<void> {
-  if (!shouldRunRuntimeMigrations()) return Promise.resolve();
   if (!migrationsPromise) {
-    migrationsPromise = runPendingMigrations(pool)
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        migrationsPromise = undefined;
-        throw error;
-      });
+    const task = shouldRunRuntimeMigrations()
+      ? runPendingMigrations(pool).then(() => undefined)
+      : assertSchemaCurrent(pool);
+    migrationsPromise = task.catch((error: unknown) => {
+      migrationsPromise = undefined;
+      throw error;
+    });
   }
   return migrationsPromise;
 }
@@ -61,65 +90,102 @@ function scheduleBackground(task: Promise<void>): void {
   }
 }
 
-function processOutbox(): void {
-  scheduleBackground(processMailOutbox(pool, mailer, mailFrom).then(
-    () => undefined,
-    (error: unknown) => {
-      logger.error('mail_outbox.process_failed', { errorName: errorName(error) });
-    },
-  ));
+function runMaintenance(
+  state: MaintenanceState,
+  run: () => Promise<void>,
+  options: { force?: boolean; onError?: (error: unknown) => void } = {},
+): void {
+  if (state.inflight) {
+    scheduleBackground(state.inflight);
+    return;
+  }
+  const now = Date.now();
+  if (
+    !options.force
+    && state.lastStartedAt !== 0
+    && now - state.lastStartedAt < state.throttleMs
+  ) {
+    return;
+  }
+  state.lastStartedAt = now;
+  const task = run()
+    .catch((error: unknown) => {
+      state.lastStartedAt = 0;
+      options.onError?.(error);
+    })
+    .finally(() => {
+      if (state.inflight === task) state.inflight = undefined;
+    });
+  state.inflight = task;
+  scheduleBackground(task);
 }
 
-function processCleanup(): void {
-  scheduleBackground(cleanupIfDue(pool).then(
-    (counts) => {
+function processOutbox(force = false): void {
+  runMaintenance(
+    maintenance.outbox,
+    () => processMailOutbox(pool, mailer, mailFrom).then(() => undefined),
+    {
+      force,
+      onError: (error) => logger.error('mail_outbox.process_failed', { errorName: errorName(error) }),
+    },
+  );
+}
+
+function processCleanup(force = false): void {
+  runMaintenance(
+    maintenance.cleanup,
+    () => cleanupIfDue(pool).then((counts) => {
       if (!counts) return;
       const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
       if (total > 0) logger.info('ops.cleanup_completed', { count: total });
+    }),
+    {
+      force,
+      onError: (error) => logger.error('ops.cleanup_failed', { errorName: errorName(error) }),
     },
-    (error: unknown) => {
-      logger.error('ops.cleanup_failed', { errorName: errorName(error) });
-    },
-  ));
+  );
 }
 
-function processPendingTraining(): void {
-  scheduleBackground(drainPendingTrainingGenerations().then(
-    () => undefined,
-    (error: unknown) => {
-      logger.error('training.generation_drain_failed', { errorName: errorName(error) });
+function processPendingTraining(force = false): void {
+  runMaintenance(
+    maintenance.pendingTraining,
+    () => drainPendingTrainingGenerations().then(() => undefined),
+    {
+      force,
+      onError: (error) => logger.error('training.generation_drain_failed', {
+        errorName: errorName(error),
+      }),
     },
-  ));
+  );
 }
 
-function processWeeklyDigests(): void {
-  scheduleBackground(enqueueWeeklyTrainingDigests(pool, {
-    hmacSecret: env.TOKEN_HMAC_SECRET,
-    frontendUrl: env.FRONTEND_URL,
-  }).then(
-    () => undefined,
-    (error: unknown) => {
-      logger.error('training.weekly_digest_failed', { errorName: errorName(error) });
+function processWeeklyDigests(force = false): void {
+  runMaintenance(
+    maintenance.digest,
+    () => enqueueWeeklyTrainingDigests(pool, {
+      hmacSecret: env.TOKEN_HMAC_SECRET,
+      frontendUrl: env.FRONTEND_URL,
+    }).then(() => undefined),
+    {
+      force,
+      onError: (error) => logger.error('training.weekly_digest_failed', {
+        errorName: errorName(error),
+      }),
     },
-  ));
+  );
 }
 
-function processStaleAnalyses(): void {
-  if (staleRecoveryStarted) return;
-  const now = Date.now();
-  if (lastStaleRecoveryAt !== 0 && now - lastStaleRecoveryAt < STALE_RECOVERY_THROTTLE_MS) return;
-  staleRecoveryStarted = true;
-  lastStaleRecoveryAt = now;
-  const task = recoverStaleAnalyses().then(
-    () => undefined,
-    (error: unknown) => {
-      lastStaleRecoveryAt = 0;
-      logger.error('analysis.stale_recovery_failed', { errorName: errorName(error) });
+function processStaleAnalyses(force = false): void {
+  runMaintenance(
+    maintenance.stale,
+    () => recoverStaleAnalyses().then(() => undefined),
+    {
+      force,
+      onError: (error) => logger.error('analysis.stale_recovery_failed', {
+        errorName: errorName(error),
+      }),
     },
-  ).finally(() => {
-    staleRecoveryStarted = false;
-  });
-  scheduleBackground(task);
+  );
 }
 
 function isRecoveryCron(request: IncomingMessage): boolean {
@@ -151,16 +217,11 @@ function sendCronUnauthorized(response: ServerResponse): void {
 }
 
 function handleRecoveryCron(response: ServerResponse): void {
-  processOutbox();
-  processCleanup();
-  processPendingTraining();
-  processWeeklyDigests();
-  scheduleBackground(recoverStaleAnalyses().then(
-    () => undefined,
-    (error: unknown) => {
-      logger.error('analysis.stale_recovery_failed', { errorName: errorName(error) });
-    },
-  ));
+  processOutbox(true);
+  processCleanup(true);
+  processPendingTraining(true);
+  processWeeklyDigests(true);
+  processStaleAnalyses(true);
   response.statusCode = 200;
   response.setHeader('Content-Type', 'application/json; charset=utf-8');
   response.end(JSON.stringify({ data: { status: 'ok' } }));
@@ -207,9 +268,9 @@ export default async function handler(request: IncomingMessage, response: Server
     }
     return;
   }
-  const runMaintenance = shouldRunRuntimeMigrations();
+  const runMaintenanceEnabled = shouldRunRuntimeMigrations();
   if (recoveryCron) {
-    if (runMaintenance) {
+    if (runMaintenanceEnabled) {
       handleRecoveryCron(response);
     } else {
       response.statusCode = 200;
@@ -218,12 +279,12 @@ export default async function handler(request: IncomingMessage, response: Server
     }
     return;
   }
-  if (runMaintenance) {
+  if (runMaintenanceEnabled) {
     processOutbox();
     processCleanup();
     processPendingTraining();
     processStaleAnalyses();
-    response.once('finish', processOutbox);
+    response.once('finish', () => processOutbox());
   }
   return app(request as never, response as never);
 }

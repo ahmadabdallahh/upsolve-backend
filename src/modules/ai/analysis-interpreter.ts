@@ -44,24 +44,40 @@ export class GeminiAnalysisInterpreter implements AnalysisInterpreter {
       if (signal.aborted) throw signal.reason;
       const timeout = AbortSignal.timeout(this.timeoutMs);
       const combined = AbortSignal.any([signal, timeout]);
+      let refunded = false;
+      const refundOnce = async (): Promise<void> => {
+        if (refunded) return;
+        refunded = true;
+        try {
+          await this.generator.refund?.();
+        } catch {
+          // Best effort: quota refund failures must not mask the provider error.
+        }
+      };
       try {
         const response = await this.generator.generateJson(
           buildSectionPrompt(section, input),
           googleOutputSchemas[section],
           combined,
         );
-        if (timeout.aborted && !signal.aborted) {
-          throw new AIProviderError('AI_PROVIDER_TIMEOUT', 502, true);
+        try {
+          if (timeout.aborted && !signal.aborted) {
+            throw new AIProviderError('AI_PROVIDER_TIMEOUT', 502, true);
+          }
+          const content = parseOutput(section, response.text);
+          assertReferences(section, content, input);
+          return {
+            content,
+            provider: this.generator.provider ?? 'google-genai',
+            model: response.model,
+            promptVersion: PROMPT_VERSION,
+          };
+        } catch (error) {
+          await refundOnce();
+          throw error;
         }
-        const content = parseOutput(section, response.text);
-        assertReferences(section, content, input);
-        return {
-          content,
-          provider: this.generator.provider ?? 'google-genai',
-          model: response.model,
-          promptVersion: PROMPT_VERSION,
-        };
       } catch (error) {
+        await refundOnce();
         if (signal.aborted) throw signal.reason ?? error;
         const failure = timeout.aborted
           ? new AIProviderError('AI_PROVIDER_TIMEOUT', 502, true)

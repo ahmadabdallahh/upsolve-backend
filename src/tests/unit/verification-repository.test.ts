@@ -43,6 +43,26 @@ describe('VerificationRepository.issue', () => {
     const accountQuery = queries.find((query) => query.text.startsWith('SELECT id FROM users'));
     expect(accountQuery?.values).toEqual([baseInput.userId, baseInput.email, false]);
   });
+
+  it('persists clear_password_on_confirm when issuing a claim verification', async () => {
+    const { repository, queries } = createRepository();
+
+    await expect(repository.issue({
+      ...baseInput,
+      purpose: 'email_verification',
+      clearPasswordOnConfirm: true,
+    })).resolves.toBe(true);
+
+    const insert = queries.find((query) => query.text.includes('INSERT INTO email_verifications'));
+    expect(insert?.text).toContain('clear_password_on_confirm');
+    expect(insert?.values).toEqual([
+      baseInput.userId,
+      baseInput.codeHash,
+      'email_verification',
+      baseInput.expiresAt,
+      true,
+    ]);
+  });
 });
 
 describe('VerificationRepository lock ordering and deadlock retry', () => {

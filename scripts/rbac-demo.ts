@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import request from 'supertest';
 import { pool } from '../src/config/database';
 import { env } from '../src/config/env';
+import { assertSafeE2eDatabase } from './e2e-guards';
 
 process.env.VERCEL = '1';
 
@@ -15,11 +16,13 @@ interface DemoAccount {
   password: string;
 }
 
+
 // Demo rows are seeded explicitly by this script, not by migration 013.
+const DEMO_PASSWORD = process.env.E2E_DEMO_PASSWORD?.trim() || randomBytes(24).toString('base64url');
 const DEMO_ACCOUNTS: DemoAccount[] = [
-  { role: 'admin', username: 'rbac_demo_admin', email: 'rbac_demo_admin@example.com', password: 'DemoPass123!' },
-  { role: 'coach', username: 'rbac_demo_coach', email: 'rbac_demo_coach@example.com', password: 'DemoPass123!' },
-  { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com', password: 'DemoPass123!' },
+  { role: 'admin', username: 'rbac_demo_admin', email: 'rbac_demo_admin@example.com', password: DEMO_PASSWORD },
+  { role: 'coach', username: 'rbac_demo_coach', email: 'rbac_demo_coach@example.com', password: DEMO_PASSWORD },
+  { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com', password: DEMO_PASSWORD },
 ];
 
 async function seedDemoAccounts(): Promise<void> {
@@ -81,6 +84,7 @@ async function login(agent: ReturnType<typeof request.agent>, email: string, pas
 
 async function main() {
   assert.notEqual(env.NODE_ENV, 'production', 'Run demo accounts only outside production.');
+  assertSafeE2eDatabase(process.env);
   await seedDemoAccounts();
   const seededAccounts = await loadDemoAccounts();
   const accounts = await Promise.all(

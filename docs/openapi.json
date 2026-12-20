@@ -3223,13 +3223,13 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Share {analysisId, token, path, createdAt}"
+                        "description": "Share {analysisId, token, path, createdAt, expiresAt}"
                     },
                     "409": {
                         "description": "not completed"
                     }
                 },
-                "description": "Creates or returns the existing revocable share link with createdAt included."
+                "description": "Creates, returns, or renews (if expired) the revocable share link. Links expire after 90 days (expiresAt) and stop resolving when the owner is deactivated."
             },
             "delete": {
                 "tags": [
@@ -3260,7 +3260,7 @@
                     "analysis"
                 ],
                 "summary": "Get the current share link for an owned completed analysis",
-                "description": "Returns {share: null} when not shared, or {share: {analysisId, token, path, createdAt}} when shared. Ownership-checked; non-completed owned analysis returns 409 ANALYSIS_NOT_COMPLETED.",
+                "description": "Returns {share: null} when not shared, or {share: {analysisId, token, path, createdAt, expiresAt}} when shared. Shares expire after 90 days; ownership-checked; non-completed owned analysis returns 409 ANALYSIS_NOT_COMPLETED.",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3299,7 +3299,8 @@
                                                                 "analysisId",
                                                                 "token",
                                                                 "path",
-                                                                "createdAt"
+                                                                "createdAt",
+                                                                "expiresAt"
                                                             ],
                                                             "properties": {
                                                                 "analysisId": {
@@ -3315,6 +3316,11 @@
                                                                 "createdAt": {
                                                                     "type": "string",
                                                                     "format": "date-time"
+                                                                },
+                                                                "expiresAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time",
+                                                                    "description": "Share expiry (90 days from creation/rotation). Expired or deactivated-owner shares return 404 on public lookup."
                                                                 }
                                                             }
                                                         }
@@ -3741,7 +3747,7 @@
                 "tags": [
                     "users"
                 ],
-                "summary": "Export account data (legacy GET query; password query param)",
+                "summary": "Export account data (legacy GET; format query only, recent Google reauth)",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3759,28 +3765,6 @@
                             ],
                             "default": "json"
                         }
-                    },
-                    {
-                        "name": "password",
-                        "in": "query",
-                        "required": false,
-                        "description": "Current password for step-up re-authentication (local accounts); omit for Google-only accounts within 15 minutes of Google login",
-                        "schema": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 72
-                        }
-                    },
-                    {
-                        "name": "currentPassword",
-                        "in": "query",
-                        "required": false,
-                        "description": "Alias for password",
-                        "schema": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 72
-                        }
                     }
                 ],
                 "responses": {
@@ -3792,8 +3776,12 @@
                     },
                     "429": {
                         "description": "account-export rate limit exceeded"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR (for example password/currentPassword query param)"
                     }
-                }
+                },
+                "description": "Legacy GET export. Query accepts only format; password/currentPassword query params are rejected with 422 (use POST body instead). Works without a password only for Google-only accounts with a recent 15-minute Google login (403 REAUTH_REQUIRED otherwise)."
             },
             "post": {
                 "tags": [

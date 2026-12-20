@@ -51,6 +51,8 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '024_avatar_processed_marker.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '026_analysis_stale_lease_index.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '027_analysis_history_millis_index.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '028_share_expiry.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '029_prehijack_backfill.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '021_perf_indexes.sql')).toBe(true);
   });
 
@@ -59,7 +61,7 @@ describe('migration file discovery', () => {
       join(__dirname, '../../database/migrations/026_analysis_stale_lease_index.sql'),
       'utf8',
     );
-    expect(sql).toContain('CREATE INDEX IF NOT EXISTS analyses_stale_lease_idx');
+    expect(sql).toContain('CREATE INDEX CONCURRENTLY IF NOT EXISTS analyses_stale_lease_idx');
     expect(sql).toContain('ON analyses (lease_expires_at)');
     expect(sql).toContain("WHERE status IN ('pending', 'processing')");
   });
@@ -69,7 +71,7 @@ describe('migration file discovery', () => {
       join(__dirname, '../../database/migrations/027_analysis_history_millis_index.sql'),
       'utf8',
     );
-    expect(sql).toContain('CREATE INDEX IF NOT EXISTS analyses_user_history_millis_idx');
+    expect(sql).toContain('CREATE INDEX CONCURRENTLY IF NOT EXISTS analyses_user_history_millis_idx');
     expect(sql).toContain(
       "ON analyses (user_id, date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC)",
     );

@@ -11,8 +11,8 @@ export class ExportController {
   constructor(private readonly service: ExportService) {}
 
   readonly download: RequestHandler = async (request, response) => {
-    const { format, password, currentPassword } = exportQuerySchema.parse(response.locals.validatedQuery);
-    await this.send(request, response, format, password ?? currentPassword);
+    const { format } = exportQuerySchema.parse(response.locals.validatedQuery);
+    await this.send(request, response, format, undefined);
   };
 
   readonly downloadPost: RequestHandler = async (request, response) => {

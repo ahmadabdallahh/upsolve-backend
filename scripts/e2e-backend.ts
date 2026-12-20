@@ -1,16 +1,10 @@
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { DEMO_ACCOUNTS, assertSafeE2eDatabase, resolveDemoPassword, shouldSeedDemo } from './e2e-guards';
 
-const DEMO_ACCOUNTS = [
-    { role: 'admin', username: 'rbac_demo_admin', email: 'rbac_demo_admin@example.com' },
-    { role: 'coach', username: 'rbac_demo_coach', email: 'rbac_demo_coach@example.com' },
-    { role: 'user', username: 'rbac_demo_student', email: 'rbac_demo_student@example.com' },
-] as const;
-const DEMO_PASSWORD = 'DemoPass123!';
-
-async function seedDemoAccounts(pool: Pool): Promise<void> {
-    const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+async function seedDemoAccounts(pool: Pool, password: string): Promise<void> {
+    const passwordHash = await bcrypt.hash(password, 10);
     for (const account of DEMO_ACCOUNTS) {
         await pool.query(
             `INSERT INTO demo_accounts (role, username, email, password)
@@ -19,7 +13,7 @@ async function seedDemoAccounts(pool: Pool): Promise<void> {
                 username = EXCLUDED.username,
                 email = EXCLUDED.email,
                 password = EXCLUDED.password`,
-            [account.role, account.username, account.email, DEMO_PASSWORD],
+            [account.role, account.username, account.email, password],
         );
         await pool.query(
             `INSERT INTO users (id, username, email, password_hash, role, is_verified)
@@ -39,6 +33,13 @@ async function seedDemoAccounts(pool: Pool): Promise<void> {
 async function main(): Promise<void> {
     // Fill test defaults when no .env is present; real environment values win.
     require('../jest.setup-env.cjs');
+    // Refuse remote databases (for example a production Supabase DATABASE_URL from .env) unless explicitly allowed.
+    const target = assertSafeE2eDatabase(process.env);
+    if (target.remote) {
+        console.warn('E2E_ALLOW_REMOTE_DB=true: E2E backend may write to a remote database.');
+    }
+    const seedDemo = shouldSeedDemo(process.env);
+    const demoPassword = seedDemo ? resolveDemoPassword(process.env) : undefined;
     const { env } = await import('../src/config/env');
     // Prevent src/server.ts from booting its own listener while we create the app.
     process.env.VERCEL = '1';
@@ -50,8 +51,8 @@ async function main(): Promise<void> {
     if (applied.length > 0) {
         console.log(`Applied migrations: ${applied.join(', ')}`);
     }
-    if (process.env.E2E_SEED_DEMO !== 'false') {
-        await seedDemoAccounts(pool);
+    if (seedDemo && demoPassword) {
+        await seedDemoAccounts(pool, demoPassword);
     }
 
     const { createRuntimeApp } = await import('../src/server');
@@ -59,8 +60,8 @@ async function main(): Promise<void> {
     const port = Number(process.env.E2E_PORT ?? env.PORT);
     const server = app.listen(port, () => {
         console.log(`E2E backend ready on http://localhost:${port}`);
-        if (process.env.E2E_SEED_DEMO !== 'false') {
-            console.log(`Seeded demo accounts (password: ${DEMO_PASSWORD}):`);
+        if (seedDemo && demoPassword) {
+            console.log(`Seeded demo accounts (one-time password for this run: ${demoPassword}):`);
             for (const account of DEMO_ACCOUNTS) {
                 console.log(`  ${account.role}: ${account.email}`);
             }
