@@ -32,6 +32,7 @@ interface MaintenanceState {
   inflight?: Promise<void>;
   lastStartedAt: number;
   throttleMs: number;
+  forceQueued?: boolean;
 }
 
 const maintenance: Record<'outbox' | 'cleanup' | 'pendingTraining' | 'stale' | 'digest', MaintenanceState> = {
@@ -46,6 +47,7 @@ export function resetMaintenanceForTests(): void {
   for (const state of Object.values(maintenance)) {
     state.inflight = undefined;
     state.lastStartedAt = 0;
+    state.forceQueued = false;
   }
 }
 
@@ -112,8 +114,33 @@ function runMaintenance(
   run: () => Promise<void>,
   options: { force?: boolean; onError?: (error: unknown) => void } = {},
 ): void {
+  const startRun = (): void => {
+    state.lastStartedAt = Date.now();
+    const task = run()
+      .catch((error: unknown) => {
+        state.lastStartedAt = 0;
+        options.onError?.(error);
+      })
+      .finally(() => {
+        if (state.inflight === task) state.inflight = undefined;
+      });
+    state.inflight = task;
+    scheduleBackground(task);
+  };
+
   if (state.inflight) {
-    scheduleBackground(state.inflight);
+    if (options.force && !state.forceQueued) {
+      // Force runs (cron/response-finish outbox) must not be dropped by an
+      // in-flight throttled pass; queue exactly one follow-up pass.
+      state.forceQueued = true;
+      const queued = state.inflight.then(() => {
+        state.forceQueued = false;
+        startRun();
+      });
+      scheduleBackground(queued);
+    } else {
+      scheduleBackground(state.inflight);
+    }
     return;
   }
   const now = Date.now();
@@ -124,17 +151,7 @@ function runMaintenance(
   ) {
     return;
   }
-  state.lastStartedAt = now;
-  const task = run()
-    .catch((error: unknown) => {
-      state.lastStartedAt = 0;
-      options.onError?.(error);
-    })
-    .finally(() => {
-      if (state.inflight === task) state.inflight = undefined;
-    });
-  state.inflight = task;
-  scheduleBackground(task);
+  startRun();
 }
 
 function processOutbox(force = false): void {
@@ -301,7 +318,7 @@ export default async function handler(request: IncomingMessage, response: Server
     processCleanup();
     processPendingTraining();
     processStaleAnalyses();
-    response.once('finish', () => processOutbox());
+    response.once('finish', () => processOutbox(true));
   }
   return app(request as never, response as never);
 }

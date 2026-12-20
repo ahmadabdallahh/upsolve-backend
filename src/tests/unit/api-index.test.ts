@@ -211,6 +211,33 @@ describe('api/index Vercel handler', () => {
     }
   });
 
+  it('queues a forced outbox pass on response finish so new OTP rows send immediately', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(6_000_000);
+    try {
+      runPendingMigrationsMock.mockResolvedValue([]);
+      let onFinish: (() => void) | undefined;
+      const response = {
+        headersSent: false,
+        statusCode: 200,
+        setHeader: jest.fn(),
+        end: jest.fn(),
+        once: jest.fn((event: string, callback: () => void) => {
+          if (event === 'finish') onFinish = callback;
+        }),
+      };
+      await handler({}, response);
+      await flush();
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(1);
+
+      onFinish?.();
+      await flush();
+      await flush();
+      expect(processMailOutboxMock).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('runs all maintenance immediately in the recovery cron even when per-request throttle is active', async () => {
     process.env.CRON_SECRET = 'cron-secret-value';
     const now = jest.spyOn(Date, 'now').mockReturnValue(2_000_000);
