@@ -30,6 +30,7 @@ import { PostgresUserExportRepository } from './modules/users/export.repository'
 import { ExportService } from './modules/users/export.service';
 import { UsersService } from './modules/users/users.service';
 import { createUsersRouter } from './modules/users/users.routes';
+import { createPreferencesRouter } from './modules/users/preferences.routes';
 import { CodeforcesHttpClient } from './modules/codeforces/codeforces.client';
 import { IntervalRequestGate } from './modules/codeforces/request-gate';
 import { CachedCodeforcesClient } from './modules/codeforces/codeforces-cache';
@@ -108,14 +109,24 @@ const userRepository = new PostgresUserRepository(pool);
 const usersService = new UsersService(userRepository);
 const avatarStorage = new PostgresAvatarStorage(pool);
 const avatarService = new AvatarService(userRepository, avatarStorage);
-const preferencesService = new PreferencesService(new PostgresPreferencesRepository(pool), userRepository);
+const preferencesService = new PreferencesService(
+  new PostgresPreferencesRepository(pool),
+  userRepository,
+  { hmacSecret: env.TOKEN_HMAC_SECRET },
+);
 const sessionsService = new SessionsService(new PostgresSessionRepository(pool));
+const accountRepository = new PostgresAccountRepository(pool);
 const exportService = new ExportService(
   userRepository,
   preferencesService,
   new PostgresUserExportRepository(pool),
+  () => new Date(),
+  {
+    findAccount: (userId) => accountRepository.findAccount(userId),
+    passwords: bcryptPasswordHasher,
+    audit: auditService,
+  },
 );
-const accountRepository = new PostgresAccountRepository(pool);
 const accountService = new AccountService(
   accountRepository,
   outboxMailer,
@@ -254,6 +265,7 @@ export function createRuntimeApp() {
       audit: auditService,
       exports: exportService,
     }),
+    preferencesRouter: createPreferencesRouter(preferencesService),
     avatarRouter: createAvatarRouter(avatarService),
     sessionTracker: sessionsService,
     aiSettingsRouter: createAiSettingsRouter(aiSettingsService),
@@ -306,7 +318,10 @@ function registerBackgroundJobs(): void {
   }, 60_000);
   generations.unref();
   const digests = setInterval(() => {
-    void enqueueWeeklyTrainingDigests(pool).catch((error: unknown) => {
+    void enqueueWeeklyTrainingDigests(pool, {
+      hmacSecret: env.TOKEN_HMAC_SECRET,
+      frontendUrl: env.FRONTEND_URL,
+    }).catch((error: unknown) => {
       logger.error('training.weekly_digest_failed', {
         errorName: error instanceof Error ? error.name : 'UnknownError',
       });
@@ -318,7 +333,10 @@ function registerBackgroundJobs(): void {
       errorName: error instanceof Error ? error.name : 'UnknownError',
     });
   });
-  void enqueueWeeklyTrainingDigests(pool).catch((error: unknown) => {
+  void enqueueWeeklyTrainingDigests(pool, {
+    hmacSecret: env.TOKEN_HMAC_SECRET,
+    frontendUrl: env.FRONTEND_URL,
+  }).catch((error: unknown) => {
     logger.error('training.weekly_digest_failed', {
       errorName: error instanceof Error ? error.name : 'UnknownError',
     });

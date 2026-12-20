@@ -6,15 +6,17 @@ Backend contract for the weekly training loop (issues #53, #54, #55, #58, #59, #
 
 - `TrainingPlanItem.origin` is one of `missed_contest`, `attempted_unsolved`, `weak_tag`.
 - Selector seeds in priority order:
-  1. `missed_contest`: unsolved problem with at least one `CONTESTANT` non-accepted submission (reason prefixed `Missed contest problem:`).
-  2. `attempted_unsolved`: other unsolved attempted problems (reason prefixed `Attempted but unsolved:`).
-  3. `weak_tag`: weak-tag/rating-band fillers (existing deterministic weak-tag reasons).
+  1. `missed_contest` high-priority missed-opportunity contest problems (reason prefixed `Missed contest problem (high priority):`), using the analysis rating progression `ratingBefore` + submissions (or explicit `missedOpportunities` input); unrated missed problems are included.
+  2. `missed_contest` remaining contest problems (reason prefixed `Missed contest problem:`).
+  3. `attempted_unsolved`: other unsolved attempted problems (reason prefixed `Attempted but unsolved:`).
+  4. `weak_tag`: weak-tag/rating-band fillers only fill remaining slots (reason prefixed `Weak-tag practice:`).
 - When the report has no rating, fallback target rating uses the lowest-solve-rate difficulty bucket with at least 3 attempted problems (tie-break by higher attempted weight), capped at the highest rating among accepted submissions, else 1200.
 - `summary` is single-line plain text (control chars/markdown emphasis/backticks normalized, whitespace collapsed, max 1000 chars).
 
 ## Lifecycle and rollover
 
-- `GET /training/plan` archives an active plan whose `weekStart` is before the current UTC Monday, then returns `plan: null` and refreshed history. Clients show a post-week re-analysis prompt; `POST /training/plan/regenerate` is the one-click next-week generation after completing a new analysis.
+- `GET /training/plan` archives an active plan whose `weekStart` is before the current UTC Monday, then returns `plan: null` and refreshed history.
+- `POST /training/plan/next-week` is the one-click next-week rollover (same auth/CSRF, `training-plan-write` rate limit, strict empty body/query, response shape, and errors as regenerate): archives the active plan and generates a fresh current-week plan from the latest matching completed analysis. Auto-generate after analysis completion remains active.
 - `PATCH /training/items/:itemId` accepts `done | skipped | pending`; first `completedAt` is preserved across done -> skipped/pending -> done.
 - Active plan carries over done/skipped/pending item state and timestamps for matching problem identities on regeneration.
 - Validation: training read/write routes use strict empty query (`{}`); `regenerate` and `sync` use strict empty JSON body; extra keys return `422 VALIDATION_ERROR`.

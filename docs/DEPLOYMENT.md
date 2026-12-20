@@ -3,14 +3,17 @@
 ## Vercel build and migrations
 
 - `vercel.json` `buildCommand` is `npm run build` only. The build no longer runs `db:migrate`, so preview builds cannot mutate the production database.
-- Run pending migrations explicitly before deploying production:
+- Apply production migrations through the gated migration workflow `.github/workflows/migrate.yml`: manually dispatch it (`workflow_dispatch`) and approve the `production` GitHub Environment. It runs `npm run db:migrate` with the environment's `DATABASE_URL` secret, separately from builds and previews:
 
   ```bash
   DATABASE_URL='postgresql://.../upsolve?sslmode=require' npm run db:migrate
   ```
 
+  The same explicit command remains available as a manual production step; do not put migrations back into `buildCommand`.
+
 - Runtime lazy migration in `api/index.ts` still runs for local/non-Vercel runtimes and Vercel production (`VERCEL_ENV=production` or unset). Vercel preview/development (`VERCEL_ENV=preview|development`) skips runtime migrations and background maintenance so previews do not mutate production data.
 - Keep `includeFiles` for `{src,dist}/database/migrations/**` so production lazy migration and failure envelopes keep working.
+- Previews: keep `VERCEL_ENV=preview` (set by Vercel) so runtime migrations/maintenance are skipped. If a Vercel Preview environment has a `DATABASE_URL`, point it at a separate preview database/branch rather than production; preview build steps never run migrations regardless.
 
 ## Required production configuration
 

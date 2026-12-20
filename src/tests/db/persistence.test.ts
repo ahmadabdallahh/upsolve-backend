@@ -91,6 +91,7 @@ describeDb('real PostgreSQL persistence', () => {
         await expect(authRepository.findByIdentifier(username)).resolves.toMatchObject({
             id,
             isVerified: true,
+            passwordHash: 'stored-password-hash',
         });
     });
 

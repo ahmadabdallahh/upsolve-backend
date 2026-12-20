@@ -5,6 +5,8 @@ import request from 'supertest';
 import { errorMiddleware } from '../../middlewares/error.middleware';
 import { createCsrfProtection, createCsrfTokenHandler } from '../../middlewares/csrf.middleware';
 import type { UserAccount } from '../../modules/auth/auth.types';
+import { createUnsubscribeToken } from '../../modules/users/unsubscribe.token';
+import { createPreferencesRouter } from '../../modules/users/preferences.routes';
 import { AuthAuditService } from '../../modules/audit/audit.service';
 import type { AuthAuditRepository } from '../../modules/audit/audit.types';
 import { AvatarService } from '../../modules/users/avatar.service';
@@ -22,6 +24,8 @@ import { createUsersRouter } from '../../modules/users/users.routes';
 
 const FRONTEND_ORIGIN = 'http://localhost:5173';
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+const rateLimitTestUserId = 'a82e26a7-632a-4627-b508-e1d508adcd53';
+const HMAC_SECRET = 'integration-hmac-secret-long-enough-123456';
 let png: Buffer;
 
 const baseUser: UserAccount = {
@@ -126,7 +130,9 @@ describe('account settings routes', () => {
       remove: jest.fn(async (key) => { avatarFiles.delete(key); }),
     };
 
-    const preferencesService = new PreferencesService(preferencesRepository, userRepository);
+    const preferencesService = new PreferencesService(preferencesRepository, userRepository, {
+      hmacSecret: HMAC_SECRET,
+    });
     const avatarService = new AvatarService(userRepository, storage);
     const sessionsService = new SessionsService(sessionRepository);
     const auditService = new AuthAuditService(auditRepository);
@@ -135,6 +141,14 @@ describe('account settings routes', () => {
       preferencesService,
       { listAnalyses: jest.fn().mockResolvedValue([]) },
       () => new Date('2026-01-04T00:00:00.000Z'),
+      {
+        findAccount: jest.fn().mockResolvedValue({ passwordHash: 'stored-hash' }),
+        passwords: {
+          hash: jest.fn().mockResolvedValue('new-hash'),
+          compare: jest.fn(async (password, hash) => password === 'export-password' && hash === 'stored-hash'),
+        },
+        audit: auditService,
+      },
     );
 
     app = express();
@@ -151,6 +165,11 @@ describe('account settings routes', () => {
       req.session.authenticatedAt = Date.now();
       res.status(204).end();
     });
+    app.get('/authenticate-rate-limit-session', (req, res) => {
+      req.session.userId = rateLimitTestUserId;
+      req.session.authenticatedAt = Date.now();
+      res.status(204).end();
+    });
     app.use(createCsrfProtection(FRONTEND_ORIGIN));
     app.use('/users', createUsersRouter(new UsersService(userRepository), undefined, {
       preferences: preferencesService,
@@ -159,6 +178,7 @@ describe('account settings routes', () => {
       audit: auditService,
       exports: exportService,
     }));
+    app.use('/preferences', createPreferencesRouter(preferencesService));
     app.use('/avatars', createAvatarRouter(avatarService));
     app.use(errorMiddleware);
   });
@@ -229,17 +249,20 @@ describe('account settings routes', () => {
     expect(uploaded.status).toBe(200);
     expect(uploaded.body.data.user.avatarUrl).toMatch(new RegExp(`/api/v1/avatars/${userId}`));
 
-    const served = await client.get(`/avatars/${userId}`);
+    const avatarKey = (user.avatarUrl ?? '').split('?v=')[1] ?? '';
+    const served = await client.get(`/avatars/${userId}?v=${avatarKey}`);
     expect(served.status).toBe(200);
     expect(served.headers['content-type']).toContain('image/png');
     expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
     expect(served.headers['cache-control']).toBe('private, no-store');
     expect(Buffer.from(served.body).subarray(0, 8).equals(png.subarray(0, 8))).toBe(true);
+    expect((await client.get(`/avatars/${userId}`)).status).toBe(422);
+    expect((await client.get(`/avatars/${userId}?v=wrong-key.png`)).status).toBe(404);
 
     const removed = await client.delete('/users/me/avatar').set(headers);
     expect(removed.status).toBe(200);
     expect(removed.body.data.user.avatarUrl).toBeNull();
-    expect((await client.get(`/avatars/${userId}`)).status).toBe(404);
+    expect((await client.get(`/avatars/${userId}?v=${avatarKey}`)).status).toBe(404);
   });
 
   it('lists sessions and revokes other sessions', async () => {
@@ -264,17 +287,70 @@ describe('account settings routes', () => {
     expect(activity.body.data.events[0].event).toBe('login');
     expect(auditRepository.list).toHaveBeenCalledWith(userId, 10, undefined);
 
-    const json = await client.get('/users/me/export');
+    const json = await client.get('/users/me/export?password=export-password');
     expect(json.status).toBe(200);
     expect(json.headers['content-disposition']).toContain('upsolve-export-2026-01-04.json');
     expect(json.headers['cache-control']).toContain('no-store');
     expect(JSON.parse(json.text).profile.username).toBe('coder_17');
     expect(JSON.parse(json.text).profile.role).toBe('user');
+    expect(auditRepository.record).toHaveBeenCalledWith(expect.objectContaining({
+      userId,
+      event: 'data_exported',
+    }));
 
-    const csv = await client.get('/users/me/export?format=csv');
+    const csv = await client.get('/users/me/export?format=csv&password=export-password');
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.headers['content-disposition']).toContain('upsolve-export-2026-01-04.csv');
     expect(csv.text).toContain('record_type,username,email');
+  });
+
+  it('requires step-up re-authentication before exporting account data', async () => {
+    const { client } = await authedClient();
+    auditRepository.record.mockClear();
+
+    const missing = await client.get('/users/me/export');
+    expect(missing.status).toBe(403);
+    expect(missing.body).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
+
+    const wrong = await client.get('/users/me/export?password=wrong-password');
+    expect(wrong.status).toBe(403);
+    expect(wrong.body).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
+    expect(auditRepository.record).not.toHaveBeenCalledWith(expect.objectContaining({
+      event: 'data_exported',
+    }));
+  });
+
+  it('rate limits account exports separately and stricter than profile reads', async () => {
+    const client = request.agent(app);
+    await client.get('/authenticate-rate-limit-session');
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await client.get('/users/me/export?format=csv&password=export-password');
+      expect(response.status).toBe(200);
+    }
+    const limited = await client.get('/users/me/export?format=csv&password=export-password');
+    expect(limited.status).toBe(429);
+    expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+  });
+
+  it('unsubscribes from weekly digests with a signed token idempotently', async () => {
+    const token = createUnsubscribeToken(HMAC_SECRET, userId);
+    const first = await request(app).get(`/preferences/unsubscribe?token=${encodeURIComponent(token)}`);
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({ data: { weeklySummary: false } });
+    expect(preferencesRepository.patch).toHaveBeenLastCalledWith(userId, {
+      notifications: { weeklySummary: false },
+    });
+
+    const second = await request(app).get(`/preferences/unsubscribe?token=${encodeURIComponent(token)}`);
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual({ data: { weeklySummary: false } });
+
+    const invalid = await request(app).get('/preferences/unsubscribe?token=not-a-token');
+    expect(invalid.status).toBe(422);
+    expect(invalid.body).toMatchObject({ error: { code: 'INVALID_UNSUBSCRIBE_TOKEN' } });
+
+    const missing = await request(app).get('/preferences/unsubscribe');
+    expect(missing.status).toBe(422);
   });
 });

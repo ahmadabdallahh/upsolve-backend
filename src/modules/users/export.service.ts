@@ -1,4 +1,8 @@
+import type { AuditContext, AuthAuditRecorder } from '../audit/audit.types';
+import type { PasswordHasher } from '../auth/auth.types';
 import { NotFoundError } from '../../utils/application-error';
+import { assertAccountReauth } from './account.helpers';
+import type { ReauthProof } from './account.types';
 import { csvCell } from '../../utils/csv';
 import type { AnalysisRecord } from '../analysis/analysis.types';
 import type { TrainingPlan, TrainingPlanItem } from '../training/training.types';
@@ -20,6 +24,12 @@ export interface UserExportData {
 
 export type ExportChunkWriter = (chunk: string) => Promise<void> | void;
 
+export interface ExportSecurity {
+  findAccount(userId: string): Promise<{ passwordHash: string | null } | null>;
+  passwords: PasswordHasher;
+  audit?: AuthAuditRecorder;
+}
+
 export class ExportService {
   private readonly now: () => Date;
 
@@ -28,8 +38,25 @@ export class ExportService {
     private readonly preferences: PreferencesService,
     private readonly analyses: UserExportRepository,
     now: () => Date = () => new Date(),
+    private readonly security?: ExportSecurity,
   ) {
     this.now = now;
+  }
+
+  async authorize(userId: string, proof: ReauthProof): Promise<void> {
+    if (!this.security) return;
+    const account = await this.security.findAccount(userId);
+    if (!account) throw new NotFoundError();
+    await assertAccountReauth(
+      this.security.passwords,
+      account.passwordHash,
+      proof,
+      'Sign in with Google again before exporting your account.',
+    );
+  }
+
+  async recordExport(userId: string, context?: AuditContext): Promise<void> {
+    await this.security?.audit?.record(userId, 'data_exported', context);
   }
 
   jsonFilename(): string {

@@ -1642,6 +1642,7 @@
                     "rating",
                     "tags",
                     "reason",
+                    "origin",
                     "status",
                     "completedAt",
                     "skippedAt",
@@ -1681,6 +1682,14 @@
                     },
                     "reason": {
                         "type": "string"
+                    },
+                    "origin": {
+                        "type": "string",
+                        "enum": [
+                            "missed_contest",
+                            "attempted_unsolved",
+                            "weak_tag"
+                        ]
                     },
                     "status": {
                         "$ref": "#/components/schemas/TrainingPlanItemStatus"
@@ -3213,12 +3222,13 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "token and path"
+                        "description": "Share {analysisId, token, path, createdAt}"
                     },
                     "409": {
                         "description": "not completed"
                     }
-                }
+                },
+                "description": "Creates or returns the existing revocable share link with createdAt included."
             },
             "delete": {
                 "tags": [
@@ -3241,6 +3251,98 @@
                 "responses": {
                     "204": {
                         "description": "revoked"
+                    }
+                }
+            },
+            "get": {
+                "tags": [
+                    "analysis"
+                ],
+                "summary": "Get the current share link for an owned completed analysis",
+                "description": "Returns {share: null} when not shared, or {share: {analysisId, token, path, createdAt}} when shared. Ownership-checked; non-completed owned analysis returns 409 ANALYSIS_NOT_COMPLETED.",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/analysisId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Current share or null",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": [
+                                        "data"
+                                    ],
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "required": [
+                                                "share"
+                                            ],
+                                            "properties": {
+                                                "share": {
+                                                    "oneOf": [
+                                                        {
+                                                            "type": "null"
+                                                        },
+                                                        {
+                                                            "type": "object",
+                                                            "required": [
+                                                                "analysisId",
+                                                                "token",
+                                                                "path",
+                                                                "createdAt"
+                                                            ],
+                                                            "properties": {
+                                                                "analysisId": {
+                                                                    "type": "string",
+                                                                    "format": "uuid"
+                                                                },
+                                                                "token": {
+                                                                    "type": "string"
+                                                                },
+                                                                "path": {
+                                                                    "type": "string"
+                                                                },
+                                                                "createdAt": {
+                                                                    "type": "string",
+                                                                    "format": "date-time"
+                                                                }
+                                                            }
+                                                        }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "404": {
+                        "description": "NOT_FOUND"
+                    },
+                    "409": {
+                        "description": "ANALYSIS_NOT_COMPLETED"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR or DATABASE_ERROR"
                     }
                 }
             }
@@ -3656,11 +3758,39 @@
                             ],
                             "default": "json"
                         }
+                    },
+                    {
+                        "name": "password",
+                        "in": "query",
+                        "required": false,
+                        "description": "Current password for step-up re-authentication (local accounts); omit for Google-only accounts within 15 minutes of Google login",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 72
+                        }
+                    },
+                    {
+                        "name": "currentPassword",
+                        "in": "query",
+                        "required": false,
+                        "description": "Alias for password",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 72
+                        }
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "attachment; JSON profile includes role and CSV includes role column"
+                    },
+                    "403": {
+                        "description": "step-up re-authentication required or invalid current password"
+                    },
+                    "429": {
+                        "description": "account-export rate limit exceeded"
                     }
                 }
             }
@@ -3680,6 +3810,17 @@
                             "type": "string",
                             "format": "uuid"
                         }
+                    },
+                    {
+                        "name": "v",
+                        "in": "query",
+                        "required": true,
+                        "description": "Current avatar key capability from avatarUrl",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                        }
                     }
                 ],
                 "responses": {
@@ -3688,6 +3829,9 @@
                     },
                     "404": {
                         "description": "not found"
+                    },
+                    "422": {
+                        "description": "missing or invalid avatar key query"
                     }
                 }
             }
@@ -6106,6 +6250,64 @@
                 }
             }
         },
+        "/api/v1/training/plan/next-week": {
+            "post": {
+                "tags": [
+                    "training"
+                ],
+                "summary": "Roll over to next week by archiving the active plan and generating a fresh one",
+                "description": "One-click next-week rollover. Same auth/CSRF, training-plan-write rate limit (3/hour/user, 6/hour/IP), and response envelope as regenerate: archives the active plan (history retained; item state carried over for matching problems), then generates the current-week plan from the latest matching completed analysis. Errors match regenerate (409 TRAINING_GENERATION_IN_PROGRESS, 422 TRAINING_ANALYSIS_REQUIRED or TRAINING_INSUFFICIENT_PROBLEMS, 504 CODEFORCES_TIMEOUT).",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/csrf"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "New training plan result {data:{plan,stats,history}}",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/TrainingPlanResultResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "AUTH_REQUIRED"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "404": {
+                        "description": "CODEFORCES_PROFILE_NOT_FOUND"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR, TRAINING_ANALYSIS_REQUIRED (no completed analysis), CODEFORCES_INVALID_HANDLE, or CODEFORCES_HISTORY_LIMIT_EXCEEDED"
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED"
+                    },
+                    "500": {
+                        "description": "STORED_REPORT_INVALID, DATABASE_ERROR, or INTERNAL_ERROR"
+                    },
+                    "502": {
+                        "description": "CODEFORCES_UNAVAILABLE, CODEFORCES_HTTP_ERROR, CODEFORCES_INVALID_RESPONSE, CODEFORCES_RESPONSE_TOO_LARGE, or CONFLICTING_SUBMISSION_ID"
+                    },
+                    "503": {
+                        "description": "CODEFORCES_BUSY (pending load cap)"
+                    },
+                    "504": {
+                        "description": "CODEFORCES_TIMEOUT (120-second generation timeout or abort)"
+                    }
+                }
+            }
+        },
         "/api/v1/training/plan/regenerate": {
             "post": {
                 "tags": [
@@ -6286,6 +6488,34 @@
                     },
                     "500": {
                         "description": "INTERNAL_ERROR or DATABASE_ERROR"
+                    }
+                }
+            }
+        },
+        "/api/v1/preferences/unsubscribe": {
+            "get": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Unsubscribe from weekly digest emails with a signed token",
+                "parameters": [
+                    {
+                        "name": "token",
+                        "in": "query",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 1024
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "weeklySummary disabled"
+                    },
+                    "422": {
+                        "description": "invalid or expired unsubscribe token"
                     }
                 }
             }

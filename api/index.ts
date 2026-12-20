@@ -11,6 +11,7 @@ import {
   recoverStaleAnalyses,
 } from '../src/server';
 import { pool } from '../src/config/database';
+import { env } from '../src/config/env';
 import { mailer, mailFrom } from '../src/config/mailer';
 import { runPendingMigrations } from '../src/database/auto-migrate';
 import { processMailOutbox } from '../src/modules/mail/outbox-mail.service';
@@ -91,7 +92,10 @@ function processPendingTraining(): void {
 }
 
 function processWeeklyDigests(): void {
-  scheduleBackground(enqueueWeeklyTrainingDigests(pool).then(
+  scheduleBackground(enqueueWeeklyTrainingDigests(pool, {
+    hmacSecret: env.TOKEN_HMAC_SECRET,
+    frontendUrl: env.FRONTEND_URL,
+  }).then(
     () => undefined,
     (error: unknown) => {
       logger.error('training.weekly_digest_failed', { errorName: errorName(error) });

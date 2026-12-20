@@ -50,6 +50,7 @@ export interface AnalysisShareRecord {
 
 export interface AnalysisShareRepository {
   createOrGet(analysisId: string, token: string): Promise<AnalysisShareRecord>;
+  findByAnalysisId(analysisId: string): Promise<AnalysisShareRecord | null>;
   revoke(analysisId: string): Promise<void>;
   findByToken(token: string): Promise<AnalysisRecord | null>;
 }

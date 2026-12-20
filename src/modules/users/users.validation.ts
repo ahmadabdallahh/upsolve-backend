@@ -75,6 +75,9 @@ export const usernameAvailabilityQuerySchema = z.object({
 });
 
 export const avatarParamsSchema = z.object({ userId: z.string().uuid() });
+export const avatarQuerySchema = z.object({
+  v: z.string().trim().min(1).max(160),
+});
 export const sessionIdParamsSchema = z.object({
   sessionId: z.string().trim().min(1).max(128),
 });
@@ -84,4 +87,6 @@ export const activityQuerySchema = z.object({
 });
 export const exportQuerySchema = z.object({
   format: z.enum(['json', 'csv']).default('json'),
+  password: z.string().min(1).max(72).optional(),
+  currentPassword: z.string().min(1).max(72).optional(),
 });

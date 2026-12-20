@@ -1,4 +1,5 @@
-import { parseEnv } from '../../config/env';
+import { randomBytes } from 'node:crypto';
+import { formatEnvErrors, parseEnv, SECRET_ENV_FIELDS } from '../../config/env';
 
 const productionEnv: Record<string, string> = {
   NODE_ENV: 'production',
@@ -63,27 +64,49 @@ describe('environment parsing', () => {
   });
 
   it('rejects placeholder secrets in production', () => {
-    const fields = [
-      'SESSION_SECRET',
-      'TOKEN_HMAC_SECRET',
-      'SMTP_PASS',
-      'GOOGLE_GENAI_API_KEY',
-      'GOOGLE_OAUTH_CLIENT_SECRET',
-      'BYOK_ENCRYPTION_KEY',
-      'CRON_SECRET',
-    ] as const;
-    for (const field of fields) {
+    for (const field of SECRET_ENV_FIELDS) {
       expect(issuePaths({ ...productionEnv, [field]: 'replace-with-secret' })).toContain(field);
       expect(issuePaths({ ...productionEnv, [field]: 'change-me-example' })).toContain(field);
     }
     expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEY_PREVIOUS: 'replace-with-secret' }))
       .toContain('BYOK_ENCRYPTION_KEY_PREVIOUS');
+    expect(issuePaths({ ...productionEnv, METRICS_TOKEN: 'replace-with-metrics-token' }))
+      .toContain('METRICS_TOKEN');
+    expect(issuePaths({ ...productionEnv, BYOK_ENCRYPTION_KEYS: 'example-key-map' }))
+      .toContain('BYOK_ENCRYPTION_KEYS');
     expect(parseEnv({
       ...productionEnv,
       NODE_ENV: 'development',
       SESSION_COOKIE_SAME_SITE: 'lax',
       SESSION_SECRET: 'replace-with-secret-0123456789abcdef',
     }).success).toBe(true);
+  });
+
+  it('accepts freshly generated random secrets in production', () => {
+    const random = () => randomBytes(32).toString('base64');
+    const result = parseEnv({
+      ...productionEnv,
+      SESSION_SECRET: random(),
+      TOKEN_HMAC_SECRET: random(),
+      SMTP_PASS: random(),
+      GOOGLE_GENAI_API_KEY: random(),
+      GOOGLE_OAUTH_CLIENT_SECRET: random(),
+      BYOK_ENCRYPTION_KEY: random(),
+      CRON_SECRET: random(),
+      METRICS_TOKEN: random(),
+      BYOK_ENCRYPTION_KEYS: JSON.stringify({ '1': random(), '2': random() }),
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('includes the failing field and per-field message in boot errors', () => {
+    const result = parseEnv({ ...productionEnv, METRICS_TOKEN: 'replace-with-metrics-token' });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    const message = formatEnvErrors(result.error.issues);
+    expect(message).toContain('METRICS_TOKEN: Must not use a placeholder value in production');
+    expect(formatEnvErrors([{ path: ['SESSION_SECRET'], message: 'Must differ from TOKEN_HMAC_SECRET' }]))
+      .toBe('SESSION_SECRET: Must differ from TOKEN_HMAC_SECRET');
   });
 
   it('requires database TLS, a non-localhost SMTP host, and CRON_SECRET in production', () => {

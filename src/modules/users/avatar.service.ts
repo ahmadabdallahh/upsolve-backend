@@ -64,11 +64,32 @@ export class AvatarService {
     return updated.user;
   }
 
-  async get(userId: string): Promise<AvatarFile> {
+  async get(userId: string, version?: string): Promise<AvatarFile> {
     const key = await this.repository.findAvatarKey(userId);
     if (!key) throw new NotFoundError();
-    const buffer = await this.storage.read(key);
+    if (version !== undefined && version !== key) throw new NotFoundError();
+    let buffer = await this.storage.read(key);
     if (!buffer) throw new NotFoundError();
+    if (this.storage.isProcessed && !await this.storage.isProcessed(key)) {
+      const detected = detectAvatar(buffer);
+      if (!detected) throw new NotFoundError();
+      let processed: Buffer;
+      try {
+        processed = await normalizeAvatar(buffer, detected);
+      } catch {
+        throw new NotFoundError();
+      }
+      let newKey = key;
+      if (this.storage.markProcessed) {
+        newKey = await this.storage.markProcessed(key, processed, detected.extension);
+      } else {
+        newKey = await this.storage.save(processed, detected.extension);
+        await this.storage.remove(key);
+      }
+      if (newKey !== key) await this.repository.updateAvatarKey(userId, newKey);
+      buffer = processed;
+      return { buffer, contentType: detected.contentType };
+    }
     return { buffer, contentType: avatarContentType(key) };
   }
 }

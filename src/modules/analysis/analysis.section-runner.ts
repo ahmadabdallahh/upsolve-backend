@@ -75,15 +75,27 @@ export class AnalysisSectionRunner {
     try {
       return await this.runWith(primary, deterministic, signal, progressEvents, onSection, state, checkpoint);
     } catch (error) {
+      if (signal.aborted || !(error instanceof AIProviderError)) throw error;
       const fallback = interpreters?.fallback;
-      if (!fallback || signal.aborted || !(error instanceof AIProviderError)) throw error;
+      if (fallback) {
+        await onSection(undefined);
+        // Discard primary outputs/checkpoints so report metadata.ai applies to every section.
+        state.outputs = {};
+        state.completed.clear();
+        state.model = undefined;
+        state.provider = undefined;
+        try {
+          return await this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
+        } catch (fallbackError) {
+          if (signal.aborted || !(fallbackError instanceof AIProviderError)) throw fallbackError;
+          if (!isQuotaExhausted(fallbackError)) throw fallbackError;
+          await onSection(undefined);
+          return deterministicFallback(deterministic);
+        }
+      }
+      if (!isQuotaExhausted(error)) throw error;
       await onSection(undefined);
-      // Discard primary outputs/checkpoints so report metadata.ai applies to every section.
-      state.outputs = {};
-      state.completed.clear();
-      state.model = undefined;
-      state.provider = undefined;
-      return this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
+      return deterministicFallback(deterministic);
     }
   }
 
@@ -158,6 +170,96 @@ export class AnalysisSectionRunner {
       promptVersion: '1.1.0',
     };
   }
+}
+
+function isQuotaExhausted(error: AIProviderError): boolean {
+  return error.code === 'AI_BUDGET_EXCEEDED' || error.code === 'AI_USER_BUDGET_EXCEEDED';
+}
+
+function deterministicFallback(deterministic: DeterministicAnalysis): SectionRunResult {
+  return {
+    interpretations: buildDeterministicSections(deterministic),
+    provider: 'deterministic',
+    model: 'deterministic-fallback',
+    promptVersion: '1.1.0',
+  };
+}
+
+export function buildDeterministicSections(
+  deterministic: DeterministicAnalysis,
+): AnalysisSections {
+  const inputs = createSectionInputs(deterministic);
+  const summary = 'AI quota was exhausted; this report uses deterministic metrics only.';
+
+  const hasPerformanceData = inputs.performance.activityMetrics.submissionCount > 0
+    || inputs.performance.performanceMetrics.contestCount > 0;
+  const performanceObservations = !hasPerformanceData
+    ? []
+    : inputs.performance.activityMetrics.submissionCount > 0
+      ? [{
+        metricPath: 'activityMetrics.submissionCount',
+        observation: `Submissions counted: ${inputs.performance.activityMetrics.submissionCount}.`,
+      }]
+      : [{
+        metricPath: 'performanceMetrics.contestCount',
+        observation: `Contests counted: ${inputs.performance.performanceMetrics.contestCount}.`,
+      }];
+
+  const hasConsistencyData = inputs.consistency.consistencyMetrics.observedDays > 0;
+  const consistencyObservations = hasConsistencyData
+    ? [{
+      metricPath: 'consistencyMetrics.observedDays',
+      observation: `Observed days counted: ${inputs.consistency.consistencyMetrics.observedDays}.`,
+    }]
+    : [];
+
+  const strengths = new Set(inputs.topics.strengths.map(({ tag }) => tag));
+  const weaknesses = new Set(inputs.topics.weaknesses.map(({ tag }) => tag));
+  const topicStats = [...new Map(
+    inputs.topics.topicStatistics.map((statistic) => [statistic.tag, statistic]),
+  ).values()];
+  const hasTopicEvidence = inputs.topics.overallSolveRate !== null
+    && topicStats.some(({ uniqueProblemsAttempted }) => uniqueProblemsAttempted >= 5);
+  const orderedTopicStats = hasTopicEvidence
+    ? [
+      ...topicStats.filter(({ uniqueProblemsAttempted }) => uniqueProblemsAttempted >= 5),
+      ...topicStats.filter(({ uniqueProblemsAttempted }) => uniqueProblemsAttempted < 5),
+    ]
+    : topicStats;
+  const topics = {
+    summary,
+    insights: orderedTopicStats.slice(0, 8).map((statistic) => ({
+      tag: statistic.tag,
+      classification: strengths.has(statistic.tag)
+        ? 'strength' as const
+        : weaknesses.has(statistic.tag)
+          ? 'growth_area' as const
+          : statistic.uniqueProblemsAttempted < 5 || inputs.topics.overallSolveRate === null
+            ? 'insufficient_data' as const
+            : 'mixed' as const,
+      explanation: `Deterministic result: ${statistic.uniqueProblemsSolved} of ${statistic.uniqueProblemsAttempted} problems solved.`,
+    })),
+  };
+
+  const buckets = [...new Map(
+    inputs.difficulty.difficultyStatistics.map((bucket) => [bucket.label, bucket]),
+  ).values()];
+  const difficulty = {
+    summary,
+    insights: buckets.slice(0, 8).map((bucket) => ({
+      bucket: bucket.label,
+      classification: 'mixed' as const,
+      explanation: `Deterministic result: ${bucket.solvedProblems} of ${bucket.attemptedProblems} problems solved.`,
+    })),
+  };
+
+  return {
+    performance: { summary, observations: performanceObservations },
+    topics,
+    difficulty,
+    consistency: { summary, observations: consistencyObservations },
+    recommendations: { items: [] },
+  };
 }
 
 function clampProgress(

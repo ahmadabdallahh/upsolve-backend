@@ -107,6 +107,51 @@ describe('AnalysisSectionRunner provider fallback', () => {
     expect(result.interpretations.performance).toEqual(sections.performance);
   });
 
+  it('falls back to deterministic sections when AI quota is exhausted', async () => {
+    const runner = new AnalysisSectionRunner(interpreter('model', 'topics', ['topics']));
+    const quotaInterpreter: AnalysisInterpreter = {
+      async generateSection(section, input, signal) {
+        if (section === 'performance') {
+          return interpreter('model', 'topics', []).generateSection(section, input, signal);
+        }
+        throw new AIProviderError('AI_USER_BUDGET_EXCEEDED', 429, false);
+      },
+    };
+    const result = await new AnalysisSectionRunner(quotaInterpreter).run(
+      deterministic,
+      new AbortController().signal,
+      { progress: jest.fn(), section: jest.fn() },
+      jest.fn(),
+    );
+
+    expect(result.provider).toBe('deterministic');
+    expect(result.model).toBe('deterministic-fallback');
+    expect(result.interpretations.performance.summary).toContain('deterministic');
+    expect(result.interpretations.topics.insights).toEqual([]);
+    expect(runner).toBeDefined();
+  });
+
+  it('falls back to deterministic sections when the fallback provider quota is exhausted', async () => {
+    const quotaInterpreter: AnalysisInterpreter = {
+      async generateSection() {
+        throw new AIProviderError('AI_BUDGET_EXCEEDED', 429, false);
+      },
+    };
+    const result = await new AnalysisSectionRunner(quotaInterpreter).run(
+      deterministic,
+      new AbortController().signal,
+      { progress: jest.fn(), section: jest.fn() },
+      jest.fn(),
+      {
+        primary: interpreter('primary', 'performance', []),
+        fallback: quotaInterpreter,
+      },
+    );
+
+    expect(result.provider).toBe('deterministic');
+    expect(result.interpretations.recommendations).toEqual({ items: [] });
+  });
+
   it('never decreases progress and avoids duplicate section boundaries across fallback', async () => {
     const primaryCalls: AnalysisSectionName[] = [];
     const fallbackCalls: AnalysisSectionName[] = [];

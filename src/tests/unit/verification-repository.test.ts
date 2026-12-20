@@ -81,6 +81,9 @@ describe('VerificationRepository lock ordering and deadlock retry', () => {
     expect(userLock).toBeGreaterThanOrEqual(0);
     expect(userLock).toBeLessThan(verificationLock);
     expect(queries[userLock]?.text).toContain('FOR UPDATE');
+    const update = queries.find((query) => query.text.includes('is_verified = true'));
+    expect(update?.values).toEqual([baseInput.userId, false]);
+    expect(update?.text).toContain('CASE WHEN $2::boolean THEN NULL ELSE password_hash END');
   });
 
   it('retries a transaction once when PostgreSQL reports 40P01', async () => {

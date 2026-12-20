@@ -47,6 +47,7 @@ function routesFromFile(file: string): string[] {
     const prefixes: Record<string, string> = {
         'auth.routes.ts': '/api/v1/auth',
         'users.routes.ts': '/api/v1/users',
+        'preferences.routes.ts': '/api/v1/preferences',
         'avatar.routes.ts': '/api/v1/avatars',
         'ai-settings.routes.ts': '/api/v1/ai',
         'ai-usage.routes.ts': '/api/v1/ai',

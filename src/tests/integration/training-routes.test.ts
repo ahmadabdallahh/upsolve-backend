@@ -27,6 +27,7 @@ const planResult: TrainingPlanResult = {
 interface FakeTrainingService {
   getPlan: jest.Mock;
   regenerate: jest.Mock;
+  nextWeek: jest.Mock;
   syncPlan: jest.Mock;
   updateItem: jest.Mock;
   generateForAnalysis: jest.Mock;
@@ -36,6 +37,7 @@ function createTrainingApp(): { app: ReturnType<typeof createApp>; service: Fake
   const service: FakeTrainingService = {
     getPlan: jest.fn(),
     regenerate: jest.fn(),
+    nextWeek: jest.fn(),
     syncPlan: jest.fn(),
     updateItem: jest.fn(),
     generateForAnalysis: jest.fn(),
@@ -123,6 +125,26 @@ describe('training routes', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ data: planResult });
     expect(service.regenerate).toHaveBeenCalledWith(userId, expect.any(AbortSignal));
+  });
+
+  it('protects next-week with auth and CSRF, uses the plan write limiter, and returns the plan shape', async () => {
+    const { client, csrfToken } = await authedClient(app);
+
+    const missingCsrf = await client
+      .post('/api/v1/training/plan/next-week')
+      .set('Origin', FRONTEND_ORIGIN);
+    expect(missingCsrf.status).toBe(403);
+    expect(missingCsrf.body).toMatchObject({ error: { code: 'CSRF_INVALID' } });
+
+    service.nextWeek.mockResolvedValue(planResult);
+    const response = await client
+      .post('/api/v1/training/plan/next-week')
+      .set('Origin', FRONTEND_ORIGIN)
+      .set('X-CSRF-Token', csrfToken);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: planResult });
+    expect(service.nextWeek).toHaveBeenCalledWith(userId, expect.any(AbortSignal));
   });
 
   it('protects sync with auth and CSRF, maps timeout, and calls the service', async () => {

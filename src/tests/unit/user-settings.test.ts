@@ -8,6 +8,11 @@ import { ExportService } from '../../modules/users/export.service';
 import { PreferencesService } from '../../modules/users/preferences.service';
 import { updatePreferencesSchema } from '../../modules/users/preferences.validation';
 import { defaultPreferences, type PreferencesRepository } from '../../modules/users/preferences.types';
+import {
+  createUnsubscribeToken,
+  UNSUBSCRIBE_TOKEN_LIFETIME_MS,
+  verifyUnsubscribeToken,
+} from '../../modules/users/unsubscribe.token';
 import { SessionsService } from '../../modules/users/sessions.service';
 import type { SessionRepository } from '../../modules/users/sessions.types';
 import { normalizeUserLinks } from '../../modules/users/profile.types';
@@ -73,6 +78,18 @@ describe('preferences', () => {
 
     await expect(service.reset(userId)).resolves.toEqual(defaultPreferences());
     expect(repository.reset).toHaveBeenCalledWith(userId);
+  });
+
+  it('validates signed unsubscribe tokens with expiry and secret binding', () => {
+    const secret = 'test-hmac-secret-with-32-characters-minimum';
+    const now = new Date('2026-01-05T00:00:00.000Z');
+    const token = createUnsubscribeToken(secret, userId, now);
+    expect(verifyUnsubscribeToken(secret, token, now)).toBe(userId);
+    expect(verifyUnsubscribeToken('other-secret-with-32-characters-minimum', token, now)).toBeNull();
+    expect(verifyUnsubscribeToken(secret, `${token}x`, now)).toBeNull();
+    expect(verifyUnsubscribeToken(secret, 'not-a-token', now)).toBeNull();
+    expect(verifyUnsubscribeToken(secret, token, new Date(now.getTime() + UNSUBSCRIBE_TOKEN_LIFETIME_MS + 1)))
+      .toBeNull();
   });
 
   it('rejects invalid timezone values and accepts IANA timezones', () => {
@@ -166,6 +183,41 @@ describe('avatar service', () => {
       status: 422,
       code: 'AVATAR_INVALID_TYPE',
     });
+  });
+
+  it('lazily re-encodes legacy avatars on serve so EXIF metadata is stripped', async () => {
+    const legacy = await sharp({
+      create: { width: 1200, height: 600, channels: 3, background: { r: 10, g: 120, b: 200 } },
+    }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const files = new Map<string, Buffer>([['legacy.jpg', legacy]]);
+    let processed = false;
+    const storage: AvatarStorage = {
+      save: jest.fn(),
+      read: jest.fn(async (key) => files.get(key) ?? null),
+      remove: jest.fn(async (key) => { files.delete(key); }),
+      isProcessed: jest.fn(async () => processed),
+      markProcessed: jest.fn(async (key, buffer) => {
+        files.set(key, buffer);
+        processed = true;
+        return key;
+      }),
+    };
+    const repository: jest.Mocked<AvatarRepository> = {
+      updateAvatarKey: jest.fn(),
+      findAvatarKey: jest.fn().mockResolvedValue('legacy.jpg'),
+    };
+    const service = new AvatarService(repository, storage);
+
+    const file = await service.get(userId);
+
+    expect(storage.markProcessed).toHaveBeenCalledWith('legacy.jpg', expect.any(Buffer), 'jpg');
+    expect(repository.updateAvatarKey).not.toHaveBeenCalled();
+    const metadata = await sharp(file.buffer).metadata();
+    expect(metadata.width).toBeLessThanOrEqual(MAX_AVATAR_DIMENSION);
+    expect(metadata.exif).toBeUndefined();
+
+    await service.get(userId, 'legacy.jpg');
+    expect(storage.markProcessed).toHaveBeenCalledTimes(1);
   });
 
   it('rejects empty, oversized, and unsupported uploads', async () => {

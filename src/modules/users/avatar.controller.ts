@@ -2,7 +2,7 @@ import type { RequestHandler } from 'express';
 import { HttpError } from '../../utils/application-error';
 import { getUserId } from '../../utils/request-user';
 import type { AvatarService } from './avatar.service';
-import { avatarParamsSchema } from './users.validation';
+import { avatarParamsSchema, avatarQuerySchema } from './users.validation';
 
 export class AvatarController {
   constructor(private readonly service: AvatarService) {}
@@ -21,7 +21,8 @@ export class AvatarController {
 
   readonly get: RequestHandler = async (_request, response) => {
     const { userId } = avatarParamsSchema.parse(response.locals.validatedParams);
-    const file = await this.service.get(userId);
+    const { v } = avatarQuerySchema.parse(response.locals.validatedQuery);
+    const file = await this.service.get(userId, v);
     response.setHeader('Content-Type', file.contentType);
     response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     response.setHeader('Cache-Control', 'private, no-store');

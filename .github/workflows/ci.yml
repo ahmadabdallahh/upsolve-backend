@@ -4,6 +4,7 @@ on:
     push:
         branches: [main]
     pull_request:
+    workflow_dispatch:
 
 permissions:
     contents: read
@@ -66,4 +67,3 @@ jobs:
               run: npm run audit:prod
             - name: Audit all dependencies
               run: npm audit --audit-level=high
-              continue-on-error: true

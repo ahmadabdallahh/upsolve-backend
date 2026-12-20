@@ -76,10 +76,14 @@ export function avatarContentType(key: string): string {
   return 'image/jpeg';
 }
 
+export const PROCESSED_AVATAR_PREFIX = 'v2-';
+
 export interface AvatarStorage {
   save(buffer: Buffer, extension: AvatarExtension): Promise<string>;
   read(key: string): Promise<Buffer | null>;
   remove(key: string): Promise<void>;
+  isProcessed?(key: string): Promise<boolean>;
+  markProcessed?(key: string, buffer: Buffer, extension: AvatarExtension): Promise<string>;
 }
 
 export class LocalAvatarStorage implements AvatarStorage {
@@ -91,7 +95,7 @@ export class LocalAvatarStorage implements AvatarStorage {
 
   async save(buffer: Buffer, extension: AvatarExtension): Promise<string> {
     await mkdir(this.directory, { recursive: true });
-    const key = `${randomUUID()}.${extension}`;
+    const key = `${PROCESSED_AVATAR_PREFIX}${randomUUID()}.${extension}`;
     await writeFile(join(this.directory, key), buffer, { flag: 'wx' });
     return key;
   }
@@ -112,16 +116,26 @@ export class LocalAvatarStorage implements AvatarStorage {
       if (!isEnoent(error)) throw error;
     }
   }
+
+  isProcessed(key: string): Promise<boolean> {
+    return Promise.resolve(basename(key).startsWith(PROCESSED_AVATAR_PREFIX));
+  }
+
+  async markProcessed(key: string, buffer: Buffer, extension: AvatarExtension): Promise<string> {
+    const newKey = await this.save(buffer, extension);
+    await this.remove(key);
+    return newKey;
+  }
 }
 
 export class PostgresAvatarStorage implements AvatarStorage {
   constructor(private readonly pool: Pool) {}
 
   async save(buffer: Buffer, extension: AvatarExtension): Promise<string> {
-    const key = `${randomUUID()}.${extension}`;
+    const key = `${PROCESSED_AVATAR_PREFIX}${randomUUID()}.${extension}`;
     await this.pool.query(
-      `INSERT INTO avatar_files (key, bytes, content_type)
-       VALUES ($1, $2, $3)`,
+      `INSERT INTO avatar_files (key, bytes, content_type, processed)
+       VALUES ($1, $2, $3, true)`,
       [key, buffer, avatarContentType(key)],
     );
     return key;
@@ -137,6 +151,25 @@ export class PostgresAvatarStorage implements AvatarStorage {
 
   async remove(key: string): Promise<void> {
     await this.pool.query('DELETE FROM avatar_files WHERE key = $1', [basename(key)]);
+  }
+
+  async isProcessed(key: string): Promise<boolean> {
+    const result = await this.pool.query<{ processed: boolean }>(
+      'SELECT processed FROM avatar_files WHERE key = $1',
+      [basename(key)],
+    );
+    return result.rows[0]?.processed === true;
+  }
+
+  async markProcessed(key: string, buffer: Buffer, extension: AvatarExtension): Promise<string> {
+    const name = basename(key);
+    await this.pool.query(
+      `UPDATE avatar_files
+       SET bytes = $2, content_type = $3, processed = true
+       WHERE key = $1`,
+      [name, buffer, avatarContentType(`avatar.${extension}`)],
+    );
+    return name;
   }
 }
 

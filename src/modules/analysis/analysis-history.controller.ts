@@ -79,6 +79,12 @@ export class AnalysisShareController {
     response.status(200).json({ data: { share } });
   };
 
+  readonly get: RequestHandler = async (request, response) => {
+    const { analysisId } = analysisIdParamsSchema.parse(response.locals.validatedParams);
+    const share = await this.service.get(getUserId(request), analysisId);
+    response.status(200).json({ data: { share } });
+  };
+
   readonly revoke: RequestHandler = async (request, response) => {
     const { analysisId } = analysisIdParamsSchema.parse(response.locals.validatedParams);
     await this.service.revoke(getUserId(request), analysisId);

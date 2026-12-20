@@ -104,7 +104,9 @@ export const SECRET_ENV_FIELDS = [
     'GOOGLE_OAUTH_CLIENT_SECRET',
     'BYOK_ENCRYPTION_KEY',
     'BYOK_ENCRYPTION_KEY_PREVIOUS',
+    'BYOK_ENCRYPTION_KEYS',
     'CRON_SECRET',
+    'METRICS_TOKEN',
 ] as const;
 
 function defaultNodeEnv(input: Record<string, string | undefined>): 'development' | 'test' | 'production' {
@@ -302,13 +304,18 @@ export function parseEnv(input: Record<string, string | undefined> = process.env
     return createEnvSchema(defaultNodeEnv(input)).safeParse(input);
 }
 
+export function formatEnvErrors(
+    issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>,
+): string {
+    return issues
+        .map((issue) => `${String(issue.path[0] ?? 'environment')}: ${issue.message}`)
+        .join('; ');
+}
+
 const parsed = parseEnv(process.env);
 
 if (!parsed.success) {
-    const invalidVariables = [...new Set(
-        parsed.error.issues.map((issue) => String(issue.path[0] ?? 'environment')),
-    )];
-    throw new Error(`Invalid environment configuration: ${invalidVariables.join(', ')}`);
+    throw new Error(`Invalid environment configuration: ${formatEnvErrors(parsed.error.issues)}`);
 }
 
 export const env = parsed.data;

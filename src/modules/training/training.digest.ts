@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { withDatabaseError } from '../../database/with-database-error';
+import { createUnsubscribeToken } from '../users/unsubscribe.token';
 import { weekStartUtc } from './training.service';
 
 interface DigestCandidateRow {
@@ -9,6 +10,17 @@ interface DigestCandidateRow {
   summary: string | null;
   total_items: number;
   pending_items: number;
+}
+
+export interface WeeklyDigestLinks {
+  trainingUrl: string;
+  reportUrl: string;
+  unsubscribeUrl: string;
+}
+
+export interface WeeklyDigestConfig {
+  hmacSecret: string;
+  frontendUrl: string;
 }
 
 export interface WeeklyDigestMessage {
@@ -25,29 +37,44 @@ export function buildWeeklyDigestMessage(
     totalItems: number;
     pendingItems: number;
     currentWeekStart: string;
+    frontendUrl?: string;
   },
+  links?: WeeklyDigestLinks,
 ): WeeklyDigestMessage {
+  const baseUrl = (input.frontendUrl ?? process.env.FRONTEND_URL ?? 'http://localhost:3001')
+    .replace(/\/+$/, '');
+  const resolvedLinks = links ?? {
+    trainingUrl: `${baseUrl}/training`,
+    reportUrl: `${baseUrl}/dashboard`,
+    unsubscribeUrl: `${baseUrl}/settings`,
+  };
+  const reanalysisUrl = `${resolvedLinks.reportUrl.replace(/#.*$/, '')}#new-analysis-heading`;
   const progress = input.weekStart
     ? `Week of ${input.weekStart}: ${input.summary ?? 'Weekly training plan.'} `
       + `${Math.max(0, input.totalItems - input.pendingItems)}/${input.totalItems} items done, `
       + `${input.pendingItems} pending.`
     : 'You have no active training plan for this week.';
   const prompt = input.weekStart === null || input.weekStart < input.currentWeekStart
-    ? ' Your plan week has ended; run a new analysis to roll over to a fresh plan and start the next week.'
-    : ' Keep going and mark items done as you solve them.';
+    ? ` Your plan week has ended; run a new analysis, then compare the new report with last week: ${reanalysisUrl}`
+    : ` Keep going and mark items done as you solve them. When the week ends, re-analyze and compare with last week: ${reanalysisUrl}`;
   return {
     to: email,
     subject: 'Your UpSolve weekly training digest',
-    text: `${progress}${prompt}`,
+    text: `${progress}${prompt}\n\n`
+      + `Training plan: ${resolvedLinks.trainingUrl}\n`
+      + `Your report: ${resolvedLinks.reportUrl}\n`
+      + `Unsubscribe from weekly digests: ${resolvedLinks.unsubscribeUrl}`,
   };
 }
 
 export async function enqueueWeeklyTrainingDigests(
   pool: Pool,
+  config: WeeklyDigestConfig,
   now: () => Date = () => new Date(),
 ): Promise<number> {
   const current = now();
   const currentWeekStart = weekStartUtc(current);
+  const frontendUrl = config.frontendUrl.replace(/\/+$/, '');
   return withDatabaseError('training_weekly_digest', async () => {
     const candidates = await pool.query<DigestCandidateRow>(
       `SELECT u.id AS user_id, u.email,
@@ -67,12 +94,18 @@ export async function enqueueWeeklyTrainingDigests(
     );
     let enqueued = 0;
     for (const row of candidates.rows) {
+      const token = createUnsubscribeToken(config.hmacSecret, row.user_id, current);
       const message = buildWeeklyDigestMessage(row.email, {
         weekStart: row.week_start,
         summary: row.summary,
         totalItems: Number(row.total_items),
         pendingItems: Number(row.pending_items),
         currentWeekStart,
+        frontendUrl,
+      }, {
+        trainingUrl: `${frontendUrl}/training`,
+        reportUrl: `${frontendUrl}/dashboard`,
+        unsubscribeUrl: `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`,
       });
       const inserted = await pool.query(
         `WITH marker AS (

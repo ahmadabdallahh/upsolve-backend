@@ -35,3 +35,7 @@ export const updatePreferencesSchema = z.strictObject({
   defaultAnalysisStatus: z.enum(PREFERENCE_ANALYSIS_STATUSES).optional(),
   notifications: notificationsSchema.optional(),
 });
+
+export const unsubscribeQuerySchema = z.object({
+  token: z.string().trim().min(1).max(1024),
+});

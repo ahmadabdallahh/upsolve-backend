@@ -111,6 +111,13 @@ export function createAnalysisRouter(
   }
   if (shareService) {
     const share = new AnalysisShareController(shareService);
+    router.get(
+      '/:analysisId/share',
+      authenticate,
+      ...endpointRateLimiters['analysis-read'],
+      validateParams(analysisIdParamsSchema),
+      share.get,
+    );
     router.post(
       '/:analysisId/share',
       authenticate,

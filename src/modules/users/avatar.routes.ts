@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { endpointRateLimiters } from '../../middlewares/endpoint-rate-limit.middleware';
-import { validateParams } from '../../middlewares/validate.middleware';
+import { validateParams, validateQuery } from '../../middlewares/validate.middleware';
 import { AvatarController } from './avatar.controller';
 import type { AvatarService } from './avatar.service';
-import { avatarParamsSchema } from './users.validation';
+import { avatarParamsSchema, avatarQuerySchema } from './users.validation';
 
 export function createAvatarRouter(service: AvatarService): Router {
   const router = Router();
@@ -12,6 +12,7 @@ export function createAvatarRouter(service: AvatarService): Router {
     '/:userId',
     ...endpointRateLimiters['profile-read'],
     validateParams(avatarParamsSchema),
+    validateQuery(avatarQuerySchema),
     controller.get,
   );
   return router;

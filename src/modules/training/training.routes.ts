@@ -31,6 +31,14 @@ export function createTrainingRouter(service: TrainingService): Router {
     controller.regenerate,
   );
   router.post(
+    '/plan/next-week',
+    authenticate,
+    ...endpointRateLimiters['training-plan-write'],
+    validateQuery(trainingEmptyQuerySchema),
+    validateBody(trainingEmptyBodySchema),
+    controller.nextWeek,
+  );
+  router.post(
     '/plan/sync',
     authenticate,
     ...endpointRateLimiters['training-sync-write'],

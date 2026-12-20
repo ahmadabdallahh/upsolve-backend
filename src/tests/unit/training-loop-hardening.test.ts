@@ -13,6 +13,7 @@ import {
   buildWeeklyDigestMessage,
   enqueueWeeklyTrainingDigests,
 } from '../../modules/training/training.digest';
+import { PostgresGoogleOAuthRepository } from '../../modules/auth/google-oauth.repository';
 import { ExportService } from '../../modules/users/export.service';
 import { defaultPreferences } from '../../modules/users/preferences.types';
 import type { UserExportRepository } from '../../modules/users/export.repository';
@@ -38,16 +39,24 @@ function account(overrides: Partial<UserAccount> = {}): UserAccount {
 
 describe('training digest outbox', () => {
   it('formats active and rolled-over weekly digest plain text with re-analysis prompt', () => {
+    const links = {
+      trainingUrl: 'https://app.example.com/training',
+      reportUrl: 'https://app.example.com/dashboard',
+      unsubscribeUrl: 'https://app.example.com/unsubscribe?token=abc',
+    };
     const active = buildWeeklyDigestMessage('a@example.com', {
       weekStart: '2026-01-05',
       summary: 'Focus on dp.',
       totalItems: 5,
       pendingItems: 2,
       currentWeekStart: '2026-01-05',
-    });
+    }, links);
     expect(active.subject).toContain('weekly training digest');
     expect(active.text).toContain('3/5 items done, 2 pending.');
     expect(active.text).not.toContain('run a new analysis');
+    expect(active.text).toContain(`Training plan: ${links.trainingUrl}`);
+    expect(active.text).toContain(`Your report: ${links.reportUrl}`);
+    expect(active.text).toContain(`Unsubscribe from weekly digests: ${links.unsubscribeUrl}`);
 
     const stale = buildWeeklyDigestMessage('a@example.com', {
       weekStart: '2025-12-29',
@@ -55,7 +64,7 @@ describe('training digest outbox', () => {
       totalItems: 5,
       pendingItems: 0,
       currentWeekStart: '2026-01-05',
-    });
+    }, links);
     expect(stale.text).toContain('run a new analysis');
   });
 
@@ -80,8 +89,11 @@ describe('training digest outbox', () => {
       }),
     } as unknown as Pool;
 
-    await expect(enqueueWeeklyTrainingDigests(pool, () => new Date('2026-01-07T12:00:00Z')))
-      .resolves.toBe(1);
+    await expect(enqueueWeeklyTrainingDigests(
+      pool,
+      { hmacSecret: 'test-hmac-secret-with-32-characters-minimum', frontendUrl: 'https://app.example.com' },
+      () => new Date('2026-01-07T12:00:00Z'),
+    )).resolves.toBe(1);
     const candidateQuery = queries[0]?.text ?? '';
     expect(candidateQuery).toContain("notifications->>'weeklySummary'");
     expect(candidateQuery).toContain('COALESCE');
@@ -94,6 +106,10 @@ describe('training digest outbox', () => {
       'Your UpSolve weekly training digest',
       expect.stringContaining('run a new analysis'),
     ]);
+    const body = insert?.values?.[4] as string;
+    expect(body).toContain('https://app.example.com/training');
+    expect(body).toContain('https://app.example.com/dashboard');
+    expect(body).toMatch(/Unsubscribe from weekly digests: https:\/\/app\.example\.com\/unsubscribe\?token=/);
   });
 });
 
@@ -228,7 +244,7 @@ describe('auth pre-hijacking hardening', () => {
       .resolves.toEqual({ type: 'account_link_required' });
   });
 
-  it('clears the pre-set local password when email verification succeeds', async () => {
+  it('keeps the chosen local password when normal signup verification succeeds', async () => {
     const queries: Array<{ text: string; values?: unknown[] }> = [];
     const client = {
       query: jest.fn(async (text: string, values?: unknown[]) => {
@@ -260,7 +276,85 @@ describe('auth pre-hijacking hardening', () => {
       codeHash: 'hash',
     })).resolves.toBe(true);
     const update = queries.find((query) => query.text.includes('is_verified = true'));
+    expect(update?.values?.[1]).toBe(false);
+    expect(update?.text).toContain('CASE WHEN $2::boolean THEN NULL ELSE password_hash END');
+  });
+
+  it('clears the pre-set password only when the verification is flagged as a claim', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT id FROM users')) return { rows: [{ id: userId }] };
+        if (text.includes('FROM email_verifications')) {
+          return {
+            rows: [{
+              id: 'verification-id',
+              user_id: userId,
+              code_hash: 'hash',
+              expires_at: new Date(Date.now() + 60_000),
+              attempts: 0,
+              clear_password_on_confirm: true,
+            }],
+          };
+        }
+        return { rows: [] };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    const repository = new VerificationRepository(pool);
+
+    await expect(repository.confirmEmail({
+      email: 'coder@example.com',
+      userId,
+      codeHash: 'hash',
+    })).resolves.toBe(true);
+    const update = queries.find((query) => query.text.includes('is_verified = true'));
+    expect(update?.values?.[1]).toBe(true);
+    expect(update?.text).toContain("'email_verification_claim'");
+  });
+
+  it('clears pre-set passwords and records the reason when Google claims an unverified account', async () => {
+    const queries: Array<{ text: string; values?: unknown[] }> = [];
+    const client = {
+      query: jest.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values });
+        if (text.startsWith('SELECT ') && text.includes('FROM users')) {
+          return {
+            rows: [{
+              id: userId,
+              username: 'coder_17',
+              email: 'coder@example.com',
+              role: 'user',
+              is_verified: false,
+              created_at: '2026-01-03T10:15:00.000Z',
+            }],
+          };
+        }
+        if (text.startsWith('UPDATE users')) {
+          return {
+            rows: [{
+              id: userId,
+              username: 'coder_17',
+              email: 'coder@example.com',
+              role: 'user',
+              is_verified: true,
+              created_at: '2026-01-03T10:15:00.000Z',
+            }],
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    const claimed = await new PostgresGoogleOAuthRepository(pool)
+      .claimUnverifiedAccount(userId, 'google-subject', 'coder@example.com');
+    expect(claimed).toMatchObject({ id: userId, isVerified: true, hasLocalPassword: false });
+    const update = queries.find((query) => query.text.startsWith('UPDATE users'));
     expect(update?.text).toContain('password_hash = NULL');
+    expect(update?.text).toContain("'google_claim'");
   });
 });
 

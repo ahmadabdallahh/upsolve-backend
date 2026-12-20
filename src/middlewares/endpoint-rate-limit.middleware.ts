@@ -12,6 +12,7 @@ type RateLimitCategory =
   | 'csrf'
   | 'profile-read'
   | 'profile-write'
+  | 'account-export'
   | 'analysis-create'
   | 'analysis-read'
   | 'analysis-write'
@@ -68,6 +69,7 @@ const policies: Record<RateLimitCategory, RateLimitPolicy> = {
   csrf: { windowMs: 60_000, ipLimit: 60, failClosed: true },
   'profile-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'profile-write': { windowMs: 60_000, ipLimit: 20, identityLimit: 20, identityKey: userKey },
+  'account-export': { windowMs: 60 * 60_000, ipLimit: 20, identityLimit: 10, identityKey: userKey },
   'analysis-create': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 3, identityKey: userKey },
   'analysis-read': { windowMs: 60_000, ipLimit: 60, identityLimit: 60, identityKey: userKey },
   'analysis-write': { windowMs: 60 * 60_000, ipLimit: 10, identityLimit: 10, identityKey: userKey },
@@ -89,6 +91,7 @@ export function createEndpointRateLimiters(
     csrf: createCategoryLimiters('csrf', overrides),
     'profile-read': createCategoryLimiters('profile-read', overrides),
     'profile-write': createCategoryLimiters('profile-write', overrides),
+    'account-export': createCategoryLimiters('account-export', overrides),
     'analysis-create': createCategoryLimiters('analysis-create', overrides),
     'analysis-read': createCategoryLimiters('analysis-read', overrides),
     'analysis-write': createCategoryLimiters('analysis-write', overrides),

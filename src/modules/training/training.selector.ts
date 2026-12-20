@@ -27,11 +27,17 @@ export interface SelectedTrainingProblem {
   origin: TrainingItemOrigin;
 }
 
+export interface MissedOpportunityPriorityInput {
+  problemIdentity: string;
+  priority: 'high' | 'medium';
+}
+
 export interface SelectTrainingProblemsInput {
   report: import('../analysis/engine/analysis.types').DeterministicAnalysis;
   submissions: import('../codeforces/normalizer').NormalizedSubmission[];
   catalog: import('../codeforces/normalizer').NormalizedProblem[];
   solvedProblemIdentities?: Iterable<string>;
+  missedOpportunities?: Iterable<MissedOpportunityPriorityInput>;
 }
 
 interface ScoredCandidate {
@@ -48,48 +54,76 @@ export function selectTrainingProblems(
   const weakTagSet = new Set(weakTags);
   const target = selectTargetRating(report, submissions);
   const basis = ratingBasis(report);
-  const scored = catalog
-    .filter((problem) => problem.rating !== null && !solved.has(problem.identity))
+  const unsolvedCatalog = catalog
+    .filter((problem) => !solved.has(problem.identity))
     .map((problem) => ({ problem, overlap: overlapCount(problem.tags, weakTagSet) }));
-  const scoredByIdentity = new Map(scored.map((candidate) => [candidate.problem.identity, candidate]));
+  const scoredByIdentity = new Map(unsolvedCatalog.map((candidate) => [candidate.problem.identity, candidate]));
+  // Weak-tag fillers stay inside the rating band, but missed/attempted problems may be unrated.
+  const scored = unsolvedCatalog.filter((candidate) => candidate.problem.rating !== null);
 
   const baseLow = max(MIN_RATING, target - 200);
   const baseHigh = target + 300;
   const wideLow = max(MIN_RATING, target - 400);
   const wideHigh = target + 500;
 
+  const explicitPriorities = new Map<string, 'high' | 'medium'>();
+  for (const missed of input.missedOpportunities ?? []) {
+    explicitPriorities.set(missed.problemIdentity, missed.priority);
+  }
+  const ratingBeforeByContest = new Map(
+    report.ratingProgression.map((contest) => [contest.contestId, contest.ratingBefore]),
+  );
   const attempted = collectAttemptedUnsolved(submissions, solved);
   const priorityCandidates = [...attempted.entries()]
     .map(([identity, meta]) => {
       const candidate = scoredByIdentity.get(identity);
       if (!candidate) return null;
+      const explicit = explicitPriorities.get(identity);
+      const rating = meta.rating ?? candidate.problem.rating;
+      const ratingBefore = meta.contestId === null
+        ? undefined
+        : ratingBeforeByContest.get(meta.contestId);
+      const priority: 'high' | 'medium' = explicit ?? (
+        meta.contestant
+        && rating !== null
+        && ratingBefore !== undefined
+        && rating <= ratingBefore
+          ? 'high'
+          : 'medium'
+      );
+      const missedContest = meta.contestant || explicit !== undefined;
       return {
         candidate,
-        origin: (meta.contestant ? 'missed_contest' : 'attempted_unsolved') as TrainingItemOrigin,
+        origin: (missedContest ? 'missed_contest' : 'attempted_unsolved') as TrainingItemOrigin,
         contestant: meta.contestant,
+        priority,
       };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
     .sort((left, right) =>
-      Number(right.contestant) - Number(left.contestant)
+      priorityRank(left.priority) - priorityRank(right.priority)
+      || Number(right.contestant) - Number(left.contestant)
       || compareCandidates(left.candidate, right.candidate, target));
   const priority = priorityCandidates.slice(0, TRAINING_PLAN_MAX_ITEMS);
-  const priorityIdentities = new Set(attempted.keys());
+  const priorityIdentities = new Set(
+    priority.map(({ candidate }) => candidate.problem.identity),
+  );
 
   const stats = buildTagStats(report);
   const mapProblem = (
     problem: NormalizedProblem,
     origin: TrainingItemOrigin,
+    priority: 'high' | 'medium' = 'medium',
   ): SelectedTrainingProblem => {
     const rating = problem.rating ?? target;
-    const baseReason = rating >= baseLow && rating <= baseHigh
+    const baseReason = problem.rating !== null && rating >= baseLow && rating <= baseHigh
       ? buildReason(problem, weakTags, stats, basis, target)
-      : `Unsolved problem rated ${rating} added to fill your weekly plan (target ${target}).`;
+      : `Unsolved problem rated ${problem.rating ?? 'unrated'} added to fill your weekly plan (target ${target}).`;
     const reason = origin === 'missed_contest'
-      ? `Missed contest problem: ${baseReason}`
+      ? `${priority === 'high' ? 'Missed contest problem (high priority)' : 'Missed contest problem'}: ${baseReason}`
       : origin === 'attempted_unsolved'
         ? `Attempted but unsolved: ${baseReason}`
-        : baseReason;
+        : `Weak-tag practice: ${baseReason}`;
     return {
       contestId: problem.contestId,
       problemIndex: problem.index,
@@ -102,8 +136,8 @@ export function selectTrainingProblems(
     };
   };
 
-  const selectedPriority = priority.map(({ candidate, origin }) =>
-    mapProblem(candidate.problem, origin));
+  const selectedPriority = priority.map(({ candidate, origin, priority: itemPriority }) =>
+    mapProblem(candidate.problem, origin, itemPriority));
   const fillers = priorityIdentities.size === 0
     ? scored
     : scored.filter((candidate) => !priorityIdentities.has(candidate.problem.identity));
@@ -158,6 +192,8 @@ function collectSolvedIdentities(
 
 interface AttemptedUnsolvedMeta {
   contestant: boolean;
+  rating: number | null;
+  contestId: number | null;
 }
 
 function collectAttemptedUnsolved(
@@ -171,10 +207,23 @@ function collectAttemptedUnsolved(
     if (submission.verdict === 'accepted') continue;
     const existing = attempted.get(identity);
     const contestant = submission.participantType === 'CONTESTANT';
-    if (existing) existing.contestant = existing.contestant || contestant;
-    else attempted.set(identity, { contestant });
+    if (existing) {
+      existing.contestant = existing.contestant || contestant;
+      existing.rating ??= submission.rating;
+      existing.contestId ??= submission.contestId;
+    } else {
+      attempted.set(identity, {
+        contestant,
+        rating: submission.rating,
+        contestId: submission.contestId,
+      });
+    }
   }
   return attempted;
+}
+
+function priorityRank(priority: 'high' | 'medium'): number {
+  return priority === 'high' ? 0 : 1;
 }
 
 function overlapCount(tags: string[], weakTagSet: Set<string>): number {

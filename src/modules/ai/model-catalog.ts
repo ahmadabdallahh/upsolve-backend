@@ -1,7 +1,7 @@
 export const AI_PROVIDER_IDS = ['gemini', 'xai', 'deepseek', 'opencode', 'custom'] as const;
 export type AiProviderId = (typeof AI_PROVIDER_IDS)[number];
 
-export const AI_REPORT_PROVIDERS = ['google-genai', 'xai', 'deepseek', 'opencode', 'custom'] as const;
+export const AI_REPORT_PROVIDERS = ['google-genai', 'xai', 'deepseek', 'opencode', 'custom', 'deterministic'] as const;
 export type AiReportProvider = (typeof AI_REPORT_PROVIDERS)[number];
 
 export const AI_MODEL_TIERS = ['free', 'paid'] as const;

@@ -79,7 +79,7 @@ export class PostgresAccountRepository implements AccountRepository {
   updatePassword(userId: string, passwordHash: string, currentSessionId?: string): Promise<boolean> {
     return withDatabaseError('account_password_update', () => inTransaction(this.pool, async (client) => {
       const result = await client.query(
-        'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
+        'UPDATE users SET password_hash = $2, password_cleared_reason = NULL, updated_at = now() WHERE id = $1',
         [userId, passwordHash],
       );
       if (result.rowCount !== 1) return false;

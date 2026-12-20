@@ -28,6 +28,7 @@ interface AppDependencies {
   healthCheck?: () => Promise<BackendHealth>;
   authRouter?: Router;
   usersRouter?: Router;
+  preferencesRouter?: Router;
   avatarRouter?: Router;
   aiSettingsRouter?: Router;
   aiUsageRouter?: Router;
@@ -123,6 +124,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use('/api/v1', createCsrfProtection(allowedOrigins));
   if (dependencies.authRouter) app.use('/api/v1/auth', dependencies.authRouter);
   if (dependencies.usersRouter) app.use('/api/v1/users', dependencies.usersRouter);
+  if (dependencies.preferencesRouter) app.use('/api/v1/preferences', dependencies.preferencesRouter);
   if (dependencies.avatarRouter) app.use('/api/v1/avatars', dependencies.avatarRouter);
   if (dependencies.aiSettingsRouter) app.use('/api/v1/ai', dependencies.aiSettingsRouter);
   if (dependencies.aiUsageRouter) app.use('/api/v1/ai', dependencies.aiUsageRouter);

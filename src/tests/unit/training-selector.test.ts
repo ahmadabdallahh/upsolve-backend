@@ -117,6 +117,8 @@ function select(
     submissions?: NormalizedSubmission[];
     solvedProblemIdentities?: Iterable<string>;
     profile?: NormalizedProfile;
+    ratingProgression?: DeterministicAnalysis['ratingProgression'];
+    missedOpportunities?: import('../../modules/training/training.selector').MissedOpportunityPriorityInput[];
   } = {},
 ): SelectedTrainingProblem[] {
   return selectTrainingProblems({
@@ -125,9 +127,11 @@ function select(
       weaknesses: options.weaknesses ?? [],
       topicStatistics: options.topicStatistics ?? [],
       difficultyStatistics: options.difficultyStatistics ?? [],
+      ratingProgression: options.ratingProgression ?? [],
     }),
     submissions: options.submissions ?? [],
     solvedProblemIdentities: options.solvedProblemIdentities,
+    missedOpportunities: options.missedOpportunities,
     catalog,
   });
 }
@@ -169,7 +173,7 @@ describe('selectTrainingProblems', () => {
       title: 'Problem 1:B',
       rating: 1500,
       tags: ['dp'],
-      reason: 'Weak tag "dp" (33% solve rate over 6 problems); rating 1500 fits your current rating (1500).',
+      reason: 'Weak-tag practice: Weak tag "dp" (33% solve rate over 6 problems); rating 1500 fits your current rating (1500).',
       origin: 'weak_tag',
     });
   });
@@ -197,7 +201,7 @@ describe('selectTrainingProblems', () => {
     ], { profile: maxOnly });
 
     expect(result.map((item) => item.problemIdentity)).toEqual(['1:B', '1:A']);
-    expect(result[0]?.reason).toBe('Unsolved problem rated 1800 near your max rating (1800).');
+    expect(result[0]?.reason).toBe('Weak-tag practice: Unsolved problem rated 1800 near your max rating (1800).');
   });
 
   it('uses lowest-solve-rate attempted difficulty bucket midpoint when profile has no rating', () => {
@@ -239,7 +243,7 @@ describe('selectTrainingProblems', () => {
     });
 
     expect(result.map((item) => item.problemIdentity)).toEqual(['1:B', '1:A']);
-    expect(result[0]?.reason).toBe('Unsolved problem rated 1100 near a starting rating (1100).');
+    expect(result[0]?.reason).toBe('Weak-tag practice: Unsolved problem rated 1100 near a starting rating (1100).');
   });
 
   it('defaults to 1200 when profile has no rating and no attempted difficulty bucket', () => {
@@ -248,7 +252,7 @@ describe('selectTrainingProblems', () => {
       profile: unrated,
     });
 
-    expect(result[0]?.reason).toBe('Unsolved problem rated 1200 near a starting rating (1200).');
+    expect(result[0]?.reason).toBe('Weak-tag practice: Unsolved problem rated 1200 near a starting rating (1200).');
   });
 
   it('returns between target and max items when enough candidates exist', () => {
@@ -317,7 +321,8 @@ describe('selectTrainingProblems', () => {
     const reason = first[0]?.reason ?? '';
     expect(reason).toBe(second[0]?.reason);
     expect(reason.length).toBeLessThanOrEqual(300);
-    expect(reason.endsWith('rating 1500 fits your current rating (1500).')).toBe(true);
+    expect(reason.startsWith('Weak-tag practice:')).toBe(true);
+    expect(reason).toContain('rating 1500 fits');
   });
 
   it('uses neutral reason wording for out-of-band fallback problems', () => {
@@ -326,7 +331,7 @@ describe('selectTrainingProblems', () => {
     });
 
     expect(result[0]?.reason).toBe(
-      'Unsolved problem rated 2600 added to fill your weekly plan (target 1500).',
+      'Weak-tag practice: Unsolved problem rated 2600 added to fill your weekly plan (target 1500).',
     );
   });
   it('seeds missed contest and attempted-unsolved problems before weak-tag fillers with origins', () => {
@@ -393,7 +398,7 @@ describe('selectTrainingProblems', () => {
     });
 
     expect(result[0]?.reason).toBe(
-      'Unsolved problem rated 900 near a starting rating (900).',
+      'Weak-tag practice: Unsolved problem rated 900 near a starting rating (900).',
     );
   });
 
@@ -412,7 +417,61 @@ describe('selectTrainingProblems', () => {
       }],
     });
     expect(result[0]?.reason).toBe(
-      'Unsolved problem rated 1500 near a starting rating (1200).',
+      'Weak-tag practice: Unsolved problem rated 1500 near a starting rating (1200).',
     );
   });
+  it('prioritizes high-priority missed-opportunity problems, includes unrated ones, and labels weak-tag fillers', () => {
+    const catalog = [
+      problem({ identity: '10:A', tags: ['math'], rating: null }),
+      problem({ identity: '10:B', tags: ['math'], rating: 1500 }),
+      problem({ identity: '20:A', tags: ['dp'], rating: 1500 }),
+    ];
+    const report = deterministic({
+      profile: { ...profile, rating: 1500 },
+      weaknesses: [weakDp],
+      topicStatistics: [dpTopic],
+      ratingProgression: [{
+        contestId: 10,
+        contestName: 'Round 10',
+        date: '2026-01-01T00:00:00.000Z',
+        ratingBefore: 1500,
+        ratingAfter: 1520,
+        change: 20,
+      }],
+    });
+    const failedSubmission = (identity: string, participantType: string | null, rating: number | null) => ({
+      ...failed(identity, participantType),
+      rating,
+    });
+    const result = selectTrainingProblems({
+      report,
+      catalog,
+      submissions: [
+        failedSubmission('10:A', 'CONTESTANT', 1200),
+        failedSubmission('10:B', 'CONTESTANT', 1800),
+      ],
+    });
+
+    expect(result[0]).toMatchObject({
+      problemIdentity: '10:A',
+      rating: null,
+      origin: 'missed_contest',
+    });
+    expect(result[0]?.reason.startsWith('Missed contest problem (high priority):')).toBe(true);
+    expect(result[1]).toMatchObject({ problemIdentity: '10:B', origin: 'missed_contest' });
+    expect(result[1]?.reason.startsWith('Missed contest problem:')).toBe(true);
+    expect(result[2]).toMatchObject({ problemIdentity: '20:A', origin: 'weak_tag' });
+    expect(result[2]?.reason.startsWith('Weak-tag practice:')).toBe(true);
+  });
+
+  it('uses explicit missed-opportunity priorities when provided', () => {
+    const result = select([problem({ identity: '1:A', tags: ['math'] })], {
+      submissions: [failed('1:A', 'PRACTICE')],
+      missedOpportunities: [{ problemIdentity: '1:A', priority: 'high' }],
+    });
+
+    expect(result[0]).toMatchObject({ origin: 'missed_contest' });
+    expect(result[0]?.reason.startsWith('Missed contest problem (high priority):')).toBe(true);
+  });
+
 });

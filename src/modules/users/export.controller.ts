@@ -1,21 +1,26 @@
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { logger } from '../../utils/logger';
+import { requestAuditContext } from '../../utils/request-context';
 import { getUserId } from '../../utils/request-user';
 import type { ExportService } from './export.service';
 import { exportQuerySchema } from './users.validation';
+
+const RECENT_REAUTH_MS = 15 * 60_000;
 
 export class ExportController {
   constructor(private readonly service: ExportService) {}
 
   readonly download: RequestHandler = async (request, response) => {
-    const { format } = exportQuerySchema.parse(response.locals.validatedQuery);
+    const { format, password, currentPassword } = exportQuerySchema.parse(response.locals.validatedQuery);
     const userId = getUserId(request);
+    await this.service.authorize?.(userId, proof(request, password ?? currentPassword));
     response.setHeader('Cache-Control', 'no-store, private');
     if (format === 'csv') {
       const result = await this.service.csv(userId);
       response.setHeader('Content-Type', 'text/csv; charset=utf-8');
       response.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
       response.status(200).send(result.data);
+      if (this.service.recordExport) await this.service.recordExport(userId, requestAuditContext(request));
       return;
     }
     const filename = this.service.jsonFilename();
@@ -35,6 +40,7 @@ export class ExportController {
       });
       if (!headersStarted && !response.destroyed && !response.writableEnded) startHeaders();
       if (!response.writableEnded && !response.destroyed) response.end();
+      if (this.service.recordExport) await this.service.recordExport(userId, requestAuditContext(request));
     } catch (error) {
       if (!headersStarted) throw error;
       logger.error('user_export_stream_failed', {
@@ -43,6 +49,15 @@ export class ExportController {
       });
       if (!response.destroyed) response.destroy(error instanceof Error ? error : undefined);
     }
+  };
+}
+
+function proof(request: Request, password: string | undefined) {
+  const authenticatedAt = (request as Request & { session?: { authenticatedAt?: unknown } })
+    .session?.authenticatedAt;
+  return {
+    password,
+    recentReauth: typeof authenticatedAt === 'number' && Date.now() - authenticatedAt <= RECENT_REAUTH_MS,
   };
 }
 

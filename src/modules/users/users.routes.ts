@@ -173,7 +173,7 @@ export function createUsersRouter(
     router.get(
       '/me/export',
       authenticate,
-      ...endpointRateLimiters['profile-read'],
+      ...endpointRateLimiters['account-export'],
       validateQuery(exportQuerySchema),
       exporter.download,
     );

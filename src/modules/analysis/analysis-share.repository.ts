@@ -29,6 +29,29 @@ export class PostgresAnalysisShareRepository implements AnalysisShareRepository 
     });
   }
 
+  findByAnalysisId(analysisId: string): Promise<AnalysisShareRecord | null> {
+    return withDatabaseError('analysis_share_find_by_analysis', async () => {
+      const result = await this.pool.query<{
+        analysis_id: string;
+        token: string;
+        created_at: Date | string;
+      }>(
+        `SELECT analysis_id, token, created_at
+         FROM analysis_shares WHERE analysis_id = $1`,
+        [analysisId],
+      );
+      const row = result.rows[0];
+      if (!row) return null;
+      return {
+        analysisId: row.analysis_id,
+        token: row.token,
+        createdAt: row.created_at instanceof Date
+          ? row.created_at.toISOString()
+          : new Date(row.created_at).toISOString(),
+      };
+    });
+  }
+
   revoke(analysisId: string): Promise<void> {
     return withDatabaseError('analysis_share_revoke', async () => {
       await this.pool.query('DELETE FROM analysis_shares WHERE analysis_id = $1', [analysisId]);

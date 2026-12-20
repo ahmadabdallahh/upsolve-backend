@@ -18,6 +18,7 @@ interface VerificationRow {
   code_hash: string;
   expires_at: Date | string;
   attempts: number;
+  clear_password_on_confirm?: boolean;
 }
 
 async function withDeadlockRetry<T>(work: () => Promise<T>): Promise<T> {
@@ -49,9 +50,16 @@ export class VerificationRepository {
         if (await hasRecentVerification(client, input.userId, input.purpose, false)) return false;
         await consumePendingVerifications(client, input.userId, input.purpose);
         await client.query(
-          `INSERT INTO email_verifications (user_id, code_hash, purpose, expires_at)
-           VALUES ($1, $2, $3, $4)`,
-          [input.userId, input.codeHash, input.purpose, input.expiresAt],
+          `INSERT INTO email_verifications
+             (user_id, code_hash, purpose, expires_at, clear_password_on_confirm)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [
+            input.userId,
+            input.codeHash,
+            input.purpose,
+            input.expiresAt,
+            input.clearPasswordOnConfirm === true,
+          ],
         );
         return true;
       })));
@@ -63,9 +71,16 @@ export class VerificationRepository {
         const record = await this.verify(client, input.email, input.userId, 'email_verification', input.codeHash);
         if (!record) return false;
         await consumeVerification(client, record.id);
+        const clearsPassword = record.clear_password_on_confirm === true;
         await client.query(
-          'UPDATE users SET is_verified = true, password_hash = NULL, updated_at = now() WHERE id = $1',
-          [record.user_id],
+          `UPDATE users
+           SET is_verified = true,
+               password_hash = CASE WHEN $2::boolean THEN NULL ELSE password_hash END,
+               password_cleared_reason = CASE WHEN $2::boolean THEN 'email_verification_claim'
+                 ELSE password_cleared_reason END,
+               updated_at = now()
+           WHERE id = $1`,
+          [record.user_id, clearsPassword],
         );
         return true;
       })));
@@ -100,10 +115,12 @@ export class VerificationRepository {
       withDeadlockRetry(() => inTransaction(this.pool, async (client) => {
         const record = await this.verify(client, input.email, input.userId, 'password_reset', input.codeHash);
         if (!record) return false;
-        await client.query('UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2', [
-          input.passwordHash,
-          record.user_id,
-        ]);
+        await client.query(
+          `UPDATE users
+           SET password_hash = $1, password_cleared_reason = NULL, updated_at = now()
+           WHERE id = $2`,
+          [input.passwordHash, record.user_id],
+        );
         await consumeVerification(client, record.id);
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [record.user_id]);
         return true;
@@ -143,7 +160,8 @@ export class VerificationRepository {
     purpose: VerificationPurpose,
   ): Promise<VerificationRow | null> {
     return client.query<VerificationRow>(
-      `SELECT ev.id, ev.user_id, ev.code_hash, ev.expires_at, ev.attempts
+      `SELECT ev.id, ev.user_id, ev.code_hash, ev.expires_at, ev.attempts,
+              ev.clear_password_on_confirm
        FROM email_verifications ev
        JOIN users u ON u.id = ev.user_id
        WHERE lower(u.email) = lower($1) AND u.id = $2 AND ev.purpose = $3 AND ev.consumed_at IS NULL

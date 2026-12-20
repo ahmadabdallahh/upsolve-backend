@@ -17,7 +17,7 @@ The following credentials must be replaced in Google Cloud / Gemini, Google OAut
 
 1. Create the new credential in the provider console; keep the old one active.
 2. Update the variable in the deployment secret manager (Vercel) for Production and Preview. Do not commit it or print it.
-3. Deploy. Migrations are no longer run by the Vercel build (`buildCommand` is `npm run build`); run `DATABASE_URL='...?sslmode=require' npm run db:migrate` explicitly before deploying production, keeping the Vercel production handler's lazy once-per-runtime migration as fallback (preview deployments skip migrations/background maintenance).
+3. Deploy. Migrations are no longer run by the Vercel build (`buildCommand` is `npm run build`); run `DATABASE_URL='...?sslmode=require' npm run db:migrate` explicitly before deploying production (or dispatch the production-gated `.github/workflows/migrate.yml` workflow), keeping the Vercel production handler's lazy once-per-runtime migration as fallback (preview deployments skip migrations/background maintenance).
 4. Smoke-test the affected path: sign in, link Google, send a verification email, run a small Gemini analysis.
 5. Revoke/delete the old credential in the provider console.
 

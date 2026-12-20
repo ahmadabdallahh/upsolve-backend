@@ -93,9 +93,28 @@ export function userScopedBudget(
   globalBudget: GeminiBudget,
   quota: UserAiQuota,
 ): GeminiBudget {
+  async function refundGlobal(): Promise<void> {
+    try {
+      await globalBudget.refund?.();
+    } catch {
+      // Best effort: a failed refund must not mask the user-facing quota error.
+    }
+  }
+
   return {
     async consume(): Promise<boolean> {
-      if (!await quota.consume(userId)) {
+      // Reserve the shared global budget first so global exhaustion never burns user quota.
+      const reserved = await globalBudget.consume();
+      if (!reserved) return false;
+      let userAllowed: boolean;
+      try {
+        userAllowed = await quota.consume(userId);
+      } catch (error) {
+        await refundGlobal();
+        throw error;
+      }
+      if (!userAllowed) {
+        await refundGlobal();
         const usage = await quota.getUsage(userId);
         throw new AIProviderError('AI_USER_BUDGET_EXCEEDED', 429, false, {
           limit: usage.limit,
@@ -105,7 +124,7 @@ export function userScopedBudget(
           byokEndpoint: usage.byokEndpoint,
         });
       }
-      return globalBudget.consume();
+      return true;
     },
   };
 }

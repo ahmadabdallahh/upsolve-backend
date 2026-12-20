@@ -120,6 +120,12 @@ export class TrainingService implements TrainingPlanGenerator {
     }
   }
 
+  nextWeek(userId: string, signal?: AbortSignal): Promise<TrainingPlanResult> {
+    // One-click rollover after a completed/expired week: archive the old plan and
+    // rebuild the current week from the latest completed analysis.
+    return this.regenerate(userId, signal);
+  }
+
   async updateItem(
     userId: string,
     itemId: string,

@@ -47,6 +47,7 @@ export interface IssueVerificationInput {
   purpose: VerificationPurpose;
   codeHash: string;
   expiresAt: Date;
+  clearPasswordOnConfirm?: boolean;
 }
 
 export interface VerifyCodeInput {

@@ -126,6 +126,7 @@ describe('AnalysisShareService', () => {
         token: 'token',
         createdAt: '2026-01-03T10:16:00.000Z',
       }),
+      findByAnalysisId: jest.fn().mockResolvedValue(null),
       revoke: jest.fn().mockResolvedValue(undefined),
       findByToken: jest.fn().mockResolvedValue({ ...completed, fullContent: null }),
     };
@@ -137,15 +138,37 @@ describe('AnalysisShareService', () => {
     await expect(service.create(userId, record.id)).resolves.toMatchObject({
       token: 'token',
       path: '/api/v1/shared/token',
+      createdAt: '2026-01-03T10:16:00.000Z',
+    });
+    await expect(service.get(userId, record.id)).resolves.toBeNull();
+    shares.findByAnalysisId.mockResolvedValueOnce({
+      analysisId: record.id,
+      token: 'token',
+      createdAt: '2026-01-03T10:16:00.000Z',
+    });
+    await expect(service.get(userId, record.id)).resolves.toEqual({
+      analysisId: record.id,
+      token: 'token',
+      path: '/api/v1/shared/token',
+      createdAt: '2026-01-03T10:16:00.000Z',
     });
     await service.revoke(userId, record.id);
     expect(shares.revoke).toHaveBeenCalledWith(record.id);
+
+    const missing = new AnalysisShareService(
+      { findOwned: jest.fn().mockResolvedValue(null) },
+      shares,
+    );
+    await expect(missing.get(userId, record.id))
+      .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
 
     const failing = new AnalysisShareService(
       { findOwned: jest.fn().mockResolvedValue(record) },
       shares,
     );
     await expect(failing.create(userId, record.id))
+      .rejects.toMatchObject({ status: 409, code: 'ANALYSIS_NOT_COMPLETED' });
+    await expect(failing.get(userId, record.id))
       .rejects.toMatchObject({ status: 409, code: 'ANALYSIS_NOT_COMPLETED' });
   });
 });

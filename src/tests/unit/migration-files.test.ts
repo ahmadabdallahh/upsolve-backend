@@ -47,6 +47,8 @@ describe('migration file discovery', () => {
     expect(migrations.some(({ name }) => name === '020_byok_audit_and_security.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '021_perf_indexes.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '022_training_loop_security.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '023_account_export_and_auth_hardening.sql')).toBe(true);
+    expect(migrations.some(({ name }) => name === '024_avatar_processed_marker.sql')).toBe(true);
     expect(migrations.some(({ name }) => name === '021_perf_indexes.sql')).toBe(true);
   });
 

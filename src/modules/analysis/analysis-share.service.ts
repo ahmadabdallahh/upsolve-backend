@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictError, NotFoundError } from '../../utils/application-error';
-import type { AnalysisRecord, AnalysisRepository, AnalysisShareRepository } from './analysis.types';
+import type { AnalysisRepository, AnalysisShareRepository } from './analysis.types';
 import { parseStoredReport, toAnalysisView, type AnalysisView } from './analysis-report-access';
 
 export class AnalysisShareService {
@@ -13,6 +13,7 @@ export class AnalysisShareService {
     analysisId: string;
     token: string;
     path: string;
+    createdAt: string;
   }> {
     const analysis = await this.analyses.findOwned(analysisId, userId);
     if (!analysis) throw new NotFoundError();
@@ -20,7 +21,33 @@ export class AnalysisShareService {
       throw new ConflictError('ANALYSIS_NOT_COMPLETED', 'The analysis is not complete.');
     }
     const share = await this.shares.createOrGet(analysisId, randomBytes(32).toString('base64url'));
-    return { analysisId, token: share.token, path: `/api/v1/shared/${share.token}` };
+    return {
+      analysisId,
+      token: share.token,
+      path: `/api/v1/shared/${share.token}`,
+      createdAt: share.createdAt,
+    };
+  }
+
+  async get(userId: string, analysisId: string): Promise<{
+    analysisId: string;
+    token: string;
+    path: string;
+    createdAt: string;
+  } | null> {
+    const analysis = await this.analyses.findOwned(analysisId, userId);
+    if (!analysis) throw new NotFoundError();
+    if (analysis.status !== 'completed') {
+      throw new ConflictError('ANALYSIS_NOT_COMPLETED', 'The analysis is not complete.');
+    }
+    const share = await this.shares.findByAnalysisId(analysisId);
+    if (!share) return null;
+    return {
+      analysisId,
+      token: share.token,
+      path: `/api/v1/shared/${share.token}`,
+      createdAt: share.createdAt,
+    };
   }
 
   async revoke(userId: string, analysisId: string): Promise<void> {

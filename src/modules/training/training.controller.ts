@@ -27,6 +27,21 @@ export class TrainingController {
     }
   };
 
+  readonly nextWeek: RequestHandler = async (request, response) => {
+    const userId = getUserId(request);
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!response.writableEnded) controller.abort(new Error('Client disconnected.'));
+    };
+    response.once('close', onClose);
+    try {
+      const result = await this.service.nextWeek(userId, controller.signal);
+      response.status(200).json({ data: result });
+    } finally {
+      response.removeListener('close', onClose);
+    }
+  };
+
   readonly updateItem: RequestHandler = async (request, response) => {
     const userId = getUserId(request);
     const { itemId } = trainingItemParamsSchema.parse(response.locals.validatedParams);

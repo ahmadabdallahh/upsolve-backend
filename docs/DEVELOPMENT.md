@@ -43,6 +43,12 @@ Use module factories or constructors that receive the smallest needed dependency
 
 Place tests under `src/tests/{unit,integration,e2e,contract,fuzz}` or colocated only when the project later standardizes that choice. Put reusable fixtures/helpers in their named directories. Use Jest; test deterministic metric edge cases, transactional state changes, authorization ownership, error contracts, and SSE cancellation/persistence ordering as implementations arrive.
 
+## Quality gates
+
+- CI (`.github/workflows/ci.yml`, also `workflow_dispatch`) runs lint, `format:check`, typecheck, tests, coverage, real-PostgreSQL `test:db`, build, and gating `npm audit` checks.
+- `npm install`/`npm ci` installs the `.githooks/pre-commit` hook via the `prepare` script (lint + `format:check`).
+- Production migrations run separately through the manually dispatched `.github/workflows/migrate.yml` (`environment: production`), never from the Vercel build.
+
 ## Code review checklist
 
 - Does the change preserve module boundaries and inject dependencies?
