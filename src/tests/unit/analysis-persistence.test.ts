@@ -180,7 +180,9 @@ describe('analysis lease recovery and conditional transitions', () => {
     expect(calls[0]?.sql).toBe('BEGIN');
     const select = calls.find(({ sql }) => sql.startsWith('SELECT id FROM analyses'));
     expect(select?.sql).toContain('lease_expires_at IS NULL OR lease_expires_at < NOW()');
+    expect(select?.sql).toContain('LIMIT $1');
     expect(select?.sql).toContain('FOR UPDATE SKIP LOCKED');
+    expect(select?.values).toEqual([20]);
     const update = calls.find(({ sql }) => sql.startsWith('UPDATE analyses') && sql.includes('lease_owner = $1::uuid'));
     expect(update?.sql).toContain("NOW() + ($3::bigint * INTERVAL '1 millisecond')");
     expect(update?.values).toEqual([owner, [analysisId], 60_000]);
@@ -275,6 +277,7 @@ describe('PostgresAnalysisHistoryRepository', () => {
     });
 
     expect(queries[0]?.sql).toContain('lower(codeforces_username) = lower($6::text)');
+    expect(queries[0]?.sql).toContain("date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC");
     expect(queries[0]?.values).toEqual([userId, null, null, 6, 'failed', 'Tourist']);
     expect(page.entries[0]).toMatchObject({
       id: analysisId,

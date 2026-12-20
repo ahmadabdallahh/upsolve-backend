@@ -113,6 +113,12 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.use(express.json({ limit: '100kb', strict: true }));
   app.use(dependencies.sessionMiddleware);
   app.use(createSessionTrackingMiddleware(dependencies.sessionTracker));
+  // API responses can include per-user data and CSRF tokens; routes may override
+  // this header (for example SSE streaming).
+  app.use('/api/v1', (_request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store, private');
+    next();
+  });
   if (dependencies.initialAdminMiddleware) {
     app.use('/api/v1', dependencies.initialAdminMiddleware);
   }

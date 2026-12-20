@@ -9,7 +9,7 @@
 - Unless noted, JSON requests use `Content-Type: application/json`, and clients send `Accept: application/json`.
 - Browser requests use `credentials: "include"` and an `Origin` matching `FRONTEND_URL` or an allowed `CORS_ORIGINS` entry. All `POST`, `PUT`, `PATCH`, and `DELETE` requests require `X-CSRF-Token` obtained from `GET /auth/csrf`.
 - Authenticated requests send the `cfai.sid` session cookie. Identity always comes from the session, never a request body.
-- Authenticated sessions have a 24-hour cookie lifetime from login (non-rolling to avoid store writes on every response) and a seven-day absolute lifetime from local or Google login; account linking does not extend the absolute lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
+- Authenticated sessions and the session cookie share a seven-day non-rolling lifetime from local or Google login (to avoid store writes on every response); account linking does not extend the lifetime. Login rotates the session ID while preserving the session-bound CSRF token.
 - Codes `VALIDATION_ERROR` (422), `AUTH_REQUIRED` (401), `FORBIDDEN`/`CSRF_INVALID` (403), `NOT_FOUND` (404), `CONFLICT`/`LAST_ADMIN_REQUIRED`/`ANALYSIS_NOT_COMPLETED`/`ANALYSIS_IN_PROGRESS`/`ANALYSIS_STATE_CONFLICT` (409), `RATE_LIMITED` (429), and `INTERNAL_ERROR` (500) use the error envelope. Analysis Intelligence codes: `COMPARE_HANDLE_MISMATCH` (422), `COMPARE_INCOMPATIBLE` (422); `ANALYSIS_SELECTION_EMPTY` is emitted as an SSE `error` event (not a pre-stream HTTP status) and persisted as the failed analysis `error_code`. RBAC-specific codes: `FORBIDDEN` (403 wrong/missing role, unverified, or deactivated), `LAST_ADMIN_REQUIRED` (409), `ROLE_NOT_ELIGIBLE` (422), `COACH_LINK_NOT_ELIGIBLE` (422). Training-specific codes: `TRAINING_ANALYSIS_REQUIRED` (422 regenerate with no completed analysis or FK race when the analysis/user was deleted), `CODEFORCES_TIMEOUT` (504 regenerate/sync). `Retry-After` is returned and exposed for 429.
 - Invalid JSON is `400 BAD_REQUEST`; a JSON body over the 100 KB parser limit is `413 PAYLOAD_TOO_LARGE`; unsupported request charset or content encoding is `415 UNSUPPORTED_MEDIA_TYPE`; other exposed body-parser 4xx errors are mapped to standard envelope codes (`400 BAD_REQUEST`, `403 FORBIDDEN`, `413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`, or `BAD_REQUEST` for other 4xx statuses).
 - Global limiter: 120 requests/minute/IP. Route categories: `auth` 10/min/IP; `login` 10/min/IP + normalized account; `two-factor` 10/15 min/IP + normalized account; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `account-export` 10/hour/user + 20/hour/IP; `analysis-create` 3/hour/user and 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP; `training-item-write` 60/hour/user and 120/hour/IP; `training-plan-write` 3/hour/user and 6/hour/IP; `training-sync-write` 10/hour/user and 20/hour/IP (dedicated stricter sync quota). `/auth/login` and `/auth/reactivate` use `login`; both `/auth/login/two-factor*` routes use `two-factor` (separate from email verification); signup/logout use `auth`. Verification issuance (resend, forgot, email change, two-factor) enforces a 60-second per-user/purpose cooldown in addition to rate limits. When `REDIS_URL` is configured, all limiters use the shared Redis store; connect is bounded to 2 seconds and each Redis command has a 500ms timeout with `rejectInFlight`, errors/timeouts/end events trip a 30-second failure circuit breaker that destroys the client and falls back to in-memory counters, and shutdown closes the Redis client. Without `REDIS_URL`, limiters stay process-local.
@@ -281,7 +281,7 @@ Changes the password (current password required) or sets a first password for a 
 
 ### `DELETE /api/v1/users/me`
 
-Hard-deletes the account and cascades user-owned rows (including coach links; admin audit events keep `ON DELETE SET NULL` references); all serialized sessions for the user are revoked. Local accounts require the current password; Google-only accounts require a recent (15 minute) Google login. Authentication required. Rate category: `profile-write`.
+Hard-deletes the account and cascades user-owned rows (including coach links); all serialized sessions for the user are revoked, `auth_events` rows lose `user_id`/IP/user-agent PII, `admin_audit_events` actor/target metadata snapshots drop email and username PII (and IP/user-agent), and `mail_outbox` rows for the user's email are purged. Local accounts require the current password; Google-only accounts require a recent (15 minute) Google login. Authentication required. Rate category: `profile-write`.
 
 **Body schema:** `{password?: string}` (required for local accounts).
 **Success:** `204 No Content` and clears the session cookie.
@@ -407,17 +407,34 @@ Paginated security audit log for the authenticated account. Authentication requi
 
 ### `GET /api/v1/preferences/unsubscribe`
 
-One-click public opt-out from weekly digest emails. No authentication or CSRF required. Rate category: `profile-read` (unauthenticated: IP bucket).
+Read-only validation of a weekly digest unsubscribe token. No authentication or CSRF required. Rate category: `profile-read` (unauthenticated: IP bucket).
 
 **Query:** `token` signed HMAC unsubscribe token from the digest link (90-day lifetime).
-**Success:** `200 OK {"data":{"weeklySummary":false}}`; idempotent if the user is already opted out.
+**Success:** `200 OK {"data":{"valid":true}}`; does not change preferences.
 **Errors:** `422 VALIDATION_ERROR` (missing token), `422 INVALID_UNSUBSCRIBE_TOKEN` (invalid or expired token), `429 RATE_LIMITED`.
 
-### `GET /api/v1/users/me/export`
+### `POST /api/v1/preferences/unsubscribe`
 
-Downloads the authenticated account data as an attachment. Authentication plus step-up re-authentication required. Rate category: `account-export` (10/hour/user + 20/hour/IP, stricter than `profile-read`).
+Confirms the public opt-out from weekly digest emails. No authentication; exact `Origin` and `X-CSRF-Token` are required (fetch a session CSRF token from `GET /api/v1/auth/csrf`). Rate category: `profile-read` (unauthenticated: IP bucket).
 
-**Query:** `format` = `json` (default) or `csv`; `password` = current account password for local accounts (alias `currentPassword` accepted). Google-only accounts (no local password) must have authenticated with Google in the last 15 minutes and may omit the password.
+**Body (strict):** `{"token":"..."}` signed HMAC unsubscribe token from the digest link (90-day lifetime).
+**Success:** `200 OK {"data":{"weeklySummary":false}}`; idempotent if the user is already opted out.
+**Errors:** `403 CSRF_INVALID`, `422 VALIDATION_ERROR`, `422 INVALID_UNSUBSCRIBE_TOKEN` (invalid or expired token), `429 RATE_LIMITED`.
+
+### `POST /api/v1/users/me/export` (preferred)
+
+Downloads the authenticated account data as an attachment with the step-up password in the JSON body (not in URLs/logs). Authentication, CSRF, and step-up re-authentication required. Rate category: `account-export` (10/hour/user + 20/hour/IP, stricter than `profile-read`).
+
+**Query:** `format` = `json` (default) or `csv`.
+**Body (strict, optional):** `password` = current account password for local accounts (`currentPassword` accepted as alias). Google-only accounts (no local password) must have authenticated with Google in the last 15 minutes and may omit the password.
+**Success:** `200 OK` with `Cache-Control: no-store, private` and `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"` (CORS exposes `Content-Disposition`). Writes a `data_exported` auth audit event on successful completion.
+- JSON: `{exportedAt, profile, preferences, analyses}` where `profile` includes `role` and each analysis includes `fullContent` when present and its persisted `selection` (nullable). Excludes password hashes, API keys, session secrets.
+- CSV: header `record_type,username,email,role,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; both `profile` and `analysis` rows include `role`; one `profile` row followed by one `analysis` row per owned analysis; cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'` to prevent spreadsheet formula injection.
+**Errors:** `401 AUTH_REQUIRED`, `403 CSRF_INVALID`, `403 REAUTH_REQUIRED` (missing password/step-up), `403 INVALID_CURRENT_PASSWORD`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`.
+
+### `GET /api/v1/users/me/export` (legacy, backward compatible)
+
+Same export behavior using query parameters (`format`, `password`/`currentPassword`; no CSRF). Prefer `POST` so the password is not present in URL logs/history. Rate category: `account-export`.
 **Success:** `200 OK` with `Cache-Control: no-store, private` and `Content-Disposition: attachment; filename="upsolve-export-YYYY-MM-DD.json|csv"` (CORS exposes `Content-Disposition`). Writes a `data_exported` auth audit event on successful completion.
 - JSON: `{exportedAt, profile, preferences, analyses}` where `profile` includes `role` and each analysis includes `fullContent` when present and its persisted `selection` (nullable). Excludes password hashes, API keys, session secrets.
 - CSV: header `record_type,username,email,role,display_name,bio,codeforces_handle,analysis_id,analysis_handle,status,error_code,started_at,completed_at,created_at`; both `profile` and `analysis` rows include `role`; one `profile` row followed by one `analysis` row per owned analysis; cells starting with `=`, `+`, `-`, `@`, tab, or CR are prefixed with `'` to prevent spreadsheet formula injection.

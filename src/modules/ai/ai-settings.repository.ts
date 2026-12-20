@@ -85,6 +85,20 @@ function toMasked(row: CredentialRow): MaskedAiCredential {
 
 const MASKED_COLUMNS = `provider, key_last4, status, last_validated_at, base_url, custom_name, custom_models`;
 
+function toRotationRow(row: {
+  user_id: string;
+  provider: AiProviderId;
+  encrypted_key: string;
+  key_version: number;
+}): StoredAiCredentialForRotation {
+  return {
+    userId: row.user_id,
+    provider: row.provider,
+    encryptedKey: row.encrypted_key,
+    keyVersion: row.key_version,
+  };
+}
+
 export class PostgresAiSettingsRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -176,12 +190,28 @@ export class PostgresAiSettingsRepository {
          FROM user_ai_credentials
          ORDER BY user_id, provider`,
       );
-      return result.rows.map((row) => ({
-        userId: row.user_id,
-        provider: row.provider,
-        encryptedKey: row.encrypted_key,
-        keyVersion: row.key_version,
-      }));
+      return result.rows.map(toRotationRow);
+    });
+  }
+
+  listCredentialsForRotationForUser(
+    userId: string,
+    currentKeyVersion: number,
+  ): Promise<StoredAiCredentialForRotation[]> {
+    return withDatabaseError('ai_credentials_rotation_list_user', async () => {
+      const result = await this.pool.query<{
+        user_id: string;
+        provider: AiProviderId;
+        encrypted_key: string;
+        key_version: number;
+      }>(
+        `SELECT user_id, provider, encrypted_key, key_version
+         FROM user_ai_credentials
+         WHERE user_id = $1 AND key_version <> $2
+         ORDER BY provider`,
+        [userId, currentKeyVersion],
+      );
+      return result.rows.map(toRotationRow);
     });
   }
 

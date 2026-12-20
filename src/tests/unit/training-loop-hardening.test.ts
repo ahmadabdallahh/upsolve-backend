@@ -352,9 +352,30 @@ describe('auth pre-hijacking hardening', () => {
     const claimed = await new PostgresGoogleOAuthRepository(pool)
       .claimUnverifiedAccount(userId, 'google-subject', 'coder@example.com');
     expect(claimed).toMatchObject({ id: userId, isVerified: true, hasLocalPassword: false });
+    const lock = queries.find((query) => query.text.startsWith('SELECT ') && query.text.includes('FROM users'));
+    expect(lock?.text).toContain('deactivated_at IS NULL');
     const update = queries.find((query) => query.text.startsWith('UPDATE users'));
     expect(update?.text).toContain('password_hash = NULL');
+    expect(update?.text).toContain('deactivated_at IS NULL');
     expect(update?.text).toContain("'google_claim'");
+  });
+
+  it('does not claim a deactivated unverified account for Google login', async () => {
+    const queries: string[] = [];
+    const client = {
+      query: jest.fn(async (text: string) => {
+        queries.push(text);
+        if (text.startsWith('SELECT ') && text.includes('FROM users')) return { rows: [] };
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(),
+    } as unknown as PoolClient;
+    const pool = { connect: jest.fn(async () => client) } as unknown as Pool;
+    await expect(new PostgresGoogleOAuthRepository(pool)
+      .claimUnverifiedAccount(userId, 'google-subject', 'coder@example.com')).resolves.toBeNull();
+    const lock = queries.find((query) => query.includes('FROM users'));
+    expect(lock).toContain('is_verified = false AND deactivated_at IS NULL');
+    expect(queries.some((query) => query.startsWith('UPDATE users'))).toBe(false);
   });
 });
 

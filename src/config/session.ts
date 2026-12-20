@@ -2,8 +2,9 @@ import connectPgSimple from 'connect-pg-simple';
 import session from 'express-session';
 import type { Pool } from 'pg';
 import type { Environment } from './env';
+import { AUTHENTICATED_SESSION_MAX_AGE_MS } from '../modules/auth/session-lifetime';
 
-const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const SESSION_MAX_AGE_MS = AUTHENTICATED_SESSION_MAX_AGE_MS;
 
 export function createSessionMiddleware(pool: Pool, config: Environment) {
   const PostgreSqlStore = connectPgSimple(session);
@@ -21,7 +22,7 @@ export function createSessionMiddleware(pool: Pool, config: Environment) {
     resave: false,
     saveUninitialized: false,
     // Why: rolling cookies force a session-store write on every response; the
-    // 7-day absolute lifetime bounds reuse and user_sessions touch is throttled.
+    // cookie and absolute authenticated lifetimes share the same 7-day bound.
     rolling: false,
     cookie: {
       httpOnly: true,

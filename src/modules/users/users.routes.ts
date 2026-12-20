@@ -21,6 +21,8 @@ import { UsersController } from './users.controller';
 import type { UsersService } from './users.service';
 import {
   activityQuerySchema,
+  exportBodySchema,
+  exportPostQuerySchema,
   exportQuerySchema,
   sessionIdParamsSchema,
   updateProfileSchema,
@@ -176,6 +178,14 @@ export function createUsersRouter(
       ...endpointRateLimiters['account-export'],
       validateQuery(exportQuerySchema),
       exporter.download,
+    );
+    router.post(
+      '/me/export',
+      authenticate,
+      ...endpointRateLimiters['account-export'],
+      validateQuery(exportPostQuerySchema),
+      validateBody(exportBodySchema),
+      exporter.downloadPost,
     );
   }
 

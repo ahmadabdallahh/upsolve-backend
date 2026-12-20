@@ -3,7 +3,7 @@ import { logger } from '../../utils/logger';
 import { requestAuditContext } from '../../utils/request-context';
 import { getUserId } from '../../utils/request-user';
 import type { ExportService } from './export.service';
-import { exportQuerySchema } from './users.validation';
+import { exportBodySchema, exportPostQuerySchema, exportQuerySchema } from './users.validation';
 
 const RECENT_REAUTH_MS = 15 * 60_000;
 
@@ -12,8 +12,23 @@ export class ExportController {
 
   readonly download: RequestHandler = async (request, response) => {
     const { format, password, currentPassword } = exportQuerySchema.parse(response.locals.validatedQuery);
+    await this.send(request, response, format, password ?? currentPassword);
+  };
+
+  readonly downloadPost: RequestHandler = async (request, response) => {
+    const { format } = exportPostQuerySchema.parse(response.locals.validatedQuery);
+    const { password, currentPassword } = exportBodySchema.parse(request.body ?? {});
+    await this.send(request, response, format, password ?? currentPassword);
+  };
+
+  private async send(
+    request: Request,
+    response: Response,
+    format: 'json' | 'csv',
+    password: string | undefined,
+  ): Promise<void> {
     const userId = getUserId(request);
-    await this.service.authorize?.(userId, proof(request, password ?? currentPassword));
+    await this.service.authorize?.(userId, proof(request, password));
     response.setHeader('Cache-Control', 'no-store, private');
     if (format === 'csv') {
       const result = await this.service.csv(userId);
@@ -49,7 +64,7 @@ export class ExportController {
       });
       if (!response.destroyed) response.destroy(error instanceof Error ? error : undefined);
     }
-  };
+  }
 }
 
 function proof(request: Request, password: string | undefined) {

@@ -122,6 +122,38 @@ export class PostgresAccountRepository implements AccountRepository {
         );
         if (isLastActiveAdmin(activeAdmins.rows, userId)) return 'last_admin';
         await client.query("DELETE FROM session WHERE sess->>'userId' = $1", [userId]);
+        await client.query(
+          `UPDATE auth_events
+           SET user_id = NULL, ip = NULL, user_agent = NULL
+           WHERE user_id = $1`,
+          [userId],
+        );
+        await client.query(
+          `UPDATE admin_audit_events
+           SET actor_user_id = CASE WHEN actor_user_id = $1 THEN NULL ELSE actor_user_id END,
+               target_user_id = CASE WHEN target_user_id = $1 THEN NULL ELSE target_user_id END,
+               ip = CASE WHEN actor_user_id = $1 OR target_user_id = $1 THEN NULL ELSE ip END,
+               user_agent = CASE WHEN actor_user_id = $1 OR target_user_id = $1 THEN NULL ELSE user_agent END,
+               metadata = (
+                 CASE WHEN metadata ? 'email' THEN metadata - 'email' ELSE metadata END
+               )
+               || CASE WHEN metadata->'actor'->>'id' = $2
+                   THEN jsonb_build_object('actor', (metadata->'actor') - 'email' - 'username')
+                   ELSE '{}'::jsonb END
+               || CASE WHEN metadata->'target'->>'id' = $2
+                   THEN jsonb_build_object('target', (metadata->'target') - 'email' - 'username')
+                   ELSE '{}'::jsonb END
+           WHERE actor_user_id = $1
+              OR target_user_id = $1
+              OR metadata->'actor'->>'id' = $2
+              OR metadata->'target'->>'id' = $2`,
+          [userId, userId],
+        );
+        await client.query(
+          `DELETE FROM mail_outbox
+           WHERE lower(recipient) = (SELECT lower(email) FROM users WHERE id = $1)`,
+          [userId],
+        );
         const result = await client.query('DELETE FROM users WHERE id = $1', [userId]);
         return result.rowCount === 1 ? 'ok' : 'not_found';
       }));

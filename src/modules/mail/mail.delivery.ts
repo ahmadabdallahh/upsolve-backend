@@ -10,12 +10,14 @@ import {
 import type { MailDelivery, MailMessage } from './mail.types';
 
 export abstract class MessageMailDelivery implements MailDelivery {
+  constructor(protected readonly frontendUrl: string) {}
+
   sendVerification(email: string, code: string): Promise<void> {
     return this.deliver(verificationMessage(email, code));
   }
 
   sendPasswordReset(email: string, token: string): Promise<void> {
-    return this.deliver(passwordResetMessage(email, token));
+    return this.deliver(passwordResetMessage(email, token, this.frontendUrl));
   }
 
   sendEmailChangeVerification(email: string, code: string): Promise<void> {
@@ -31,11 +33,11 @@ export abstract class MessageMailDelivery implements MailDelivery {
   }
 
   sendAnalysisCompleted(email: string, analysisId: string): Promise<void> {
-    return this.deliver(analysisCompletedMessage(email, analysisId));
+    return this.deliver(analysisCompletedMessage(email, analysisId, this.frontendUrl));
   }
 
   sendAnalysisFailed(email: string, analysisId: string, errorCode: string): Promise<void> {
-    return this.deliver(analysisFailedMessage(email, analysisId, errorCode));
+    return this.deliver(analysisFailedMessage(email, analysisId, errorCode, this.frontendUrl));
   }
 
   protected abstract deliver(message: MailMessage): Promise<void>;

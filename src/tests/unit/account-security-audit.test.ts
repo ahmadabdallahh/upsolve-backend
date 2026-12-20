@@ -159,7 +159,7 @@ describe('account deactivation and deletion', () => {
   it('records deletion only after removing the account and cleans up its avatar file', async () => {
     const { service, repository, audit, cleanup } = setupAccount();
     await service.deleteAccount(userId, { password: 'current password value', recentReauth: false });
-    expect(audit.record).toHaveBeenCalledWith(null, 'account_deleted', undefined);
+    expect(audit.record).toHaveBeenCalledWith(null, 'account_deleted');
     expect(audit.record.mock.invocationCallOrder[0]).toBeGreaterThan(
       repository.deleteAccount.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
     );

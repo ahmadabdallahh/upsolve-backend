@@ -42,8 +42,23 @@ const waitUntilMock = waitUntil as jest.Mock;
 const apiIndex = require('../../../api/index') as {
   default: (request: unknown, response: unknown) => Promise<unknown>;
   shouldRunRuntimeMigrations: (input?: Record<string, string | undefined>) => boolean;
+  resetStaleRecoveryForTests: () => void;
 };
 const handler = apiIndex.default;
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function emptyResponse() {
+  return {
+    headersSent: false,
+    statusCode: 200,
+    setHeader: jest.fn(),
+    end: jest.fn(),
+    once: jest.fn(),
+  };
+}
 
 describe('api/index Vercel handler', () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
@@ -55,6 +70,7 @@ describe('api/index Vercel handler', () => {
     delete process.env.CRON_SECRET;
     delete process.env.VERCEL_ENV;
     jest.clearAllMocks();
+    apiIndex.resetStaleRecoveryForTests();
   });
 
   afterAll(() => {
@@ -112,7 +128,37 @@ describe('api/index Vercel handler', () => {
     expect(waitUntilMock).toHaveBeenCalled();
   });
 
+  it('throttles stale recovery per warm instance and retries immediately after a failure', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      runPendingMigrationsMock.mockResolvedValue([]);
+      await handler({}, emptyResponse());
+      await flush();
+      await handler({}, emptyResponse());
+      await flush();
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+
+      now.mockReturnValue(1_060_000);
+      await handler({}, emptyResponse());
+      await flush();
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(2);
+
+      recoverStaleAnalysesMock.mockRejectedValueOnce(new Error('db down'));
+      now.mockReturnValue(1_120_000);
+      await handler({}, emptyResponse());
+      await flush();
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(3);
+
+      await handler({}, emptyResponse());
+      await flush();
+      expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(4);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('handles the recovery cron route with a lightweight 200 JSON response', async () => {
+    process.env.CRON_SECRET = 'cron-secret-value';
     runPendingMigrationsMock.mockResolvedValueOnce([]);
     const response = {
       headersSent: false,
@@ -122,7 +168,11 @@ describe('api/index Vercel handler', () => {
       once: jest.fn(),
     };
 
-    await handler({ method: 'GET', url: '/api/cron/recover' }, response);
+    await handler({
+      method: 'GET',
+      url: '/api/cron/recover',
+      headers: { authorization: 'Bearer cron-secret-value' },
+    }, response);
 
     expect(response.statusCode).toBe(200);
     expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'application/json; charset=utf-8');
@@ -177,6 +227,28 @@ describe('api/index Vercel handler', () => {
     }, authorized);
     expect(authorized.statusCode).toBe(200);
     expect(recoverStaleAnalysesMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed with 401 when CRON_SECRET is missing in production', async () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    delete process.env.CRON_SECRET;
+    const response = {
+      headersSent: false,
+      statusCode: 0,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+      once: jest.fn(),
+    };
+    try {
+      await handler({ method: 'GET', url: '/api/cron/recover', headers: {} }, response);
+    } finally {
+      process.env.NODE_ENV = previousNodeEnv;
+    }
+    expect(response.statusCode).toBe(401);
+    expect(JSON.parse(response.end.mock.calls[0]?.[0] as string))
+      .toEqual({ error: { code: 'AUTH_REQUIRED', message: 'Authentication is required.' } });
+    expect(recoverStaleAnalysesMock).not.toHaveBeenCalled();
   });
 
   it('skips migrations and background maintenance on Vercel preview deployments', async () => {

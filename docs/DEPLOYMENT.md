@@ -18,8 +18,8 @@
 ## Required production configuration
 
 - `DATABASE_URL` must require TLS (`sslmode=require`, `verify-ca`, or `verify-full`, or `ssl=true`).
-- Generate secrets with `openssl rand -base64 32` for `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, `BYOK_ENCRYPTION_KEY`, and `CRON_SECRET`. Placeholder values (`replace-with`, `example`, `change-me`) are rejected at production boot.
-- `CRON_SECRET` is required in production. Vercel Cron sends `Authorization: Bearer $CRON_SECRET` to `GET /api/cron/recover`; missing/wrong tokens return `401 AUTH_REQUIRED` without running work.
+- Generate secrets with `openssl rand -base64 32` for `SESSION_SECRET`, `TOKEN_HMAC_SECRET`, `BYOK_ENCRYPTION_KEY`, and `CRON_SECRET`. Placeholder values (`replace-with`, `example`, `change-me`) are rejected at production boot when set. `CRON_SECRET` is optional at boot.
+- Set `CRON_SECRET` in production so Vercel Cron can call `GET /api/cron/recover` with `Authorization: Bearer $CRON_SECRET`. When `CRON_SECRET` is unset, malformed, or wrong, the cron endpoint fails closed with `401 AUTH_REQUIRED` without running work; all other routes still boot and serve normally.
 - SMTP: production rejects `SMTP_HOST=localhost`/loopback and port 25. Port 465 uses implicit TLS; other non-localhost ports require STARTTLS (`requireTLS`).
 - `REDIS_URL` is required in production for shared rate limits unless `ALLOW_IN_MEMORY_RATE_LIMIT=true`. Auth rate-limit categories fail closed when Redis is configured but unavailable.
 - `METRICS_TOKEN` protects `/metrics` in production; `GET /readyz` exposes backend checks when wired.

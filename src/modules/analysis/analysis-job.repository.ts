@@ -16,6 +16,8 @@ import {
   userEligibleSql,
 } from './analysis.repository.shared';
 
+export const ANALYSIS_RECOVERY_BATCH_LIMIT = 20;
+
 export class PostgresAnalysisJobRepository {
   constructor(
     private readonly pool: Pool,
@@ -124,6 +126,7 @@ export class PostgresAnalysisJobRepository {
   recoverStale(
     owner: string = this.owner,
     leaseMs: number = this.leaseMs,
+    limit: number = ANALYSIS_RECOVERY_BATCH_LIMIT,
   ): Promise<AnalysisRecord[]> {
     return withDatabaseError('analysis_stale_recover', () => inTransaction(
       this.pool,
@@ -133,7 +136,9 @@ export class PostgresAnalysisJobRepository {
            WHERE status IN ('pending', 'processing')
              AND (lease_expires_at IS NULL OR lease_expires_at < NOW())
            ORDER BY created_at ASC, id ASC
+           LIMIT $1
            FOR UPDATE SKIP LOCKED`,
+          [limit],
         );
         const ids = locked.rows.map(({ id }) => id);
         if (ids.length === 0) return [];

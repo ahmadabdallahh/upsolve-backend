@@ -109,7 +109,7 @@ describe('environment parsing', () => {
       .toBe('SESSION_SECRET: Must differ from TOKEN_HMAC_SECRET');
   });
 
-  it('requires database TLS, a non-localhost SMTP host, and CRON_SECRET in production', () => {
+  it('requires database TLS and a non-localhost SMTP host in production', () => {
     expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app' }))
       .toContain('DATABASE_URL');
     expect(issuePaths({ ...productionEnv, DATABASE_URL: 'postgresql://u:p@db.example.com/app?sslmode=disable' }))
@@ -120,7 +120,21 @@ describe('environment parsing', () => {
     }).success).toBe(true);
     expect(issuePaths({ ...productionEnv, SMTP_HOST: 'localhost' })).toContain('SMTP_HOST');
     expect(issuePaths({ ...productionEnv, SMTP_HOST: '127.0.0.1' })).toContain('SMTP_HOST');
-    expect(issuePaths({ ...productionEnv, CRON_SECRET: '' })).toContain('CRON_SECRET');
+    expect(parseEnv({ ...productionEnv, CRON_SECRET: '' }).success).toBe(true);
+  });
+
+  it('boots production without CRON_SECRET and defaults the per-user AI budget', () => {
+    const withoutCron = { ...productionEnv };
+    delete withoutCron.CRON_SECRET;
+    const result = parseEnv(withoutCron);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.CRON_SECRET).toBeUndefined();
+      expect(result.data.GEMINI_PER_USER_DAILY_BUDGET).toBe(50);
+    }
+    expect(parseEnv({ ...productionEnv, GEMINI_PER_USER_DAILY_BUDGET: '25' }).success).toBe(true);
+    expect(issuePaths({ ...productionEnv, GEMINI_PER_USER_DAILY_BUDGET: '0' }))
+      .toContain('GEMINI_PER_USER_DAILY_BUDGET');
   });
 
   it('defaults to production when NODE_ENV is omitted on Vercel', () => {

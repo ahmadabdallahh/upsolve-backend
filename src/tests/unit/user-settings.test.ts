@@ -92,6 +92,25 @@ describe('preferences', () => {
       .toBeNull();
   });
 
+  it('validates unsubscribe tokens without mutating preferences in the read-only check', () => {
+    const secret = 'test-hmac-secret-with-32-characters-minimum';
+    const now = new Date('2026-01-05T00:00:00.000Z');
+    const token = createUnsubscribeToken(secret, userId, now);
+    const repository: jest.Mocked<PreferencesRepository> = {
+      get: jest.fn(),
+      patch: jest.fn(),
+      reset: jest.fn(),
+    };
+    const service = new PreferencesService(repository, undefined, {
+      hmacSecret: secret,
+      now: () => now,
+    });
+    expect(service.validateUnsubscribe(token)).toEqual({ valid: true });
+    expect(repository.patch).not.toHaveBeenCalled();
+    expect(() => service.validateUnsubscribe('not-a-token'))
+      .toThrowError(expect.objectContaining({ status: 422, code: 'INVALID_UNSUBSCRIBE_TOKEN' }));
+  });
+
   it('rejects invalid timezone values and accepts IANA timezones', () => {
     expect(updatePreferencesSchema.safeParse({ timezone: 'Africa/Cairo' }).success).toBe(true);
     expect(updatePreferencesSchema.safeParse({ timezone: 'Mars/Olympus' }).success).toBe(false);

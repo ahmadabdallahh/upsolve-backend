@@ -26,11 +26,11 @@ export class PostgresAnalysisHistoryRepository {
           error_code, started_at, completed_at, created_at
          FROM analyses
          WHERE user_id = $1
-           AND ($2::timestamptz IS NULL OR (date_trunc('milliseconds', created_at), id)
-           < (date_trunc('milliseconds', $2::timestamptz), $3::uuid))
+           AND ($2::timestamptz IS NULL OR (date_trunc('milliseconds', created_at AT TIME ZONE 'UTC'), id)
+           < (date_trunc('milliseconds', $2::timestamptz AT TIME ZONE 'UTC'), $3::uuid))
            AND ($5::text IS NULL OR status = $5::text)
            AND ($6::text IS NULL OR lower(codeforces_username) = lower($6::text))
-         ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
+         ORDER BY date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC
          LIMIT $4`,
         [
           userId,

@@ -14,7 +14,7 @@ import {
   safeFetch,
   SafeFetchValidationError,
 } from '../../utils/safe-fetch';
-import { maskKeyLast4, encryptApiKey, decryptApiKey, getCurrentKeyVersion } from './byok-crypto';
+import { maskKeyLast4, encryptApiKey, decryptApiKey, getCurrentKeyVersion, hasKeyRotationConfigured } from './byok-crypto';
 import type { SaveAiKeyInput } from './ai-settings.validation';
 import type {
   AiPreference,
@@ -205,12 +205,24 @@ export class AiSettingsService {
   }
 
   async reencryptStoredKeys(): Promise<number> {
+    if (!hasKeyRotationConfigured()) return 0;
     if (typeof this.repository.listCredentialsForRotation !== 'function') return 0;
     const rows = await this.repository.listCredentialsForRotation();
     return this.reencryptRows(rows);
   }
 
   private async reencryptUserCredentials(userId: string): Promise<number> {
+    if (!hasKeyRotationConfigured()) return 0;
+    const repository = this.repository as unknown as {
+      listCredentialsForRotationForUser?: (
+        userId: string,
+        currentKeyVersion: number,
+      ) => Promise<StoredAiCredentialForRotation[]>;
+    };
+    if (typeof repository.listCredentialsForRotationForUser === 'function') {
+      const rows = await repository.listCredentialsForRotationForUser(userId, getCurrentKeyVersion());
+      return this.reencryptRows(rows);
+    }
     if (typeof this.repository.listCredentialsForRotation !== 'function') return 0;
     const rows = (await this.repository.listCredentialsForRotation()).filter((row) => row.userId === userId);
     return this.reencryptRows(rows);

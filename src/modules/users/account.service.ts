@@ -139,7 +139,8 @@ export class AccountService {
     );
     const avatarKey = this.config.avatarCleanup ? await this.config.avatarCleanup.findAvatarKey(userId) : null;
     assertMutationOutcome(await this.repository.deleteAccount(userId));
-    await this.audit?.record(null, 'account_deleted', context);
+    // Why: account_deleted survives deletion; omit request IP/user-agent PII.
+    await this.audit?.record(null, 'account_deleted');
     if (avatarKey && this.config.avatarCleanup) {
       await this.config.avatarCleanup.remove(avatarKey).catch((error: unknown) => {
         logger.error('account.avatar_cleanup_failed', {

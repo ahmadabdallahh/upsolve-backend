@@ -7,6 +7,7 @@ import {
   LEASE_HEARTBEAT_INTERVAL_MS,
 } from '../../modules/analysis/analysis.service';
 import type { AnalysisRecord, AnalysisRepository } from '../../modules/analysis/analysis.types';
+import { parseAnalysisCheckpoint } from '../../modules/analysis/analysis.checkpoint';
 import { mailDeliveryStub } from '../helpers/fakes';
 
 const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
@@ -284,6 +285,154 @@ describe('analysis lease heartbeat and busy retries', () => {
       { outputs: { performance: { summary: 'x', observations: [] } } },
     );
     expect(repo.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('parses checkpoint selections backwards compatibly', () => {
+    const outputs = { performance: { summary: 'ready', observations: [] } };
+    expect(parseAnalysisCheckpoint({ outputs, model: 'm', provider: 'google-genai' }))
+      .toEqual({ outputs, model: 'm', provider: 'google-genai' });
+    expect(parseAnalysisCheckpoint({
+      outputs,
+      selection: { provider: 'deepseek', model: 'deepseek-chat' },
+    })).toEqual({ outputs, selection: { provider: 'deepseek', model: 'deepseek-chat' } });
+    expect(parseAnalysisCheckpoint({
+      outputs,
+      selection: { provider: 'unknown-provider', model: 'x' },
+    })).not.toHaveProperty('selection');
+  });
+
+  it('discards a checkpoint when the retry AI selection differs and stores the new selection', async () => {
+    const outputs = { performance: { summary: 'old', observations: [] } };
+    const saveCheckpoint = jest.fn().mockResolvedValue(true);
+    const repo = repository({
+      saveCheckpoint,
+      findOwned: jest.fn().mockResolvedValue({
+        ...record,
+        sectionCheckpoint: {
+          outputs,
+          model: 'gemini-old',
+          provider: 'google-genai',
+          selection: { provider: 'gemini', model: 'gemini-old' },
+        },
+      }),
+    });
+    const aiResolver = { resolve: jest.fn().mockResolvedValue({ primary: { generateSection: jest.fn() } }) };
+    const run = jest.fn(async (
+      _record: unknown,
+      _signal: AbortSignal,
+      _events: unknown,
+      _onSection: unknown,
+      _interpreters: unknown,
+      options: { checkpoint?: unknown; onCheckpoint?: (checkpoint: unknown) => Promise<void> },
+    ) => {
+      expect(options.checkpoint).toBeUndefined();
+      await options.onCheckpoint?.({ outputs: { performance: { summary: 'new', observations: [] } } });
+      return {};
+    });
+    const service = new AnalysisService(
+      repo,
+      { run } as never,
+      mailDeliveryStub(),
+      aiResolver as never,
+    );
+    const selection = { provider: 'deepseek' as const, model: 'deepseek-chat' };
+
+    await service.process(
+      { ...record, sectionCheckpoint: {
+        outputs,
+        model: 'gemini-old',
+        provider: 'google-genai',
+        selection: { provider: 'gemini', model: 'gemini-old' },
+      } },
+      userId,
+      new AbortController().signal,
+      events(),
+      'request-id',
+      selection,
+    );
+
+    expect(aiResolver.resolve).toHaveBeenCalledWith(userId, selection);
+    expect(run.mock.calls[0]?.[5]?.checkpoint).toBeUndefined();
+    expect(saveCheckpoint).toHaveBeenCalledWith(
+      record.id,
+      userId,
+      expect.objectContaining({ selection }),
+    );
+  });
+
+  it('resumes with the stored checkpoint selection when no retry selection is supplied', async () => {
+    const checkpoint = {
+      outputs: { performance: { summary: 'ready', observations: [] } },
+      model: 'deepseek-chat',
+      provider: 'deepseek' as const,
+      selection: { provider: 'deepseek' as const, model: 'deepseek-chat' },
+    };
+    const repo = repository();
+    const aiResolver = { resolve: jest.fn().mockResolvedValue({ primary: { generateSection: jest.fn() } }) };
+    const run = jest.fn(async (
+      _record: unknown,
+      _signal: AbortSignal,
+      _events: unknown,
+      _onSection: unknown,
+      _interpreters: unknown,
+      options: { checkpoint?: unknown },
+    ) => {
+      expect(options.checkpoint).toEqual(checkpoint);
+      return {};
+    });
+    const service = new AnalysisService(repo, { run } as never, mailDeliveryStub(), aiResolver as never);
+
+    await service.process(
+      { ...record, sectionCheckpoint: checkpoint },
+      userId,
+      new AbortController().signal,
+      events(),
+      'request-id',
+    );
+
+    expect(aiResolver.resolve).toHaveBeenCalledWith(userId, checkpoint.selection);
+  });
+
+  it('awaits completion notification before finishing so serverless freeze cannot drop it', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const repo = repository({
+      findOwnerEmail: jest.fn().mockResolvedValue('student@example.com'),
+    });
+    const mailer = mailDeliveryStub({ sendAnalysisCompleted: jest.fn(() => pending) });
+    const pipeline = { run: jest.fn(async () => ({})) };
+    const service = new AnalysisService(repo, pipeline as never, mailer);
+    let settled = false;
+    const task = service.process(
+      record, userId, new AbortController().signal, events(), 'request-id',
+    ).then(() => { settled = true; });
+
+    await flushMicrotasks();
+    expect(mailer.sendAnalysisCompleted).toHaveBeenCalledWith('student@example.com', record.id);
+    expect(settled).toBe(false);
+    release();
+    await task;
+    expect(settled).toBe(true);
+  });
+
+  it('awaits failure notification before finishing', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const repo = repository({ findOwnerEmail: jest.fn().mockResolvedValue('student@example.com') });
+    const mailer = mailDeliveryStub({ sendAnalysisFailed: jest.fn(() => pending) });
+    const pipeline = { run: jest.fn().mockRejectedValue(new Error('boom')) };
+    const service = new AnalysisService(repo, pipeline as never, mailer);
+    let settled = false;
+    const task = service.process(
+      record, userId, new AbortController().signal, events(), 'request-id',
+    ).then(() => { settled = true; });
+
+    await flushMicrotasks();
+    expect(mailer.sendAnalysisFailed).toHaveBeenCalledWith('student@example.com', record.id, 'ANALYSIS_FAILED');
+    expect(settled).toBe(false);
+    release();
+    await task;
+    expect(settled).toBe(true);
   });
 
   it('renews only rows still processing and owned by this runtime', async () => {

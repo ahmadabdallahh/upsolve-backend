@@ -159,8 +159,9 @@ describe('streaming JSON account export', () => {
       createdAt: '2026-01-03T10:15:00.000Z',
       id: '8a1beb2f-4e45-48bc-8e51-698cf3401f92',
     });
-    expect(query.mock.calls[1]?.[0]).toContain("date_trunc('milliseconds', created_at), id");
-    expect(query.mock.calls[1]?.[0]).toContain("date_trunc('milliseconds', $3::timestamptz), $4::uuid");
+    expect(query.mock.calls[1]?.[0]).toContain("date_trunc('milliseconds', created_at AT TIME ZONE 'UTC'), id");
+    expect(query.mock.calls[1]?.[0])
+      .toContain("date_trunc('milliseconds', $3::timestamptz AT TIME ZONE 'UTC'), $4::uuid");
     expect(query.mock.calls[1]?.[1]).toEqual([
       userId,
       100,

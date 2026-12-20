@@ -85,8 +85,20 @@ export const activityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   cursor: z.string().trim().min(1).max(300).optional(),
 });
+const exportFormatSchema = z.enum(['json', 'csv']).default('json');
+const exportPasswordField = z.string().min(1).max(72).optional();
+
 export const exportQuerySchema = z.object({
-  format: z.enum(['json', 'csv']).default('json'),
-  password: z.string().min(1).max(72).optional(),
-  currentPassword: z.string().min(1).max(72).optional(),
+  format: exportFormatSchema,
+  password: exportPasswordField,
+  currentPassword: exportPasswordField,
+});
+
+export const exportPostQuerySchema = z.object({
+  format: exportFormatSchema,
+});
+
+export const exportBodySchema = z.strictObject({
+  password: exportPasswordField,
+  currentPassword: exportPasswordField,
 });

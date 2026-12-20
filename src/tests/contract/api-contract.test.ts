@@ -1,10 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { DeterministicAnalysisEngine } from '../../modules/analysis/engine/analysis-engine';
+import { analysisReportV1Schema } from '../../modules/analysis/engine/schemas/analysis-report.schema';
+import { buildDeterministicSections } from '../../modules/analysis/analysis.section-runner';
 
 const root = resolve(__dirname, '../../..');
 const openapi = JSON.parse(readFileSync(join(root, 'docs/openapi.json'), 'utf8')) as {
     paths: Record<string, Record<string, unknown>>;
-    components: { schemas: Record<string, { required?: string[] }> };
+    components: {
+        schemas: Record<string, { required?: string[]; enum?: string[] }>;
+    };
 };
 
 const httpMethods = new Set(['get', 'post', 'put', 'patch', 'delete']);
@@ -88,6 +93,43 @@ describe('API route/spec contract', () => {
             .sort();
 
         expect(actualRoutes).toEqual(specRoutes);
+    });
+
+    it('accepts deterministic fallback provider in OpenAPI and report contract', () => {
+        expect(openapi.components.schemas.AiReportProvider?.enum).toContain('deterministic');
+        const deterministic = new DeterministicAnalysisEngine().analyze({
+            profile: {
+                handle: 'tourist',
+                rank: null,
+                maxRank: null,
+                rating: null,
+                maxRating: null,
+                contribution: null,
+                friendOfCount: null,
+                registrationTimeSeconds: null,
+            },
+            submissions: [],
+            ratingChanges: [],
+        });
+        const report = {
+            schemaVersion: '1.0.0',
+            ...deterministic,
+            metadata: {
+                analysisId: 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c',
+                generatedAt: '2026-01-03T10:15:00.000Z',
+                analysisWindow: { startAt: null, endAt: null },
+                source: {
+                    provider: 'codeforces',
+                    handle: 'tourist',
+                    submissionsFetched: 0,
+                    ratingChangesFetched: 0,
+                },
+                metricVersion: '1.0.0',
+                ai: { provider: 'deterministic', model: 'deterministic-fallback', promptVersion: '1.1.0' },
+            },
+            interpretations: buildDeterministicSections(deterministic),
+        };
+        expect(analysisReportV1Schema.safeParse(report).success).toBe(true);
     });
 
     it('defines request bodies and schemas for auth body endpoints', () => {

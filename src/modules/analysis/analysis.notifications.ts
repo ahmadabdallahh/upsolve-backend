@@ -8,16 +8,16 @@ export class AnalysisNotifier {
     private readonly mailer: MailDelivery,
   ) {}
 
-  completed(analysisId: string, userId: string): void {
-    this.notify(userId, (email) => this.mailer.sendAnalysisCompleted(email, analysisId));
+  completed(analysisId: string, userId: string): Promise<void> {
+    return this.notify(userId, (email) => this.mailer.sendAnalysisCompleted(email, analysisId));
   }
 
-  failed(analysisId: string, userId: string, code: string): void {
-    this.notify(userId, (email) => this.mailer.sendAnalysisFailed(email, analysisId, code));
+  failed(analysisId: string, userId: string, code: string): Promise<void> {
+    return this.notify(userId, (email) => this.mailer.sendAnalysisFailed(email, analysisId, code));
   }
 
-  private notify(userId: string, send: (email: string) => Promise<void>): void {
-    void Promise.resolve().then(async () => {
+  private notify(userId: string, send: (email: string) => Promise<void>): Promise<void> {
+    return Promise.resolve().then(async () => {
       const email = await this.repository.findOwnerEmail(userId);
       if (email) await send(email);
     }).catch((error: unknown) => {

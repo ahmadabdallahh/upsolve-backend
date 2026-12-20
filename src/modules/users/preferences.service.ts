@@ -37,6 +37,14 @@ export class PreferencesService {
     return defaultPreferences();
   }
 
+  validateUnsubscribe(token: string | undefined): { valid: true } {
+    const userId = this.config.hmacSecret
+      ? verifyUnsubscribeToken(this.config.hmacSecret, token, this.now())
+      : null;
+    if (!userId) throw invalidUnsubscribeToken();
+    return { valid: true };
+  }
+
   async unsubscribe(token: string | undefined): Promise<{ weeklySummary: false }> {
     const userId = this.config.hmacSecret
       ? verifyUnsubscribeToken(this.config.hmacSecret, token, this.now())

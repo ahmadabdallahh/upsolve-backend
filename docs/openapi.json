@@ -1341,7 +1341,8 @@
                     "xai",
                     "deepseek",
                     "opencode",
-                    "custom"
+                    "custom",
+                    "deterministic"
                 ],
                 "description": "Provider name recorded in report metadata.ai.provider."
             },
@@ -3740,7 +3741,7 @@
                 "tags": [
                     "users"
                 ],
-                "summary": "Export account data (json or csv)",
+                "summary": "Export account data (legacy GET query; password query param)",
                 "security": [
                     {
                         "sessionCookie": []
@@ -3788,6 +3789,70 @@
                     },
                     "403": {
                         "description": "step-up re-authentication required or invalid current password"
+                    },
+                    "429": {
+                        "description": "account-export rate limit exceeded"
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Export account data with password in JSON body (json or csv)",
+                "security": [
+                    {
+                        "sessionCookie": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "json",
+                                "csv"
+                            ],
+                            "default": "json"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "password": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 72,
+                                        "description": "Current password for step-up re-authentication (local accounts); omit for Google-only accounts within 15 minutes of Google login"
+                                    },
+                                    "currentPassword": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 72,
+                                        "description": "Alias for password"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "attachment; JSON profile includes role and CSV includes role column"
+                    },
+                    "403": {
+                        "description": "CSRF invalid, step-up re-authentication required, or invalid current password"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR"
                     },
                     "429": {
                         "description": "account-export rate limit exceeded"
@@ -6497,7 +6562,7 @@
                 "tags": [
                     "users"
                 ],
-                "summary": "Unsubscribe from weekly digest emails with a signed token",
+                "summary": "Validate an unsubscribe token without changing preferences",
                 "parameters": [
                     {
                         "name": "token",
@@ -6512,10 +6577,48 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "weeklySummary disabled"
+                        "description": "token is valid ({data:{valid:true}}); read-only"
                     },
                     "422": {
                         "description": "invalid or expired unsubscribe token"
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "users"
+                ],
+                "summary": "Unsubscribe from weekly digest emails with a signed token",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                    "token"
+                                ],
+                                "properties": {
+                                    "token": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1024
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "weeklySummary disabled ({data:{weeklySummary:false}})"
+                    },
+                    "403": {
+                        "description": "CSRF_INVALID"
+                    },
+                    "422": {
+                        "description": "VALIDATION_ERROR or invalid/expired unsubscribe token"
                     }
                 }
             }

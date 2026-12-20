@@ -5,12 +5,16 @@ import { MAIL_TIMEOUTS, createMailTransportOptions, resolveMailFrom, shouldRequi
 describe('MailService', () => {
   it('sends verification codes in plain text without echoing them in a URL', async () => {
     const sendMail = jest.fn().mockResolvedValue(undefined);
-    const service = new MailService({ sendMail } satisfies MailTransport, 'Analyzer <noreply@example.com>');
+    const service = new MailService(
+      { sendMail } satisfies MailTransport,
+      'Upsolve <noreply@example.com>',
+      'https://upsolve.xyz',
+    );
 
     await service.sendVerification('coder@example.com', '004201');
 
     expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
-      from: 'Analyzer <noreply@example.com>',
+      from: 'Upsolve <noreply@example.com>',
       to: 'coder@example.com',
       text: expect.stringContaining('004201'),
     }));
@@ -19,14 +23,44 @@ describe('MailService', () => {
 
   it('sends reset tokens only to the requested mailbox', async () => {
     const sendMail = jest.fn().mockResolvedValue(undefined);
-    const service = new MailService({ sendMail } satisfies MailTransport, 'noreply@example.com');
+    const service = new MailService(
+      { sendMail } satisfies MailTransport,
+      'noreply@example.com',
+      'https://upsolve.xyz',
+    );
+    const token = 'A'.repeat(43);
 
-    await service.sendPasswordReset('coder@example.com', 'A'.repeat(43));
+    await service.sendPasswordReset('coder+tag@example.com', token);
 
-    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
-      to: 'coder@example.com',
-      text: expect.stringContaining('A'.repeat(43)),
-    }));
+    const message = sendMail.mock.calls[0]![0] as { subject: string; text: string };
+    expect(message).toMatchObject({ to: 'coder+tag@example.com' });
+    expect(message.subject).toBe('Reset your Upsolve password');
+    expect(message.text).toContain(token);
+    expect(message.text).toContain(
+      `https://upsolve.xyz/reset-password?email=${encodeURIComponent('coder+tag@example.com')}&token=${encodeURIComponent(token)}`,
+    );
+  });
+
+  it('uses the Upsolve brand and frontend links for analysis emails', async () => {
+    const sendMail = jest.fn().mockResolvedValue(undefined);
+    const service = new MailService(
+      { sendMail } satisfies MailTransport,
+      'noreply@example.com',
+      'https://upsolve.xyz/',
+    );
+    const analysisId = 'a1b2c3d4-e5f6-47a8-9b0c-1d2e3f4a5b6c';
+
+    await service.sendAnalysisCompleted('coder@example.com', analysisId);
+    await service.sendAnalysisFailed('coder@example.com', analysisId, 'ANALYSIS_FAILED');
+    await service.sendVerification('coder@example.com', '004201');
+
+    const completed = sendMail.mock.calls[0]![0] as { subject: string; text: string };
+    expect(completed.text).toContain(`https://upsolve.xyz/reports/${analysisId}`);
+    expect(completed.text).not.toContain('/api/v1/analyses/');
+    const failed = sendMail.mock.calls[1]![0] as { text: string };
+    expect(failed.text).toContain('https://upsolve.xyz/dashboard');
+    const verification = sendMail.mock.calls[2]![0] as { subject: string };
+    expect(verification.subject).toBe('Verify your Upsolve account');
   });
 });
 

@@ -305,17 +305,52 @@ describe('account settings routes', () => {
     expect(csv.text).toContain('record_type,username,email');
   });
 
+  it('downloads account exports via POST with the password in the JSON body', async () => {
+    const { client, headers } = await authedClient();
+    const json = await client
+      .post('/users/me/export')
+      .set(headers)
+      .send({ password: 'export-password' });
+    expect(json.status).toBe(200);
+    expect(json.headers['content-disposition']).toContain('upsolve-export-2026-01-04.json');
+    expect(json.headers['cache-control']).toContain('no-store');
+    expect(JSON.parse(json.text).profile.username).toBe('coder_17');
+
+    const csv = await client
+      .post('/users/me/export?format=csv')
+      .set(headers)
+      .send({ currentPassword: 'export-password' });
+    expect(csv.status).toBe(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.headers['content-disposition']).toContain('upsolve-export-2026-01-04.csv');
+    expect(csv.text).toContain('record_type,username,email');
+
+    const rejectedQuery = await client
+      .post('/users/me/export')
+      .set(headers)
+      .send({ password: 'export-password', unknown: true });
+    expect(rejectedQuery.status).toBe(422);
+  });
+
   it('requires step-up re-authentication before exporting account data', async () => {
-    const { client } = await authedClient();
+    const { client, headers } = await authedClient();
     auditRepository.record.mockClear();
 
     const missing = await client.get('/users/me/export');
     expect(missing.status).toBe(403);
     expect(missing.body).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
 
+    const missingPost = await client.post('/users/me/export').set(headers).send({});
+    expect(missingPost.status).toBe(403);
+    expect(missingPost.body).toMatchObject({ error: { code: 'REAUTH_REQUIRED' } });
+
     const wrong = await client.get('/users/me/export?password=wrong-password');
     expect(wrong.status).toBe(403);
     expect(wrong.body).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
+
+    const wrongPost = await client.post('/users/me/export').set(headers).send({ password: 'wrong-password' });
+    expect(wrongPost.status).toBe(403);
+    expect(wrongPost.body).toMatchObject({ error: { code: 'INVALID_CURRENT_PASSWORD' } });
     expect(auditRepository.record).not.toHaveBeenCalledWith(expect.objectContaining({
       event: 'data_exported',
     }));
@@ -333,24 +368,42 @@ describe('account settings routes', () => {
     expect(limited.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
   });
 
-  it('unsubscribes from weekly digests with a signed token idempotently', async () => {
+  it('validates unsubscribe tokens read-only on GET and mutates only on POST', async () => {
     const token = createUnsubscribeToken(HMAC_SECRET, userId);
-    const first = await request(app).get(`/preferences/unsubscribe?token=${encodeURIComponent(token)}`);
+    const preview = await request(app).get(`/preferences/unsubscribe?token=${encodeURIComponent(token)}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toEqual({ data: { valid: true } });
+    expect(preferencesRepository.patch).not.toHaveBeenCalled();
+
+    const client = request.agent(app);
+    const csrf = (await client.get('/csrf').set('Origin', FRONTEND_ORIGIN)).body.data.csrfToken as string;
+    const headers = { Origin: FRONTEND_ORIGIN, 'X-CSRF-Token': csrf };
+    const first = await client.post('/preferences/unsubscribe').set(headers).send({ token });
     expect(first.status).toBe(200);
     expect(first.body).toEqual({ data: { weeklySummary: false } });
     expect(preferencesRepository.patch).toHaveBeenLastCalledWith(userId, {
       notifications: { weeklySummary: false },
     });
 
-    const second = await request(app).get(`/preferences/unsubscribe?token=${encodeURIComponent(token)}`);
+    const second = await client.post('/preferences/unsubscribe').set(headers).send({ token });
     expect(second.status).toBe(200);
     expect(second.body).toEqual({ data: { weeklySummary: false } });
 
-    const invalid = await request(app).get('/preferences/unsubscribe?token=not-a-token');
-    expect(invalid.status).toBe(422);
-    expect(invalid.body).toMatchObject({ error: { code: 'INVALID_UNSUBSCRIBE_TOKEN' } });
+    const invalidPreview = await request(app).get('/preferences/unsubscribe?token=not-a-token');
+    expect(invalidPreview.status).toBe(422);
+    expect(invalidPreview.body).toMatchObject({ error: { code: 'INVALID_UNSUBSCRIBE_TOKEN' } });
 
-    const missing = await request(app).get('/preferences/unsubscribe');
-    expect(missing.status).toBe(422);
+    const invalidPost = await client.post('/preferences/unsubscribe').set(headers).send({ token: 'not-a-token' });
+    expect(invalidPost.status).toBe(422);
+    expect(invalidPost.body).toMatchObject({ error: { code: 'INVALID_UNSUBSCRIBE_TOKEN' } });
+
+    const missingPreview = await request(app).get('/preferences/unsubscribe');
+    expect(missingPreview.status).toBe(422);
+
+    const missingPost = await client.post('/preferences/unsubscribe').set(headers).send({});
+    expect(missingPost.status).toBe(422);
+
+    const extraBody = await client.post('/preferences/unsubscribe').set(headers).send({ token, extra: true });
+    expect(extraBody.status).toBe(422);
   });
 });

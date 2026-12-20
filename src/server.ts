@@ -36,6 +36,7 @@ import { IntervalRequestGate } from './modules/codeforces/request-gate';
 import { CachedCodeforcesClient } from './modules/codeforces/codeforces-cache';
 import { DeterministicAnalysisEngine } from './modules/analysis/engine/analysis-engine';
 import { PostgresAnalysisRepository } from './modules/analysis/analysis.repository';
+import { ANALYSIS_RECOVERY_BATCH_LIMIT } from './modules/analysis/analysis-job.repository';
 import { AnalysisService } from './modules/analysis/analysis.service';
 import { AnalysisPipeline } from './modules/analysis/analysis.pipeline';
 import { AnalysisSectionRunner } from './modules/analysis/analysis.section-runner';
@@ -289,6 +290,10 @@ async function listen(): Promise<Server> {
 }
 
 function registerBackgroundJobs(): void {
+  const recovery = setInterval(() => {
+    void recoverStaleAnalyses();
+  }, 60_000);
+  recovery.unref();
   const outbox = setInterval(() => {
     void processMailOutbox(pool, mailer, mailFrom).catch((error: unknown) => {
       logger.error('mail_outbox.process_failed', {
@@ -358,18 +363,21 @@ function registerBackgroundJobs(): void {
  */
 export async function recoverStaleAnalyses(): Promise<void> {
   try {
-    const stale = await analysisRepository.recoverStale(runtimeId);
-    if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
-    await runBounded(stale, ANALYSIS_RECOVERY_CONCURRENCY, async (record) => {
-      try {
-        await analysisService.resume(record);
-      } catch (error) {
-        logger.error('analysis.resume_failed', {
-          analysisId: record.id,
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-        });
-      }
-    });
+    for (let batch = 0; batch < 5; batch += 1) {
+      const stale = await analysisRepository.recoverStale(runtimeId);
+      if (stale.length > 0) logger.warn('analysis.stale_recovered', { count: stale.length });
+      await runBounded(stale, ANALYSIS_RECOVERY_CONCURRENCY, async (record) => {
+        try {
+          await analysisService.resume(record);
+        } catch (error) {
+          logger.error('analysis.resume_failed', {
+            analysisId: record.id,
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+          });
+        }
+      });
+      if (stale.length < ANALYSIS_RECOVERY_BATCH_LIMIT) break;
+    }
   } catch (error) {
     logger.error('analysis.stale_recovery_failed', {
       errorName: error instanceof Error ? error.name : 'UnknownError',

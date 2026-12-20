@@ -57,9 +57,9 @@ export class PostgresUserExportRepository implements UserExportRepository {
           `SELECT ${EXPORT_ANALYSIS_COLUMNS}
            FROM analyses
            WHERE user_id = $1
-             AND (date_trunc('milliseconds', created_at), id)
-             < (date_trunc('milliseconds', $3::timestamptz), $4::uuid)
-           ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
+             AND (date_trunc('milliseconds', created_at AT TIME ZONE 'UTC'), id)
+             < (date_trunc('milliseconds', $3::timestamptz AT TIME ZONE 'UTC'), $4::uuid)
+           ORDER BY date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC
            LIMIT $2`,
           [userId, limit, cursor.createdAt, cursor.id],
         )
@@ -67,7 +67,7 @@ export class PostgresUserExportRepository implements UserExportRepository {
           `SELECT ${EXPORT_ANALYSIS_COLUMNS}
            FROM analyses
            WHERE user_id = $1
-           ORDER BY date_trunc('milliseconds', created_at) DESC, id DESC
+           ORDER BY date_trunc('milliseconds', created_at AT TIME ZONE 'UTC') DESC, id DESC
            LIMIT $2`,
           [userId, limit],
         );

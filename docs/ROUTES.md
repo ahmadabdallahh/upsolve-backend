@@ -12,7 +12,7 @@ Cross-cutting behavior:
 - JSON parsing is strict with a 100 KB limit. Invalid JSON returns `400 BAD_REQUEST`; an oversized JSON body returns `413 PAYLOAD_TOO_LARGE`; unsupported charset/content encoding returns `415 UNSUPPORTED_MEDIA_TYPE`; other exposed body-parser 4xx errors are mapped to the standard error envelope (413 -> `PAYLOAD_TOO_LARGE`, 415 -> `UNSUPPORTED_MEDIA_TYPE`, 403 -> `FORBIDDEN`, other 4xx -> `BAD_REQUEST`).
 - Body/query/param Zod failures return `422 VALIDATION_ERROR` with `details` (`[{path, code}]`), except the Google callback query which uses `400 BAD_REQUEST`.
 - CSRF protection (mounted on `/api/v1` before all module routers) skips `GET`, `HEAD`, and `OPTIONS`. Other methods require `Origin` equal to `FRONTEND_URL` or an allowed `CORS_ORIGINS` entry and `X-CSRF-Token` equal to the session token; otherwise `403 CSRF_INVALID`. One exception: `POST /auth/logout` skips CSRF when the session has no current authenticated user, so it can reach `authenticate` and return `401 AUTH_REQUIRED`.
-- `cfai.sid` session cookie is `HttpOnly`, `Path=/`, `SameSite` from `SESSION_COOKIE_SAME_SITE`, `Secure` in production, non-rolling 24-hour cookie lifetime from login, and authenticated sessions have a 7-day absolute lifetime from login. Login rotates the session ID while preserving the session-bound CSRF token. Session metadata touch is fire-and-forget and throttled to at most once per 5 minutes per session row.
+- `cfai.sid` session cookie is `HttpOnly`, `Path=/`, `SameSite` from `SESSION_COOKIE_SAME_SITE`, `Secure` in production, with a non-rolling 7-day lifetime from login, matching the 7-day absolute authenticated-session lifetime. Login rotates the session ID while preserving the session-bound CSRF token. Session metadata touch is fire-and-forget and throttled to at most once per 5 minutes per session row.
 - Global limiter: 120 requests/minute/IP. Category limits: `auth` 10/min/IP; `login` 10/min/IP + normalized account; `two-factor` 10/15 min/IP + normalized account; `oauth` 10/15 min/IP; `verification` 5/15 min/IP + normalized account; `recovery` 5/15 min/IP + normalized account; `csrf` 60/min/IP; `profile-read` 60/min/user + IP; `profile-write` 20/min/user + IP; `account-export` 10/hour/user + 20/hour/IP; `analysis-create` 3/hour/user + 10/hour/IP; `analysis-read` 60/min/user + IP; `analysis-write` 10/hour/user + IP; `training-item-write` 60/hour/user + 120/hour/IP; `training-plan-write` 3/hour/user + 6/hour/IP; `training-sync-write` 10/hour/user + 20/hour/IP. Limits return `429 RATE_LIMITED`; `Retry-After` is exposed for 429. When `REDIS_URL` is set, limiters use the shared Redis store; connect is bounded to 2 seconds, Redis commands time out at 500ms with `rejectInFlight`, error/timeout/end events trip a 30-second failure circuit breaker that destroys the client, and failures fall back to in-memory counters; shutdown closes the Redis client. Production requires `REDIS_URL` for the shared store unless `ALLOW_IN_MEMORY_RATE_LIMIT=true` (single-instance override); development/test without `REDIS_URL` use process-local counters.
 - All `500` responses use the error envelope with a generic message; DB failures may use code `DATABASE_ERROR`, otherwise `INTERNAL_ERROR`. Unknown `/api/v1` routes return `404 NOT_FOUND`.
 
@@ -64,14 +64,16 @@ Google routes are registered only when a Google OAuth service and frontend URL a
 | DELETE | `/users/me/sessions` | A | yes | `profile-write` | `SessionsController.revokeOthers` |
 | DELETE | `/users/me/sessions/:sessionId` | A | yes | `profile-write` | `SessionsController.revokeOne` |
 | GET | `/users/me/activity` | A | – | `profile-read` | `ActivityController.list` |
-| GET | `/users/me/export` | A + step-up | – | `account-export` | `ExportController.download` (step-up re-auth) |
+| GET | `/users/me/export` | A + step-up | – | `account-export` | `ExportController.download` (step-up re-auth; legacy query) |
+| POST | `/users/me/export` | A + step-up | yes | `account-export` | `ExportController.downloadPost` (password in body) |
 | DELETE | `/users/me/oauth-accounts/google` | A | yes | `profile-write` | `AccountController.unlinkGoogle` |
 
 ## Preferences — `/api/v1/preferences`
 
 | Method | Path | Auth | CSRF | Rate category | Handler |
 |---|---|---|---|---|---|
-| GET | `/preferences/unsubscribe` | – | – | `profile-read` | `PreferencesController.unsubscribe` (signed token; sets `weeklySummary=false`) |
+| GET | `/preferences/unsubscribe` | – | – | `profile-read` | `PreferencesController.validateUnsubscribe` (read-only signed-token check) |
+| POST | `/preferences/unsubscribe` | – | yes | `profile-read` | `PreferencesController.unsubscribe` (sets `weeklySummary=false`) |
 
 ## Avatars — `/api/v1/avatars`
 
@@ -492,7 +494,12 @@ Sources: `src/app.ts`, `src/server.ts`, `src/modules/auth/auth.routes.ts`, `src/
 - Errors: `401 AUTH_REQUIRED`, `422 VALIDATION_ERROR`, `429 RATE_LIMITED`, `500 INTERNAL_ERROR`/`DATABASE_ERROR`.
 - Notes: read-only security audit log; `nextCursor` is null when no more rows.
 
-#### GET /api/v1/users/me/export
+#### POST /api/v1/users/me/export
+
+- Auth/CSRF/rate: `A` + step-up re-auth + CSRF; password in JSON body (`{password}` or `{currentPassword}` for local accounts; Google-only accounts use recent 15-minute Google login and may send `{}`); query `format=json|csv`; rate category `account-export` (10/hour/user + 20/hour/IP). Handler: `ExportController.downloadPost`; query validated by `exportPostQuerySchema`, body by strict `exportBodySchema`. Writes `data_exported` auth event on success; errors include `403 REAUTH_REQUIRED`, `403 INVALID_CURRENT_PASSWORD`, `403 CSRF_INVALID`.
+- Success/response shape: same attachment response as `GET /api/v1/users/me/export` (`Cache-Control: no-store, private`).
+
+#### GET /api/v1/users/me/export (legacy)
 
 - Auth/CSRF/rate: `A` + step-up re-auth (`?password=` for local accounts or recent 15-minute Google login for Google-only accounts); no CSRF; rate category `account-export` (10/hour/user + 20/hour/IP). Handler: `ExportController.download`; query validated by `exportQuerySchema`. Writes `data_exported` auth event on success; errors include `403 REAUTH_REQUIRED` / `403 INVALID_CURRENT_PASSWORD`.
 - Query: optional `format` enum `json|csv` (default `json`); `password` (alias `currentPassword`) for step-up re-auth of local accounts (Google-only accounts need a Google login within 15 minutes); extra query keys are stripped.
@@ -857,7 +864,7 @@ All three are registered on the app before `express.json`, session, CSRF, and mo
 #### Background jobs and cleanup
 
 - Mail outbox: atomic claim updates `claimed_at = now()` for up to 20 rows (`status='pending'`, `next_attempt_at <= now`, `claimed_at IS NULL` or older than 10 minutes) with `ORDER BY next_attempt_at, created_at FOR UPDATE SKIP LOCKED`; success clears `claimed_at` and redacts `body=''`; retry clears `claimed_at`; terminal failure (after 5 attempts) also redacts `body=''`. In-process overlap guard remains.
-- Cleanup (`runCleanup` / `cleanupIfDue`): deletes expired `email_verifications` and `session` rows, terminal analyses older than 30 days using `COALESCE(completed_at, created_at)`, `gemini_daily_usage` older than 30 days, terminal `mail_outbox` (`sent`/`failed`, `COALESCE(sent_at, created_at)` older than 30 days) in batches of 1,000 (max 10 batches), and `auth_events` older than 90 days in batches of 1,000 (max 10 batches). `admin_audit_events` and `coach_students` are not deleted. `cleanupIfDue` runs at most once per 24h per process/module and resets schedule on failure; server runs `runCleanup` at startup and checks hourly, Vercel schedules it through `waitUntil`.
+- Cleanup (`runCleanup` / `cleanupIfDue`): deletes expired `email_verifications` and `session` rows, terminal analyses older than 30 days using `COALESCE(completed_at, created_at)`, `gemini_daily_usage` older than 30 days, terminal `mail_outbox` (`sent`/`failed`, `COALESCE(sent_at, created_at)` older than 30 days) in batches of 1,000 (max 10 batches), and `auth_events` older than 90 days and `admin_audit_events` older than 365 days in batches of 1,000 (max 10 batches). `coach_students` is not deleted. `cleanupIfDue` runs at most once per 24h per process/module and resets schedule on failure; server runs `runCleanup` at startup and checks hourly, Vercel schedules it through `waitUntil`.
 - Analysis lease recovery: `recoverStaleAnalyses` claims stale rows with `FOR UPDATE SKIP LOCKED`, takes a runtime `lease_owner`/`lease_expires_at`, and resumes with concurrency 4; Vercel triggers it through `waitUntil` (once per runtime attempt, retrying on failure).
 
 ### AI settings details

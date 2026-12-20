@@ -79,23 +79,20 @@ export class AnalysisSectionRunner {
       const fallback = interpreters?.fallback;
       if (fallback) {
         await onSection(undefined);
-        // Discard primary outputs/checkpoints so report metadata.ai applies to every section.
-        state.outputs = {};
-        state.completed.clear();
-        state.model = undefined;
-        state.provider = undefined;
+        // Discard primary outputs/checkpoints/SSE state so report metadata and events match the fallback.
+        resetForFallback(state);
         try {
           return await this.runWith(fallback, deterministic, signal, progressEvents, onSection, state, checkpoint);
         } catch (fallbackError) {
           if (signal.aborted || !(fallbackError instanceof AIProviderError)) throw fallbackError;
           if (!isQuotaExhausted(fallbackError)) throw fallbackError;
           await onSection(undefined);
-          return deterministicFallback(deterministic);
+          return emitDeterministicFallback(deterministic, progressEvents, state);
         }
       }
       if (!isQuotaExhausted(error)) throw error;
       await onSection(undefined);
-      return deterministicFallback(deterministic);
+      return emitDeterministicFallback(deterministic, progressEvents, state);
     }
   }
 
@@ -174,6 +171,48 @@ export class AnalysisSectionRunner {
 
 function isQuotaExhausted(error: AIProviderError): boolean {
   return error.code === 'AI_BUDGET_EXCEEDED' || error.code === 'AI_USER_BUDGET_EXCEEDED';
+}
+
+function resetForFallback(state: SectionRunState): void {
+  state.outputs = {};
+  state.completed.clear();
+  state.started.clear();
+  state.completedProgress.clear();
+  state.emitted.clear();
+  state.maxProgress = 0;
+  state.model = undefined;
+  state.provider = undefined;
+}
+
+function emitDeterministicFallback(
+  deterministic: DeterministicAnalysis,
+  events: Pick<AnalysisEvents, 'progress' | 'section'>,
+  state: SectionRunState,
+): SectionRunResult {
+  resetForFallback(state);
+  const result = deterministicFallback(deterministic);
+  state.model = result.model;
+  state.provider = result.provider;
+  for (const { section, started, completed } of SECTION_ORDER) {
+    state.completed.add(section);
+    state.started.add(section);
+    state.completedProgress.add(section);
+    state.emitted.add(section);
+    events.progress({
+      stage: 'ai_section_started',
+      progress: started,
+      message: 'Generating deterministic interpretations',
+      section,
+    });
+    events.progress({
+      stage: 'ai_section_completed',
+      progress: completed,
+      message: 'Deterministic interpretation ready',
+      section,
+    });
+    events.section(section, result.interpretations[section]);
+  }
+  return result;
 }
 
 function deterministicFallback(deterministic: DeterministicAnalysis): SectionRunResult {

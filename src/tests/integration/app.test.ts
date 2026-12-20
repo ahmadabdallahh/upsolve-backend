@@ -24,7 +24,14 @@ describe('application HTTP boundary', () => {
     expect(response.headers['access-control-allow-origin']).toBe(FRONTEND_ORIGIN);
     expect(response.headers['access-control-expose-headers']).toContain('Retry-After');
     expect(response.headers['access-control-expose-headers']).toContain('Content-Disposition');
+    expect(response.headers['strict-transport-security']).toContain('max-age=');
     expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND' } });
+  });
+
+  it('sets private no-store caching on all /api/v1 responses', async () => {
+    const response = await request(app).get('/api/v1/missing');
+    expect(response.status).toBe(404);
+    expect(response.headers['cache-control']).toBe('no-store, private');
   });
 
   it('maps malformed and oversized JSON to safe client errors', async () => {

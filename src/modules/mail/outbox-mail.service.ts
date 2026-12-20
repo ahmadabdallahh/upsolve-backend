@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
+import { env } from '../../config/env';
 import { withDatabaseError } from '../../database/with-database-error';
 import { MessageMailDelivery } from './mail.delivery';
 import type { MailMessage, MailTransport } from './mail.types';
@@ -10,8 +11,11 @@ const OUTBOX_CLAIM_TIMEOUT = '10 minutes';
 let processing = false;
 
 export class OutboxMailService extends MessageMailDelivery {
-  constructor(private readonly pool: Pool) {
-    super();
+  constructor(
+    private readonly pool: Pool,
+    frontendUrl: string = env.FRONTEND_URL,
+  ) {
+    super(frontendUrl);
   }
 
   protected deliver(message: MailMessage): Promise<void> {

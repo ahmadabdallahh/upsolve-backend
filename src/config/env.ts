@@ -155,6 +155,7 @@ const baseEnvSchema = z.object({
         z.string().email().max(254).optional(),
     ),
     GEMINI_DAILY_REQUEST_BUDGET: z.coerce.number().int().positive().default(1_000),
+    GEMINI_PER_USER_DAILY_BUDGET: z.coerce.number().int().positive().default(50),
     BYOK_ENCRYPTION_KEY: z.string().refine(
         (value) => Buffer.from(value, 'base64').length === 32,
         'Must be a base64-encoded 32-byte key',
@@ -239,14 +240,6 @@ function createEnvSchema(nodeEnv: 'development' | 'test' | 'production') {
                 code: 'custom',
                 path: ['SMTP_PORT'],
                 message: 'Production SMTP_PORT must use TLS (465 or 587 with STARTTLS)',
-            });
-        }
-
-        if (!config.CRON_SECRET) {
-            context.addIssue({
-                code: 'custom',
-                path: ['CRON_SECRET'],
-                message: 'Required in production to authenticate the cron endpoint',
             });
         }
 

@@ -5,8 +5,10 @@ export interface CleanupCounts {
   sessions: number;
   analyses: number;
   geminiUsage: number;
+  geminiUserDailyUsage: number;
   mailOutbox: number;
   authEvents: number;
+  adminAuditEvents: number;
   twoFactorChallenges: number;
   trainingPlans: number;
   trainingDigests: number;
@@ -16,6 +18,7 @@ export interface CleanupCounts {
 const CLEANUP_BATCH_SIZE = 1_000;
 const CLEANUP_MAX_BATCHES = 10;
 const AUTH_EVENTS_RETENTION_DAYS = 90;
+const ADMIN_AUDIT_RETENTION_DAYS = 365;
 const TRAINING_HISTORY_RETENTION_DAYS = 180;
 const UNVERIFIED_ACCOUNT_TTL_HOURS = 48;
 export const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1_000;
@@ -52,6 +55,9 @@ export async function runCleanup(
   const mailOutboxCutoff = analysisCutoff;
   const authEventsCutoff = new Date(
     current.getTime() - AUTH_EVENTS_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
+  );
+  const adminAuditCutoff = new Date(
+    current.getTime() - ADMIN_AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1_000,
   );
   const client = await pool.connect();
   try {
@@ -105,6 +111,18 @@ export async function runCleanup(
        )`,
       [analysisCutoff, CLEANUP_BATCH_SIZE],
     );
+    const geminiUserDailyUsage = await deleteInBatches(
+      client,
+      `DELETE FROM gemini_user_daily_usage
+       WHERE (user_id, day) IN (
+         SELECT user_id, day
+         FROM gemini_user_daily_usage
+         WHERE updated_at < $1
+         ORDER BY updated_at
+         LIMIT $2
+       )`,
+      [analysisCutoff, CLEANUP_BATCH_SIZE],
+    );
     const mailOutbox = await deleteInBatches(
       client,
       `DELETE FROM mail_outbox
@@ -129,6 +147,18 @@ export async function runCleanup(
          LIMIT $2
        )`,
       [authEventsCutoff, CLEANUP_BATCH_SIZE],
+    );
+    const adminAuditEvents = await deleteInBatches(
+      client,
+      `DELETE FROM admin_audit_events
+       WHERE id IN (
+         SELECT id
+         FROM admin_audit_events
+         WHERE created_at < $1
+         ORDER BY created_at
+         LIMIT $2
+       )`,
+      [adminAuditCutoff, CLEANUP_BATCH_SIZE],
     );
     const twoFactorChallenges = await deleteInBatches(
       client,
@@ -186,8 +216,10 @@ export async function runCleanup(
       sessions,
       analyses,
       geminiUsage,
+      geminiUserDailyUsage,
       mailOutbox,
       authEvents,
+      adminAuditEvents,
       twoFactorChallenges,
       trainingPlans,
       trainingDigests,

@@ -63,7 +63,20 @@ describe('PostgresAccountRepository last-admin guard', () => {
     });
     await expect(new PostgresAccountRepository(deletable.pool).deleteAccount(userId)).resolves.toBe('ok');
     expect(deletable.queries.some((text) => text.includes('DELETE FROM session'))).toBe(true);
+    expect(deletable.queries.some((text) =>
+      text.startsWith('UPDATE auth_events')
+      && text.includes('ip = NULL')
+      && text.includes('user_agent = NULL'))).toBe(true);
+    expect(deletable.queries.some((text) =>
+      text.startsWith('UPDATE admin_audit_events')
+      && text.includes("metadata - 'email'")
+      && text.includes("'actor'") && text.includes("'target'"))).toBe(true);
+    expect(deletable.queries.some((text) =>
+      text.startsWith('DELETE FROM mail_outbox') && text.includes('lower(recipient)'))).toBe(true);
     expect(deletable.queries.some((text) => text.startsWith('DELETE FROM users'))).toBe(true);
+    const scrubIndex = deletable.queries.findIndex((text) => text.startsWith('UPDATE auth_events'));
+    const deleteIndex = deletable.queries.findIndex((text) => text.startsWith('DELETE FROM users'));
+    expect(scrubIndex).toBeLessThan(deleteIndex);
 
     const missing = makePool((text) => {
       if (text.startsWith('SELECT id FROM users')) return { rows: [] };

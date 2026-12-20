@@ -36,6 +36,12 @@ export const updatePreferencesSchema = z.strictObject({
   notifications: notificationsSchema.optional(),
 });
 
+const unsubscribeTokenSchema = z.string().trim().min(1).max(1024);
+
 export const unsubscribeQuerySchema = z.object({
-  token: z.string().trim().min(1).max(1024),
+  token: unsubscribeTokenSchema,
+});
+
+export const unsubscribeBodySchema = z.strictObject({
+  token: unsubscribeTokenSchema,
 });

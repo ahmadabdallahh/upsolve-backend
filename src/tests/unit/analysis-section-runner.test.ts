@@ -53,7 +53,7 @@ function interpreter(
 }
 
 describe('AnalysisSectionRunner provider fallback', () => {
-  it('re-runs all sections on fallback so report provenance matches the fallback model', async () => {
+  it('re-runs and re-emits all sections on fallback so report provenance and client content match', async () => {
     const primaryCalls: AnalysisSectionName[] = [];
     const fallbackCalls: AnalysisSectionName[] = [];
     const runner = new AnalysisSectionRunner(interpreter('primary-model', undefined, primaryCalls));
@@ -73,8 +73,11 @@ describe('AnalysisSectionRunner provider fallback', () => {
     expect(primaryCalls).toEqual(['performance', 'topics', 'difficulty']);
     expect(fallbackCalls).toEqual(['performance', 'topics', 'difficulty', 'consistency', 'recommendations']);
     expect(events.section.mock.calls.map(([section]) => section)).toEqual([
-      'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
+      'performance', 'topics', 'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
     ]);
+    const sectionCalls = events.section.mock.calls as Array<[AnalysisSectionName, { summary?: string }]>;
+    expect(sectionCalls.filter(([section]) => section === 'performance').at(-1)?.[1])
+      .toMatchObject({ summary: 'fallback-model:performance' });
     expect(result.model).toBe('fallback-model');
     expect(result.interpretations.performance.summary).toBe('fallback-model:performance');
     expect(result.interpretations.topics.summary).toBe('fallback-model:topics');
@@ -152,7 +155,7 @@ describe('AnalysisSectionRunner provider fallback', () => {
     expect(result.interpretations.recommendations).toEqual({ items: [] });
   });
 
-  it('never decreases progress and avoids duplicate section boundaries across fallback', async () => {
+  it('resets progress and re-emits fallback sections after a provider failure', async () => {
     const primaryCalls: AnalysisSectionName[] = [];
     const fallbackCalls: AnalysisSectionName[] = [];
     const progress: number[] = [];
@@ -175,8 +178,11 @@ describe('AnalysisSectionRunner provider fallback', () => {
       },
     );
 
-    expect(progress).toEqual([30, 35, 40, 45, 50, 55, 60, 65, 70, 75]);
+    expect(progress).toEqual([30, 35, 40, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75]);
     expect(events.progress.mock.calls.map(([event]) => `${event.stage}:${event.section ?? ''}`)).toEqual([
+      'ai_section_started:performance',
+      'ai_section_completed:performance',
+      'ai_section_started:topics',
       'ai_section_started:performance',
       'ai_section_completed:performance',
       'ai_section_started:topics',
@@ -188,6 +194,37 @@ describe('AnalysisSectionRunner provider fallback', () => {
       'ai_section_started:recommendations',
       'ai_section_completed:recommendations',
     ]);
-    expect(events.section).toHaveBeenCalledTimes(5);
+    expect(events.section).toHaveBeenCalledTimes(6);
+  });
+
+  it('emits deterministic replacement sections and fresh progress on quota fallback', async () => {
+    const quotaInterpreter: AnalysisInterpreter = {
+      async generateSection(section, input, signal) {
+        if (section === 'performance') {
+          return interpreter('model', 'topics', []).generateSection(section, input, signal);
+        }
+        throw new AIProviderError('AI_USER_BUDGET_EXCEEDED', 429, false);
+      },
+    };
+    const progress: number[] = [];
+    const sectionEvents: Array<[AnalysisSectionName, unknown]> = [];
+    const result = await new AnalysisSectionRunner(quotaInterpreter).run(
+      deterministic,
+      new AbortController().signal,
+      {
+        progress: jest.fn((event: { progress: number }) => { progress.push(event.progress); }),
+        section: jest.fn((section, output) => { sectionEvents.push([section, output]); }),
+      },
+      jest.fn(),
+    );
+
+    expect(result.provider).toBe('deterministic');
+    expect(progress).toEqual([
+      30, 35, 40, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75,
+    ]);
+    expect(sectionEvents.map(([section]) => section)).toEqual([
+      'performance', 'performance', 'topics', 'difficulty', 'consistency', 'recommendations',
+    ]);
+    expect(sectionEvents.at(-1)?.[1]).toEqual(result.interpretations.recommendations);
   });
 });

@@ -23,6 +23,13 @@ import { safeEqual } from '../src/utils/safe-equal';
 const app = createRuntimeApp();
 let migrationsPromise: Promise<void> | undefined;
 let staleRecoveryStarted = false;
+let lastStaleRecoveryAt = 0;
+const STALE_RECOVERY_THROTTLE_MS = 60_000;
+
+export function resetStaleRecoveryForTests(): void {
+  staleRecoveryStarted = false;
+  lastStaleRecoveryAt = 0;
+}
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'UnknownError';
@@ -31,12 +38,6 @@ function errorName(error: unknown): string {
 export function shouldRunRuntimeMigrations(input: Record<string, string | undefined> = process.env): boolean {
   const vercelEnv = input.VERCEL_ENV?.trim().toLowerCase();
   return !vercelEnv || vercelEnv === 'production';
-}
-
-function isProductionRuntimeEnv(): boolean {
-  const nodeEnv = process.env.NODE_ENV?.trim();
-  if (nodeEnv) return nodeEnv === 'production';
-  return process.env.VERCEL_ENV?.trim() === 'production' || process.env.VERCEL?.trim() === '1';
 }
 
 function ensureMigrations(): Promise<void> {
@@ -105,14 +106,19 @@ function processWeeklyDigests(): void {
 
 function processStaleAnalyses(): void {
   if (staleRecoveryStarted) return;
+  const now = Date.now();
+  if (lastStaleRecoveryAt !== 0 && now - lastStaleRecoveryAt < STALE_RECOVERY_THROTTLE_MS) return;
   staleRecoveryStarted = true;
+  lastStaleRecoveryAt = now;
   const task = recoverStaleAnalyses().then(
     () => undefined,
     (error: unknown) => {
-      staleRecoveryStarted = false;
+      lastStaleRecoveryAt = 0;
       logger.error('analysis.stale_recovery_failed', { errorName: errorName(error) });
     },
-  );
+  ).finally(() => {
+    staleRecoveryStarted = false;
+  });
   scheduleBackground(task);
 }
 
@@ -124,7 +130,7 @@ function isRecoveryCron(request: IncomingMessage): boolean {
 
 function isCronAuthorized(request: IncomingMessage): boolean {
   const secret = process.env.CRON_SECRET?.trim();
-  if (!secret) return !isProductionRuntimeEnv();
+  if (!secret) return false;
   const header = request.headers?.authorization;
   const value = Array.isArray(header) ? header[0] : header;
   const supplied = typeof value === 'string'

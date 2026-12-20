@@ -183,21 +183,25 @@ export class AnalysisService {
       if (workSignal.aborted) throw workSignal.reason;
       const latest = await this.repository.findOwned(record.id, userId);
       if (latest?.status === 'cancelled') {
-        this.emitCancelled(record, userId, events);
+        await this.emitCancelled(record, userId, events);
         return;
       }
       if (workSignal.aborted) throw workSignal.reason;
       stopHeartbeat = this.startLeaseHeartbeat(record, userId, () => {
         if (!controller.signal.aborted) controller.abort(new AnalysisLeaseLostError());
       });
+      const checkpoint = checkpointForSelection(record.sectionCheckpoint ?? undefined, selection);
+      const effectiveSelection = selection ?? checkpoint?.selection;
       const interpreters = this.aiResolver
-        ? await this.aiResolver.resolve(userId, selection)
+        ? await this.aiResolver.resolve(userId, effectiveSelection)
         : undefined;
       if (workSignal.aborted) throw workSignal.reason;
-      const checkpoint = record.sectionCheckpoint ?? undefined;
       const onCheckpoint = this.repository.saveCheckpoint
         ? async (next: AnalysisSectionCheckpoint): Promise<void> => {
-          const saved = await this.repository.saveCheckpoint!.call(this.repository, record.id, userId, next);
+          const payload: AnalysisSectionCheckpoint = effectiveSelection && !next.selection
+            ? { ...next, selection: effectiveSelection }
+            : next;
+          const saved = await this.repository.saveCheckpoint!.call(this.repository, record.id, userId, payload);
           if (!saved) {
             const error = new AnalysisLeaseLostError();
             controller.abort(error);
@@ -313,11 +317,11 @@ export class AnalysisService {
     events.progress({ stage: 'persisting', progress: 97, message: 'Saving the completed report' });
     const completedAt = await this.repository.complete(record.id, userId, report, signal);
     if (completedAt === null) {
-      this.emitCancelled(record, userId, events);
+      await this.emitCancelled(record, userId, events);
       return;
     }
     events.complete({ analysisId: record.id, completedAt, reportUrl: `/api/v1/analyses/${record.id}` });
-    this.notifier.completed(record.id, userId);
+    await this.notifier.completed(record.id, userId);
     if (this.trainingGenerator) {
       try {
         const task = this.trainingGenerator.generateForAnalysis(userId, record.id);
@@ -341,7 +345,7 @@ export class AnalysisService {
     const isDeadlineFailure = deadlineExceeded && !externalSignal.aborted && workSignal.aborted;
     if (workSignal.aborted && !isDeadlineFailure) {
       await this.persistCancellation(record, userId, requestId);
-      this.emitCancelled(record, userId, events);
+      await this.emitCancelled(record, userId, events);
       return;
     }
     const failure: AnalysisFailurePayload = isDeadlineFailure
@@ -366,21 +370,21 @@ export class AnalysisService {
       throw new FailurePersistenceError();
     }
     if (!persisted) {
-      this.emitCancelled(record, userId, events);
+      await this.emitCancelled(record, userId, events);
       return;
     }
     events.error(failure);
-    this.notifier.failed(record.id, userId, failure.code);
+    await this.notifier.failed(record.id, userId, failure.code);
   }
 
-  private emitCancelled(record: AnalysisRecord, userId: string, events: AnalysisEvents): void {
+  private async emitCancelled(record: AnalysisRecord, userId: string, events: AnalysisEvents): Promise<void> {
     events.error({
       code: 'ANALYSIS_CANCELLED',
       message: 'Analysis was cancelled.',
       retryable: false,
       stage: 'analysis_failed',
     });
-    this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
+    await this.notifier.failed(record.id, userId, 'ANALYSIS_CANCELLED');
   }
 
   private async resolveHandle(userId: string, codeforcesUsername?: string): Promise<string> {
@@ -410,6 +414,16 @@ function logTrainingFailure(analysisId: string, error: unknown): void {
     analysisId,
     errorName: error instanceof Error ? error.name : 'UnknownError',
   });
+}
+
+function checkpointForSelection(
+  checkpoint: AnalysisSectionCheckpoint | undefined,
+  selection: AiRunSelection | undefined,
+): AnalysisSectionCheckpoint | undefined {
+  if (!checkpoint || !checkpoint.selection || !selection) return checkpoint;
+  const same = checkpoint.selection.provider === selection.provider
+    && checkpoint.selection.model === selection.model;
+  return same ? checkpoint : undefined;
 }
 
 

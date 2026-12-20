@@ -13,7 +13,7 @@ import type { AnalysisSelection } from './analysis.selection';
 import type { AnalysisReportV1 } from './engine/schemas/analysis-report.schema';
 import type { AnalysisSectionCheckpoint } from './analysis.checkpoint';
 import { PostgresAnalysisHistoryRepository } from './analysis-history.repository';
-import { PostgresAnalysisJobRepository } from './analysis-job.repository';
+import { PostgresAnalysisJobRepository, ANALYSIS_RECOVERY_BATCH_LIMIT } from './analysis-job.repository';
 import type { AnalysisCursor, AnalysisHistoryEntry } from './analysis.types';
 import { toAnalysisRecord } from './analysis.mapper';
 import {
@@ -193,7 +193,11 @@ export class PostgresAnalysisRepository implements AnalysisRepository {
     return this.jobs.renewLease(analysisId, userId);
   }
 
-  recoverStale(owner: string = this.runtimeId, leaseMs: number = this.leaseMs): Promise<AnalysisRecord[]> {
-    return this.jobs.recoverStale(owner, leaseMs);
+  recoverStale(
+    owner: string = this.runtimeId,
+    leaseMs: number = this.leaseMs,
+    limit: number = ANALYSIS_RECOVERY_BATCH_LIMIT,
+  ): Promise<AnalysisRecord[]> {
+    return this.jobs.recoverStale(owner, leaseMs, limit);
   }
 }

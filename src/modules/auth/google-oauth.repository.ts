@@ -97,7 +97,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
           const locked = await client.query<UserRow>(
             `SELECT ${USER_COLUMNS}
              FROM users
-             WHERE id = $1 AND email = $2 AND is_verified = false
+             WHERE id = $1 AND email = $2 AND is_verified = false AND deactivated_at IS NULL
              FOR UPDATE`,
             [userId, verifiedEmail],
           );
@@ -115,7 +115,7 @@ export class PostgresGoogleOAuthRepository implements GoogleOAuthRepository {
                    ELSE password_cleared_reason END,
                  password_hash = NULL,
                  updated_at = now()
-             WHERE id = $1
+             WHERE id = $1 AND deactivated_at IS NULL
              RETURNING ${USER_COLUMNS}`,
             [userId],
           );

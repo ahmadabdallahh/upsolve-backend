@@ -62,6 +62,10 @@ function versionKeyMap(): Map<number, string> {
   }
 }
 
+export function hasKeyRotationConfigured(): boolean {
+  return Boolean(previousKeyValue()) || versionKeyMap().size > 0;
+}
+
 function keyForVersion(version: number): Buffer {
   const mapped = versionKeyMap().get(version);
   if (mapped) return decodeKey(mapped);

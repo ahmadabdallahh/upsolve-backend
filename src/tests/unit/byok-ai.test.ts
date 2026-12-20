@@ -1,6 +1,8 @@
+import type { Pool } from 'pg';
 import { decryptApiKey, encryptApiKey, getCurrentKeyVersion, maskKeyLast4 } from '../../modules/ai/byok-crypto';
 import { AI_CATALOG, providerReportName } from '../../modules/ai/model-catalog';
 import { normalizeBaseUrl, AiSettingsService } from '../../modules/ai/ai-settings.service';
+import { PostgresAiSettingsRepository } from '../../modules/ai/ai-settings.repository';
 
 const originalByokEnv = {
   key: process.env.BYOK_ENCRYPTION_KEY,
@@ -122,5 +124,57 @@ describe('BYOK helpers', () => {
     await expect(normalizeBaseUrl('http://localhost:9000/v1/')).resolves.toBe('http://localhost:9000/v1');
     await expect(normalizeBaseUrl('ftp://example.com/v1')).rejects.toMatchObject({ code: 'AI_BASE_URL_INVALID' });
     await expect(normalizeBaseUrl('https://example.com/v1?x=1')).rejects.toMatchObject({ code: 'AI_BASE_URL_INVALID' });
+  });
+
+  it('scopes settings rotation to the current user and skips the global scan', async () => {
+    process.env.BYOK_ENCRYPTION_KEY = Buffer.alloc(32, 2).toString('base64');
+    process.env.BYOK_ENCRYPTION_KEY_PREVIOUS = Buffer.alloc(32, 1).toString('base64');
+    delete process.env.BYOK_ENCRYPTION_KEY_VERSION;
+    delete process.env.BYOK_ENCRYPTION_KEYS;
+    const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+    const repository = {
+      listCredentials: jest.fn().mockResolvedValue([]),
+      getPreference: jest.fn().mockResolvedValue(null),
+      listCredentialsForRotation: jest.fn().mockResolvedValue([]),
+      listCredentialsForRotationForUser: jest.fn().mockResolvedValue([]),
+      updateCredentialEncryption: jest.fn(),
+    };
+    const service = new AiSettingsService(repository as never);
+
+    await service.getSettings(userId);
+
+    expect(repository.listCredentialsForRotationForUser)
+      .toHaveBeenCalledWith(userId, getCurrentKeyVersion());
+    expect(repository.listCredentialsForRotation).not.toHaveBeenCalled();
+  });
+
+  it('skips rotation queries when no alternate key version is configured', async () => {
+    delete process.env.BYOK_ENCRYPTION_KEY_PREVIOUS;
+    delete process.env.BYOK_ENCRYPTION_KEY_VERSION;
+    delete process.env.BYOK_ENCRYPTION_KEYS;
+    const userId = 'fc2ca7ec-42b7-4e31-b71d-76df5f5272ac';
+    const repository = {
+      listCredentials: jest.fn().mockResolvedValue([]),
+      getPreference: jest.fn().mockResolvedValue(null),
+      listCredentialsForRotation: jest.fn().mockResolvedValue([]),
+      listCredentialsForRotationForUser: jest.fn().mockResolvedValue([]),
+      updateCredentialEncryption: jest.fn(),
+    };
+    const service = new AiSettingsService(repository as never);
+
+    await service.getSettings(userId);
+
+    expect(repository.listCredentialsForRotation).not.toHaveBeenCalled();
+    expect(repository.listCredentialsForRotationForUser).not.toHaveBeenCalled();
+  });
+
+  it('queries only mismatched key versions for one user in the repository', async () => {
+    const query = jest.fn().mockResolvedValue({ rows: [] });
+    const repository = new PostgresAiSettingsRepository({ query } as unknown as Pool);
+
+    await expect(repository.listCredentialsForRotationForUser('user-1', 2)).resolves.toEqual([]);
+
+    expect(query.mock.calls[0]?.[0]).toContain('WHERE user_id = $1 AND key_version <> $2');
+    expect(query.mock.calls[0]?.[1]).toEqual(['user-1', 2]);
   });
 });
